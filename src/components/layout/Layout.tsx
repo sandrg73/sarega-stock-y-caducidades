@@ -65,10 +65,13 @@ export function Layout({ children }: { children: ReactNode }) {
         )}
       >
         {/* Logo/Header */}
-        <div className="flex h-16 items-center justify-between px-4 border-b border-border">
-          <NavLink to="/" className="flex items-center gap-2" onClick={() => setSidebarOpen(false)}>
-            <LogoIcon className="h-8 w-8 text-primary" />
-            <span className="font-bold text-xl text-foreground hidden sm:block">SAREGA</span>
+        <div className="flex min-h-16 items-center justify-between px-4 py-2 border-b border-border">
+          <NavLink to="/" className="flex items-center gap-2 min-w-0" onClick={() => setSidebarOpen(false)} title="SAREGA STOCKS Y CADUCIDADES">
+            <LogoIcon className="h-9 w-9 shrink-0 text-primary" />
+            <span className="flex flex-col leading-tight min-w-0">
+              <span className="font-bold text-lg tracking-wide text-foreground">SAREGA</span>
+              <span className="text-[10px] font-semibold tracking-widest text-muted-foreground whitespace-nowrap">STOCKS Y CADUCIDADES</span>
+            </span>
           </NavLink>
           {isMobile && (
             <button
@@ -126,8 +129,14 @@ export function Layout({ children }: { children: ReactNode }) {
           >
             <Menu className="h-6 w-6" />
           </button>
-          <LogoIcon className="h-8 w-8 text-primary" />
-          <span className="w-10" /> {/* Spacer for balance */}
+          <span className="flex items-center gap-2 min-w-0">
+            <LogoIcon className="h-8 w-8 shrink-0 text-primary" />
+            <span className="flex flex-col leading-tight">
+              <span className="font-bold text-base tracking-wide text-foreground">SAREGA</span>
+              <span className="text-[9px] font-semibold tracking-widest text-muted-foreground whitespace-nowrap">STOCKS Y CADUCIDADES</span>
+            </span>
+          </span>
+          <span className="w-10 shrink-0" /> {/* Spacer for balance */}
         </header>
 
         {/* Page content */}
