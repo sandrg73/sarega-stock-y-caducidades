@@ -21,6 +21,14 @@ export const CATEGORIAS_MATERIA_PRIMA = [
   'Panadería y Repostería',
 ] as const;
 
+export const UNIDADES_MEDIDA = [
+  'kg',
+  'unidad',
+  'L',
+  'g',
+  'ml',
+] as const;
+
 const STORAGE_KEYS = {
   proveedores: 'sarega_proveedores',
   materiasPrimas: 'sarega_materias_primas',
