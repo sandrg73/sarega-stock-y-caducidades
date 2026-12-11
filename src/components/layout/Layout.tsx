@@ -1,0 +1,181 @@
+'use client';
+
+import { ReactNode, useState, useEffect } from 'react';
+import { Outlet, NavLink, useLocation } from 'react-router-dom';
+import { cn } from '@/lib/utils';
+import { 
+  LayoutDashboard, 
+  Truck, 
+  Package, 
+  Box, 
+  AlertTriangle,
+  Menu,
+  X,
+  ChevronLeft,
+  LogoIcon
+} from '@/components/ui/icons';
+
+interface NavItem {
+  path: string;
+  label: string;
+  icon: React.ReactNode;
+  badge?: number;
+}
+
+const navItems: NavItem[] = [
+  { path: '/', label: 'Panel', icon: <LayoutDashboard className="h-5 w-5" /> },
+  { path: '/proveedores', label: 'Proveedores', icon: <Truck className="h-5 w-5" /> },
+  { path: '/materias-primas', label: 'Materias Primas', icon: <Package className="h-5 w-5" /> },
+  { path: '/lotes', label: 'Lotes', icon: <Box className="h-5 w-5" /> },
+  { path: '/alertas', label: 'Alertas', icon: <AlertTriangle className="h-5 w-5" /> },
+];
+
+export function Layout({ children }: { children: ReactNode }) {
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
+  const location = useLocation();
+
+  useEffect(() => {
+    const checkMobile = () => setIsMobile(window.innerWidth < 1024);
+    checkMobile();
+    window.addEventListener('resize', checkMobile);
+    return () => window.removeEventListener('resize', checkMobile);
+  }, []);
+
+  // Close sidebar on navigation on mobile
+  useEffect(() => {
+    if (isMobile) setSidebarOpen(false);
+  }, [location, isMobile]);
+
+  return (
+    <div className="min-h-screen bg-background flex">
+      {/* Mobile sidebar overlay */}
+      {isMobile && sidebarOpen && (
+        <div 
+          className="fixed inset-0 z-40 bg-black/50 lg:hidden"
+          onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Sidebar */}
+      <aside
+        className={cn(
+          'fixed lg:static z-50 h-full w-64 bg-card border-r border-border transition-transform duration-300 ease-in-out flex flex-col',
+          isMobile ? 'transform -translate-x-full lg:translate-x-0' : 'translate-x-0',
+          sidebarOpen && isMobile ? 'translate-x-0' : ''
+        )}
+      >
+        {/* Logo/Header */}
+        <div className="flex h-16 items-center justify-between px-4 border-b border-border">
+          <NavLink to="/" className="flex items-center gap-2" onClick={() => setSidebarOpen(false)}>
+            <LogoIcon className="h-8 w-8 text-primary" />
+            <span className="font-bold text-xl text-foreground hidden sm:block">SAREGA</span>
+          </NavLink>
+          {isMobile && (
+            <button
+              onClick={() => setSidebarOpen(false)}
+              className="p-2 rounded-lg hover:bg-accent text-muted-foreground"
+              aria-label="Cerrar menú"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          )}
+        </div>
+
+        {/* Navigation */}
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto" role="navigation" aria-label="Navegación principal">
+          {navItems.map((item) => (
+            <NavLink
+              key={item.path}
+              to={item.path}
+              onClick={() => setSidebarOpen(false)}
+              className={({ isActive }) => cn(
+                'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors',
+                isActive
+                  ? 'bg-primary text-primary-foreground shadow-sm'
+                  : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+              )}
+            >
+              <span className="flex-shrink-0">{item.icon}</span>
+              <span>{item.label}</span>
+              {item.badge && item.badge > 0 && (
+                <span className="ml-auto px-2 py-0.5 text-xs font-semibold bg-primary/20 text-primary rounded-full">
+                  {item.badge}
+                </span>
+              )}
+            </NavLink>
+          ))}
+        </nav>
+
+        {/* Footer info */}
+        <div className="p-3 border-t border-border">
+          <p className="text-xs text-muted-foreground text-center">
+            SAREGA Stock y Caducidades v1.0
+          </p>
+        </div>
+      </aside>
+
+      {/* Main content */}
+      <main className="flex-1 lg:ml-0 min-w-0 flex flex-col">
+        {/* Mobile top bar */}
+        <header className="lg:hidden h-16 bg-card border-b border-border flex items-center justify-between px-4 sticky top-0 z-30">
+          <button
+            onClick={() => setSidebarOpen(true)}
+            className="p-2 rounded-lg hover:bg-accent text-foreground"
+            aria-label="Abrir menú"
+            aria-expanded={sidebarOpen}
+          >
+            <Menu className="h-6 w-6" />
+          </button>
+          <LogoIcon className="h-8 w-8 text-primary" />
+          <span className="w-10" /> {/* Spacer for balance */}
+        </header>
+
+        {/* Page content */}
+        <div className="flex-1 p-4 md:p-6 lg:p-8">
+          {children}
+        </div>
+      </main>
+
+      {/* Mobile bottom navigation */}
+      {isMobile && (
+        <nav 
+          className="lg:hidden fixed bottom-0 left-0 right-0 z-50 bg-card border-t border-border safe-area-bottom"
+          role="navigation" 
+          aria-label="Navegación inferior"
+        >
+          <div className="grid grid-cols-5">
+            {navItems.map((item) => (
+              <NavLink
+                key={item.path}
+                to={item.path}
+                className={({ isActive }) => cn(
+                  'flex flex-col items-center justify-center gap-1 px-2 py-2.5 transition-colors',
+                  isActive
+                    ? 'text-primary'
+                    : 'text-muted-foreground'
+                )}
+                aria-current={location.pathname === item.path ? 'page' : undefined}
+              >
+                <span className="relative">{item.icon}</span>
+                <span className="text-xs font-medium">{item.label}</span>
+              </NavLink>
+            ))}
+          </div>
+        </nav>
+      )}
+    </div>
+  );
+}
+
+// Simple logo icon component
+function LogoIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <rect width="32" height="32" rx="8" fill="currentColor"/>
+      <path d="M10 16L14 20L22 12" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
+      <circle cx="16" cy="16" r="8" stroke="white" strokeWidth="1.5"/>
+    </svg>
+  );
+}
