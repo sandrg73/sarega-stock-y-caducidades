@@ -18,7 +18,7 @@ import { useToast } from '@/components/ui/use-toast';
 import {
   AlertTriangle, CheckCircle, AlertCircle, Clock, Download, Filter, ChevronUp, ChevronDown,
   Box, Calendar, Package, Truck, MoreHorizontal, Eye, RotateCcw, RefreshCw,
-  TrendingUp, TrendingDown, Minus, Plus
+  TrendingUp, TrendingDown, Minus, Plus, Info
 } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
 import {
