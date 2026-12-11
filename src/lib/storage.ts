@@ -29,6 +29,13 @@ export const UNIDADES_MEDIDA = [
   'ml',
 ] as const;
 
+export const ESTADOS_LOTE = [
+  'disponible',
+  'alerta',
+  'caducado',
+  'consumido',
+] as const;
+
 const STORAGE_KEYS = {
   proveedores: 'sarega_proveedores',
   materiasPrimas: 'sarega_materias_primas',
