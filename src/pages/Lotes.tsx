@@ -94,7 +94,6 @@ export default function Lotes() {
     const materiasData = getMateriasPrimas();
     const proveedoresData = getProveedores();
     setLotes(lotesData);
-    setFilteredLotes(lotesData);
     setMateriasPrimas(materiasData);
     setProveedores(proveedoresData);
     setLoading(false);
