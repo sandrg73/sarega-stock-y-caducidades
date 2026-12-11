@@ -383,7 +383,7 @@ export default function Alertas() {
             Alertas y Caducidades
           </h1>
           <p className="text-muted-foreground mt-1">
-                      Semáforo de control: 🔴 Urgente (&lt;{DIAS_ALERTA_ROJO}d) · 🟡 Próximo ({DIAS_ALERTA_ROJO}-{DIAS_ALERTA_AMARILLO}d) · 🟢 Normal (&gt;{DIAS_ALERTA_AMARILLO}d)
+                      Semáforo de control: 🔴 Urgente (&amp;lt;{DIAS_ALERTA_ROJO}d) · 🟡 Próximo ({DIAS_ALERTA_ROJO}-{DIAS_ALERTA_AMARILLO}d) · 🟢 Normal (&amp;gt;{DIAS_ALERTA_AMARILLO}d)
                     </p>
         </div>
         <div className="flex gap-2">

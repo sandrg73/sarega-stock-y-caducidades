@@ -380,7 +380,7 @@ export default function Lotes() {
           <div className="flex flex-wrap gap-3">
             <Badge className={cn('px-3 py-2 text-sm', ALERTA_COLORES.rojo.bg, ALERTA_COLORES.rojo.text, ALERTA_COLORES.rojo.border)}>
               <AlertCircle className="h-4 w-4 mr-1" />
-              Urgente (<{DIAS_ALERTA_ROJO}d): {alertCounts.rojo}
+              Urgente (&lt;{DIAS_ALERTA_ROJO}d): {alertCounts.rojo}
             </Badge>
             <Badge className={cn('px-3 py-2 text-sm', ALERTA_COLORES.amarillo.bg, ALERTA_COLORES.amarillo.text, ALERTA_COLORES.amarillo.border)}>
               <AlertTriangle className="h-4 w-4 mr-1" />
@@ -388,7 +388,7 @@ export default function Lotes() {
             </Badge>
             <Badge className={cn('px-3 py-2 text-sm', ALERTA_COLORES.verde.bg, ALERTA_COLORES.verde.text, ALERTA_COLORES.verde.border)}>
               <CheckCircle className="h-4 w-4 mr-1" />
-              Normal (>{DIAS_ALERTA_AMARILLO}d): {alertCounts.verde}
+              Normal (&amp;gt;{DIAS_ALERTA_AMARILLO}d): {alertCounts.verde}
             </Badge>
             <Badge variant="secondary" className="px-3 py-2 text-sm">
               Total: {enrichedLotes.length}
