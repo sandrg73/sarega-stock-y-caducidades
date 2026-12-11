@@ -3,12 +3,13 @@
 import { ReactNode, useState, useEffect } from 'react';
 import { Outlet, NavLink, useLocation } from 'react-router-dom';
 import { cn } from '@/lib/utils';
-import { 
-  LayoutDashboard, 
-  Truck, 
-  Package, 
-  Box, 
+import {
+  LayoutDashboard,
+  Truck,
+  Package,
+  Box,
   AlertTriangle,
+  Database,
   Menu,
   X,
   ChevronLeft
@@ -27,6 +28,7 @@ const navItems: NavItem[] = [
   { path: '/materias-primas', label: 'Materias Primas', icon: <Package className="h-5 w-5" /> },
   { path: '/lotes', label: 'Lotes', icon: <Box className="h-5 w-5" /> },
   { path: '/alertas', label: 'Alertas', icon: <AlertTriangle className="h-5 w-5" /> },
+  { path: '/migracion', label: 'Migración', icon: <Database className="h-5 w-5" /> },
 ];
 
 export function Layout({ children }: { children: ReactNode }) {

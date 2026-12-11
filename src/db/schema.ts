@@ -1,0 +1,255 @@
+import { DBSchema, IDBPDatabase } from 'idb';
+
+/** Tipos base compartidos */
+export interface BaseEntity {
+  id: string;
+  createdAt: string; // ISO 8601
+  updatedAt: string; // ISO 8601
+  deletedAt?: string; // Soft delete
+}
+
+export interface Empresa extends BaseEntity {
+  nombre: string;
+  cif: string;
+  direccion?: string;
+  telefono?: string;
+  email?: string;
+  logo?: string; // base64 o URL
+  activa: boolean;
+}
+
+export interface Establecimiento extends BaseEntity {
+  empresaId: string;
+  nombre: string;
+  direccion?: string;
+  telefono?: string;
+  email?: string;
+  responsable?: string;
+  activo: boolean;
+}
+
+export interface Proveedor extends BaseEntity {
+  empresaId: string;
+  nombre: string;
+  cif?: string;
+  direccion?: string;
+  telefono?: string;
+  email?: string;
+  contacto?: string;
+  notas?: string;
+  activo: boolean;
+}
+
+export interface MateriaPrima extends BaseEntity {
+  empresaId: string;
+  nombre: string;
+  descripcion?: string;
+  unidad: string; // kg, l, ud, etc.
+  categoria?: string;
+  alergenos?: string[];
+  proveedorPreferidoId?: string;
+  stockMinimo?: number;
+  stockMaximo?: number;
+  diasAlertaCaducidad: number; // días antes de caducar para alertar
+  activa: boolean;
+}
+
+export interface Lote extends BaseEntity {
+  empresaId: string;
+  establecimientoId: string;
+  materiaPrimaId: string;
+  proveedorId?: string;
+  numeroLote: string; // número de lote del proveedor
+  fechaEntrada: string; // ISO date
+  fechaCaducidad: string; // ISO date
+  cantidadInicial: number;
+  cantidadActual: number;
+  unidad: string; // redundante para consultas rápidas
+  ubicacion?: string; // estantería, nevera, etc.
+  temperatura?: number; // °C
+  observaciones?: string;
+  estado: 'disponible' | 'reservado' | 'consumido' | 'caducado' | 'merma';
+  costeUnitario?: number;
+  documentoEntradaId?: string; // trazabilidad
+}
+
+export type TipoMovimiento = 'entrada' | 'salida' | 'merma' | 'ajuste' | 'transferencia' | 'devolucion';
+
+export interface Movimiento extends BaseEntity {
+  empresaId: string;
+  establecimientoId: string;
+  loteId: string;
+  materiaPrimaId: string;
+  tipo: TipoMovimiento;
+  cantidad: number; // positivo para entrada, negativo para salida/merma
+  cantidadAnterior: number;
+  cantidadPosterior: number;
+  unidad: string;
+  motivo?: string;
+  referencia?: string; // nº factura, albarán, parte de trabajo
+  usuarioId?: string;
+  documentoId?: string;
+  costeTotal?: number;
+}
+
+export interface Documento extends BaseEntity {
+  empresaId: string;
+  establecimientoId: string;
+  tipo: 'factura' | 'albaran' | 'parte_trabajo' | 'certificado' | 'otro';
+  numero: string;
+  fecha: string; // ISO date
+  proveedorId?: string;
+  importe?: number;
+  archivo?: string; // base64 o referencia a storage
+  descripcion?: string;
+  relacionadoCon?: { tipo: 'lote' | 'movimiento'; id: string }[];
+}
+
+export interface AuditLog extends BaseEntity {
+  empresaId: string;
+  establecimientoId?: string;
+  entidad: string; // 'lote', 'materiaPrima', 'movimiento', etc.
+  entidadId: string;
+  accion: 'create' | 'update' | 'delete' | 'restore';
+  cambios?: Record<string, { anterior: unknown; posterior: unknown }>;
+  usuarioId?: string;
+  ip?: string;
+  userAgent?: string;
+}
+
+export interface Configuracion extends BaseEntity {
+  empresaId: string;
+  clave: string;
+  valor: string; // JSON stringificado
+  descripcion?: string;
+}
+
+export interface AlertaConfig extends BaseEntity {
+  empresaId: string;
+  establecimientoId?: string; // null = global para la empresa
+  tipo: 'stock_bajo' | 'caducidad_proxima' | 'caducado' | 'merma_alta' | 'sin_movimiento';
+  habilitada: boolean;
+  umbral?: number; // días para caducidad, % para merma, etc.
+  destinatarios?: string[]; // emails o userIds
+  frecuencia: 'inmediata' | 'diaria' | 'semanal';
+  ultimaEjecucion?: string;
+}
+
+/** Esquema IndexedDB v1 */
+export interface SaregaDBSchema extends DBSchema {
+  empresas: {
+    key: string;
+    value: Empresa;
+    indexes: { 'by-activa': boolean; 'by-cif': string };
+  };
+  establecimientos: {
+    key: string;
+    value: Establecimiento;
+    indexes: { 'by-empresa': string; 'by-activo': boolean };
+  };
+  proveedores: {
+    key: string;
+    value: Proveedor;
+    indexes: { 'by-empresa': string; 'by-activo': boolean; 'by-cif': string };
+  };
+  materiasPrimas: {
+    key: string;
+    value: MateriaPrima;
+    indexes: { 'by-empresa': string; 'by-activa': boolean; 'by-categoria': string; 'by-proveedor': string };
+  };
+  lotes: {
+    key: string;
+    value: Lote;
+    indexes: {
+      'by-empresa': string;
+      'by-establecimiento': string;
+      'by-materiaPrima': string;
+      'by-proveedor': string;
+      'by-estado': string;
+      'by-caducidad': string; // fechaCaducidad
+      'by-fechaEntrada': string;
+      'by-mp-estado-caducidad': [string, string, string]; // materiaPrimaId, estado, fechaCaducidad
+    };
+  };
+  movimientos: {
+    key: string;
+    value: Movimiento;
+    indexes: {
+      'by-empresa': string;
+      'by-establecimiento': string;
+      'by-lote': string;
+      'by-materiaPrima': string;
+      'by-tipo': string;
+      'by-fecha': string; // createdAt
+      'by-usuario': string;
+      'by-lote-fecha': [string, string]; // loteId, createdAt
+    };
+  };
+  documentos: {
+    key: string;
+    value: Documento;
+    indexes: {
+      'by-empresa': string;
+      'by-establecimiento': string;
+      'by-tipo': string;
+      'by-proveedor': string;
+      'by-fecha': string;
+      'by-numero': string;
+    };
+  };
+  auditLog: {
+    key: string;
+    value: AuditLog;
+    indexes: {
+      'by-empresa': string;
+      'by-entidad': string;
+      'by-entidadId': string;
+      'by-fecha': string;
+      'by-usuario': string;
+    };
+  };
+  configuracion: {
+    key: string;
+    value: Configuracion;
+    indexes: { 'by-empresa': string; 'by-clave': string; 'by-empresa-clave': [string, string] };
+  };
+  alertasConfig: {
+    key: string;
+    value: AlertaConfig;
+    indexes: { 'by-empresa': string; 'by-tipo': string; 'by-habilitada': boolean };
+  };
+}
+
+/** Tipo de base de datos tipado */
+export type SaregaDB = IDBPDatabase<SaregaDBSchema>;
+
+/** Versión actual del esquema */
+export const DB_VERSION = 1;
+export const DB_NAME = 'sarega-stock-caducidades';
+
+/** Generador de IDs deterministas (para migración idempotente) */
+export function generateId(prefix: string, ...parts: string[]): string {
+  const str = `${prefix}:${parts.join(':')}`;
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = ((hash << 5) - hash) + str.charCodeAt(i);
+    hash |= 0;
+  }
+  return `${prefix}_${Math.abs(hash).toString(36)}${Date.now().toString(36)}`;
+}
+
+/** Timestamp ISO actual */
+export function nowISO(): string {
+  return new Date().toISOString();
+}
+
+/** Claves de configuración conocidas */
+export const CONFIG_KEYS = {
+  EMPRESA_DEFAULT: 'empresa_default',
+  ESTABLECIMIENTO_DEFAULT: 'establecimiento_default',
+  DIAS_ALERTA_GLOBAL: 'dias_alerta_global',
+  TEMA: 'tema',
+  IDIOMA: 'idioma',
+  BACKUP_AUTO: 'backup_automatico',
+  BACKUP_FRECUENCIA: 'backup_frecuencia',
+} as const;
