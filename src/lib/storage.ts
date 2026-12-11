@@ -1,4 +1,6 @@
-import type { Proveedor, MateriaPrima, Lote, AlertaNivel } from './types';
+import type { Proveedor, MateriaPrima, Lote, AlertaNivel, AlertaLote, DashboardStats } from './types';
+
+export type { Proveedor, MateriaPrima, Lote, AlertaNivel, AlertaLote, DashboardStats };
 
 export const ALERTA_COLORES: Record<AlertaNivel, { bg: string; text: string; border: string }> = {
   verde: { bg: 'bg-green-50', text: 'text-green-700', border: 'border-green-200' },
@@ -30,10 +32,10 @@ export const UNIDADES_MEDIDA = [
 ] as const;
 
 export const ESTADOS_LOTE = [
-  'disponible',
-  'alerta',
-  'caducado',
-  'consumido',
+  { value: 'disponible', label: 'Disponible', color: 'success' },
+  { value: 'alerta', label: 'En Alerta', color: 'warning' },
+  { value: 'caducado', label: 'Caducado', color: 'destructive' },
+  { value: 'consumido', label: 'Consumido', color: 'muted' },
 ] as const;
 
 const STORAGE_KEYS = {

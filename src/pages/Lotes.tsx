@@ -334,6 +334,14 @@ export default function Lotes() {
     );
   };
 
+  // Count alerts for badges
+  const alertCounts = useMemo(() => {
+    return enrichedLotes.reduce((acc, l) => {
+      acc[l.nivelAlerta]++;
+      return acc;
+    }, { verde: 0, amarillo: 0, rojo: 0 } as Record<AlertaNivel, number>);
+  }, [enrichedLotes]);
+
   if (loading) {
     return (
       <div className="space-y-6 animate-pulse">
@@ -342,14 +350,6 @@ export default function Lotes() {
       </div>
     );
   }
-
-  // Count alerts for badges
-  const alertCounts = useMemo(() => {
-    return enrichedLotes.reduce((acc, l) => {
-      acc[l.nivelAlerta]++;
-      return acc;
-    }, { verde: 0, amarillo: 0, rojo: 0 } as Record<AlertaNivel, number>);
-  }, [enrichedLotes]);
 
   return (
     <div className="space-y-6">

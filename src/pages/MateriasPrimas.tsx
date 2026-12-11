@@ -207,6 +207,12 @@ export default function MateriasPrimas() {
     toast({ title: 'Exportado', description: 'CSV descargado correctamente.' });
   };
 
+  // Calculate categories for filter
+  const categorias = useMemo(() => {
+    const cats = new Set(materias.map(m => m.categoria));
+    return Array.from(cats).sort();
+  }, [materias]);
+
   if (loading) {
     return (
       <div className="space-y-6 animate-pulse">
@@ -215,12 +221,6 @@ export default function MateriasPrimas() {
       </div>
     );
   }
-
-  // Calculate categories for filter
-  const categorias = useMemo(() => {
-    const cats = new Set(materias.map(m => m.categoria));
-    return Array.from(cats).sort();
-  }, [materias]);
 
   return (
     <div className="space-y-6">

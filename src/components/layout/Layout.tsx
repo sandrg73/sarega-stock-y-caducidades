@@ -11,8 +11,7 @@ import {
   AlertTriangle,
   Menu,
   X,
-  ChevronLeft,
-  LogoIcon
+  ChevronLeft
 } from '@/components/ui/icons';
 
 interface NavItem {
@@ -61,9 +60,8 @@ export function Layout({ children }: { children: ReactNode }) {
       {/* Sidebar */}
       <aside
         className={cn(
-          'fixed lg:static z-50 h-full w-64 bg-card border-r border-border transition-transform duration-300 ease-in-out flex flex-col',
-          isMobile ? 'transform -translate-x-full lg:translate-x-0' : 'translate-x-0',
-          sidebarOpen && isMobile ? 'translate-x-0' : ''
+          'fixed top-0 left-0 lg:sticky lg:top-0 z-50 h-full lg:h-screen w-64 shrink-0 bg-card border-r border-border transition-transform duration-300 ease-in-out flex flex-col',
+          isMobile && !sidebarOpen ? '-translate-x-full lg:translate-x-0' : 'translate-x-0'
         )}
       >
         {/* Logo/Header */}
@@ -133,8 +131,8 @@ export function Layout({ children }: { children: ReactNode }) {
         </header>
 
         {/* Page content */}
-        <div className="flex-1 p-4 md:p-6 lg:p-8">
-          {children}
+        <div className="flex-1 p-4 md:p-6 lg:p-8 pb-24 lg:pb-8">
+          {children ?? <Outlet />}
         </div>
       </main>
 

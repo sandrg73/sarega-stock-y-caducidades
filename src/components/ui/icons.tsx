@@ -70,6 +70,8 @@ import {
   XCircle,
   ArrowLeft,
   ArrowRight,
+  TrendingUp,
+  TrendingDown,
 } from 'lucide-react';
 
 export {
@@ -144,4 +146,6 @@ export {
   XCircle,
   ArrowLeft,
   ArrowRight,
+  TrendingUp,
+  TrendingDown,
 };
