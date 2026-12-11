@@ -345,12 +345,12 @@ export default function Alertas() {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
-              <AlertTriangle className="h-6 w-6 text-primary" />
-              Alertas y Caducidades
-            </h1>
-            <p className="text-muted-foreground mt-1">
-              Semáforo de control de caducidades
-            </p>
+                          <AlertTriangle className="h-6 w-6 text-primary" />
+                          SAREGA STOCKS Y CADUCIDADES
+                        </h1>
+                        <p className="text-muted-foreground mt-1">
+                          Semáforo de control de caducidades
+                        </p>
           </div>
         </div>
         <Card className="text-center py-12">
@@ -379,12 +379,12 @@ export default function Alertas() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
-            <AlertTriangle className="h-6 w-6 text-primary" />
-            Alertas y Caducidades
-          </h1>
-          <p className="text-muted-foreground mt-1">
-                      Semáforo de control: 🔴 Urgente (&amp;lt;{DIAS_ALERTA_ROJO}d) · 🟡 Próximo ({DIAS_ALERTA_ROJO}-{DIAS_ALERTA_AMARILLO}d) · 🟢 Normal (&amp;gt;{DIAS_ALERTA_AMARILLO}d)
-                    </p>
+                      <AlertTriangle className="h-6 w-6 text-primary" />
+                      SAREGA STOCKS Y CADUCIDADES
+                    </h1>
+                    <p className="text-muted-foreground mt-1">
+                                Semáforo de control: 🔴 Urgente (&amp;lt;{DIAS_ALERTA_ROJO}d) · 🟡 Próximo ({DIAS_ALERTA_ROJO}-{DIAS_ALERTA_AMARILLO}d) · 🟢 Normal (&amp;gt;{DIAS_ALERTA_AMARILLO}d)
+                              </p>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" onClick={loadData}>

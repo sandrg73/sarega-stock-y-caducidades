@@ -109,7 +109,7 @@ export function Layout({ children }: { children: ReactNode }) {
         {/* Footer info */}
         <div className="p-3 border-t border-border">
           <p className="text-xs text-muted-foreground text-center">
-            SAREGA Stock y Caducidades v1.0
+            SAREGA STOCKS Y CADUCIDADES v1.0
           </p>
         </div>
       </aside>
