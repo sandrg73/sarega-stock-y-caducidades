@@ -52,7 +52,7 @@ function StatCard({
   href?: string;
 }) {
   return (
-    <Card className="hover:shadow-md transition-shadow cursor-pointer" onClick={() => href && window.location.href = href}>
+    <Card className="hover:shadow-md transition-shadow cursor-pointer" onClick={() => { if (href) window.location.href = href; }}>
       <CardHeader className="pb-2">
         <CardTitle className="text-sm font-medium text-muted-foreground flex items-center justify-between">
           <span>{title}</span>
