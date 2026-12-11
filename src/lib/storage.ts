@@ -1,4 +1,13 @@
-import type { Proveedor, MateriaPrima, Lote } from './types';
+import type { Proveedor, MateriaPrima, Lote, AlertaNivel } from './types';
+
+export const ALERTA_COLORES: Record<AlertaNivel, { bg: string; text: string; border: string }> = {
+  verde: { bg: 'bg-green-50', text: 'text-green-700', border: 'border-green-200' },
+  amarillo: { bg: 'bg-yellow-50', text: 'text-yellow-700', border: 'border-yellow-200' },
+  rojo: { bg: 'bg-red-50', text: 'text-red-700', border: 'border-red-200' },
+};
+
+export const DIAS_ALERTA_AMARILLO = 7;
+export const DIAS_ALERTA_ROJO = 2;
 
 const STORAGE_KEYS = {
   proveedores: 'sarega_proveedores',
