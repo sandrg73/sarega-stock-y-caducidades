@@ -1,0 +1,18 @@
+// Services barrel export
+export * from './proveedorService';
+export * from './materiaPrimaService';
+export * from './loteService';
+export * from './dashboardService';
+export * from './alertaService';
+export * from './initializeData';
+export * from './csvExport';
+
+// Re-export constants from types for backward compatibility
+export {
+  ALERTA_COLORES,
+  DIAS_ALERTA_AMARILLO,
+  DIAS_ALERTA_ROJO,
+  CATEGORIAS_MATERIA_PRIMA,
+  UNIDADES_MEDIDA,
+  ESTADOS_LOTE
+} from '../types';

@@ -24,18 +24,16 @@ import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import {
-  getProveedores,
-  getMateriasPrimas,
-  getLotes,
+  dashboardService,
   initializeDummyData,
+  type DashboardStats,
   type Lote,
   type MateriaPrima,
-  type DashboardStats,
-  DIAS_ALERTA_AMARILLO,
-  DIAS_ALERTA_ROJO,
   ALERTA_COLORES,
-  type AlertaNivel
-} from '@/lib/storage';
+  type AlertaNivel,
+  DIAS_ALERTA_AMARILLO,
+  DIAS_ALERTA_ROJO
+} from '@/lib/services';
 
 function StatCard({ 
   title, 
@@ -206,66 +204,24 @@ export default function Dashboard() {
     lotesProximosCaducar: 0,
     lotesCaducados: 0,
     valorStockTotal: 0,
+    recentLotes: [],
+    alertCounts: { verde: 0, amarillo: 0, rojo: 0 },
   });
-  const [alertCounts, setAlertCounts] = useState({ verde: 0, amarillo: 0, rojo: 0 });
-  const [recentLotes, setRecentLotes] = useState<Lote[]>([]);
   const [materiasPrimas, setMateriasPrimas] = useState<MateriaPrima[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const calculateStats = () => {
-    initializeDummyData();
-    
-    const proveedores = getProveedores();
-    const materiasPrimasData = getMateriasPrimas();
-    const lotes = getLotes();
-    
-    const hoy = new Date();
-    hoy.setHours(0, 0, 0, 0);
-    
-    let proximosCaducar = 0;
-    let caducados = 0;
-    let verde = 0, amarillo = 0, rojo = 0;
-    
-    // Sort lotes by expiration date
-    const sortedLotes = [...lotes].sort((a, b) => 
-      new Date(a.fechaCaducidad).getTime() - new Date(b.fechaCaducidad).getTime()
-    );
-    
-    lotes.forEach(lote => {
-      const caducidad = new Date(lote.fechaCaducidad);
-      caducidad.setHours(0, 0, 0, 0);
-      const diff = Math.ceil((caducidad.getTime() - hoy.getTime()) / (1000 * 60 * 60 * 24));
-      
-      if (lote.estado === 'caducado' || diff < 0) {
-        caducados++;
-        rojo++;
-      } else if (diff <= DIAS_ALERTA_ROJO) {
-        proximosCaducar++;
-        rojo++;
-      } else if (diff <= DIAS_ALERTA_AMARILLO) {
-        proximosCaducar++;
-        amarillo++;
-      } else {
-        verde++;
-      }
-    });
-    
-    setStats({
-      totalProveedores: proveedores.length,
-      totalMateriasPrimas: materiasPrimasData.length,
-      totalLotes: lotes.length,
-      lotesProximosCaducar: proximosCaducar,
-      lotesCaducados: caducados,
-      valorStockTotal: 0, // Would need price data
-    });
-    setAlertCounts({ verde, amarillo, rojo });
-    setRecentLotes(sortedLotes);
-    setMateriasPrimas(materiasPrimasData);
+  const loadData = async () => {
+    setLoading(true);
+    await initializeDummyData();
+    const data = await dashboardService.getStats();
+    setStats(data);
+    const materias = await import('@/lib/services').then(m => m.materiaPrimaService.getAll());
+    setMateriasPrimas(materias);
     setLoading(false);
   };
 
   useEffect(() => {
-    calculateStats();
+    loadData();
   }, []);
 
   if (loading) {
@@ -292,7 +248,7 @@ export default function Dashboard() {
           </p>
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={calculateStats}>
+          <Button variant="outline" size="sm" onClick={loadData}>
             <RefreshCw className="h-4 w-4 mr-2" /> Actualizar
           </Button>
           <Button asChild>
@@ -346,9 +302,9 @@ export default function Dashboard() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
-            <AlertBadge nivel="rojo" count={alertCounts.rojo} />
-            <AlertBadge nivel="amarillo" count={alertCounts.amarillo} />
-            <AlertBadge nivel="verde" count={alertCounts.verde} />
+            <AlertBadge nivel="rojo" count={stats.alertCounts.rojo} />
+            <AlertBadge nivel="amarillo" count={stats.alertCounts.amarillo} />
+            <AlertBadge nivel="verde" count={stats.alertCounts.verde} />
           </CardContent>
         </Card>
 
@@ -364,7 +320,7 @@ export default function Dashboard() {
             <p className="text-sm text-muted-foreground mt-1">
               {stats.lotesCaducados} ya caducados
             </p>
-            <Button 
+            Button 
               variant="outline" 
               size="sm" 
               className="mt-3 w-full"
@@ -409,7 +365,7 @@ export default function Dashboard() {
           </Button>
         </CardHeader>
         <CardContent>
-          <RecentLotesTable lotes={recentLotes} materiasPrimas={materiasPrimas} />
+          <RecentLotesTable lotes={stats.recentLotes} materiasPrimas={materiasPrimas} />
         </CardContent>
       </Card>
 

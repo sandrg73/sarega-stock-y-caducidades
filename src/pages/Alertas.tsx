@@ -13,7 +13,6 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Progress } from '@/components/ui/progress';
-import { Toast, Toaster } from '@/components/ui/toast';
 import { useToast } from '@/components/ui/use-toast';
 import {
   AlertTriangle, CheckCircle, AlertCircle, Clock, Download, Filter, ChevronUp, ChevronDown,
@@ -21,22 +20,14 @@ import {
   TrendingUp, TrendingDown, Minus, Plus, Info
 } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
-import {
-  getLotes,
-  getMateriasPrimas,
-  getProveedores,
-  type Lote,
-  type MateriaPrima,
-  type Proveedor,
-  exportToCSV,
-  DIAS_ALERTA_AMARILLO,
-  DIAS_ALERTA_ROJO,
-  ALERTA_COLORES,
-  type AlertaNivel,
-  type AlertaLote
-} from '@/lib/storage';
-
-type TabType = 'all' | 'rojo' | 'amarillo' | 'verde' | 'caducados';
+import { 
+  alertaService, 
+  exportToCSV, 
+  DIAS_ALERTA_AMARILLO, 
+  DIAS_ALERTA_ROJO, 
+  ALERTA_COLORES 
+} from '@/lib/services';
+import type { AlertaLote, AlertaNivel, TabType } from '@/lib/types';
 
 const TABS: { id: TabType; label: string; icon: React.ReactNode; color: string }[] = [
   { id: 'all', label: 'Todas', icon: <AlertTriangle className="h-4 w-4" />, color: 'text-primary' },
@@ -47,9 +38,7 @@ const TABS: { id: TabType; label: string; icon: React.ReactNode; color: string }
 ];
 
 export default function Alertas() {
-  const [lotes, setLotes] = useState<Lote[]>([]);
-  const [materiasPrimas, setMateriasPrimas] = useState<MateriaPrima[]>([]);
-  const [proveedores, setProveedores] = useState<Proveedor[]>([]);
+  const [alertasLotes, setAlertasLotes] = useState<AlertaLote[]>([]);
   const [activeTab, setActiveTab] = useState<TabType>('all');
   const [sortConfig, setSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' }>({ key: 'fechaCaducidad', direction: 'asc' });
   const [loading, setLoading] = useState(true);
@@ -60,51 +49,20 @@ export default function Alertas() {
     loadData();
   }, []);
 
-  const loadData = () => {
-    const lotesData = getLotes();
-    const materiasData = getMateriasPrimas();
-    const proveedoresData = getProveedores();
-    setLotes(lotesData);
-    setMateriasPrimas(materiasData);
-    setProveedores(proveedoresData);
-    setLoading(false);
+  const loadData = async () => {
+    try {
+      const data = await alertaService.getAllAlertas();
+      setAlertasLotes(data);
+    } catch (error) {
+      toast({ 
+        title: 'Error', 
+        description: 'No se pudieron cargar las alertas.',
+        variant: 'destructive' 
+      });
+    } finally {
+      setLoading(false);
+    }
   };
-
-  // Get related names
-  const getMateriaNombre = (id: string) => materiasPrimas.find(m => m.id === id)?.nombre || 'Desconocida';
-  const getProveedorNombre = (id: string) => proveedores.find(p => p.id === id)?.nombre || 'Desconocido';
-  const getUnidad = (materiaPrimaId: string) => materiasPrimas.find(m => m.id === materiaPrimaId)?.unidad || '';
-
-  // Calculate days remaining and alert level
-  const calculateDiasRestantes = (fechaCaducidad: string): number => {
-    const hoy = new Date();
-    hoy.setHours(0, 0, 0, 0);
-    const caducidad = new Date(fechaCaducidad);
-    caducidad.setHours(0, 0, 0, 0);
-    return Math.ceil((caducidad.getTime() - hoy.getTime()) / (1000 * 60 * 60 * 24));
-  };
-
-  const getAlertaNivel = (dias: number, estado: Lote['estado']): AlertaNivel => {
-    if (estado === 'caducado' || dias < 0) return 'rojo';
-    if (dias <= DIAS_ALERTA_ROJO) return 'rojo';
-    if (dias <= DIAS_ALERTA_AMARILLO) return 'amarillo';
-    return 'verde';
-  };
-
-  // Enrich lotes with calculated fields
-  const alertasLotes = useMemo((): AlertaLote[] => {
-    return lotes.map(lote => {
-      const diasRestantes = calculateDiasRestantes(lote.fechaCaducidad);
-      const nivelAlerta = getAlertaNivel(diasRestantes, lote.estado);
-      return {
-        ...lote,
-        diasRestantes,
-        nivelAlerta,
-        materiaPrimaNombre: getMateriaNombre(lote.materiaPrimaId),
-        proveedorNombre: getProveedorNombre(lote.proveedorId),
-      };
-    }).sort((a, b) => a.diasRestantes - b.diasRestantes);
-  }, [lotes, materiasPrimas, proveedores]);
 
   // Filter by tab
   const filteredAlertas = useMemo(() => {
@@ -170,7 +128,7 @@ export default function Alertas() {
       'Días Restantes': a.diasRestantes < 0 ? `Vencido hace ${Math.abs(a.diasRestantes)} días` : a.diasRestantes === 0 ? 'Hoy' : `${a.diasRestantes} días`,
       'Nivel Alerta': a.nivelAlerta.toUpperCase(),
       Estado: a.estado,
-      Cantidad: `${a.cantidad} ${getUnidad(a.materiaPrimaId)}`,
+      Cantidad: `${a.cantidad} ${a.unidad || ''}`,
       Ubicación: a.ubicacion || '',
       Notas: a.notas || '',
     }));
@@ -264,7 +222,7 @@ export default function Alertas() {
                 </span>
                 <span className="flex items-center gap-1">
                   <Package className="h-3.5 w-3.5" />
-                  {alerta.cantidad} {getUnidad(alerta.materiaPrimaId)}
+                  {alerta.cantidad} {alerta.unidad || ''}
                 </span>
                 {alerta.ubicacion && (
                   <span className="flex items-center gap-1">
@@ -345,12 +303,12 @@ export default function Alertas() {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
-                          <AlertTriangle className="h-6 w-6 text-primary" />
-                          SAREGA STOCKS Y CADUCIDADES
-                        </h1>
-                        <p className="text-muted-foreground mt-1">
-                          Semáforo de control de caducidades
-                        </p>
+              <AlertTriangle className="h-6 w-6 text-primary" />
+              SAREGA STOCKS Y CADUCIDADES
+            </h1>
+            <p className="text-muted-foreground mt-1">
+              Semáforo de control de caducidades
+            </p>
           </div>
         </div>
         <Card className="text-center py-12">
@@ -379,12 +337,12 @@ export default function Alertas() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
-                      <AlertTriangle className="h-6 w-6 text-primary" />
-                      SAREGA STOCKS Y CADUCIDADES
-                    </h1>
-                    <p className="text-muted-foreground mt-1">
-                                Semáforo de control: 🔴 Urgente (&amp;lt;{DIAS_ALERTA_ROJO}d) · 🟡 Próximo ({DIAS_ALERTA_ROJO}-{DIAS_ALERTA_AMARILLO}d) · 🟢 Normal (&amp;gt;{DIAS_ALERTA_AMARILLO}d)
-                              </p>
+            <AlertTriangle className="h-6 w-6 text-primary" />
+            SAREGA STOCKS Y CADUCIDADES
+          </h1>
+          <p className="text-muted-foreground mt-1">
+            Semáforo de control: 🔴 Urgente (&lt;{DIAS_ALERTA_ROJO}d) · 🟡 Próximo ({DIAS_ALERTA_ROJO}-{DIAS_ALERTA_AMARILLO}d) · 🟢 Normal (&gt;{DIAS_ALERTA_AMARILLO}d)
+          </p>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" onClick={loadData}>
@@ -532,8 +490,6 @@ export default function Alertas() {
           </div>
         </CardContent>
       </Card>
-
-      <Toaster />
     </div>
   );
 }

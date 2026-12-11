@@ -12,24 +12,17 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableFooter } from '@/components/ui/table';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Toast, Toaster } from '@/components/ui/toast';
 import { useToast } from '@/components/ui/use-toast';
 import {
   Plus, Search, Download, Edit, Trash2, X, Filter, ChevronUp, ChevronDown,
   Truck, Mail, Phone, MapPin, Building2, MoreHorizontal, Eye
 } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
-import {
-  getProveedores,
-  addProveedor,
-  updateProveedor,
-  deleteProveedor,
-  type Proveedor,
-  exportToCSV
-} from '@/lib/storage';
+import { proveedorService, exportToCSV } from '@/lib/services';
+import type { Proveedor } from '@/lib/types';
 
 const COLUMNS = [
   { key: 'nombre', label: 'Nombre' },
@@ -63,11 +56,20 @@ export default function Proveedores() {
     loadProveedores();
   }, []);
 
-  const loadProveedores = () => {
-    const data = getProveedores();
-    setProveedores(data);
-    setFilteredProveedores(data);
-    setLoading(false);
+  const loadProveedores = async () => {
+    try {
+      const data = await proveedorService.getAll();
+      setProveedores(data);
+      setFilteredProveedores(data);
+    } catch (error) {
+      toast({ 
+        title: 'Error', 
+        description: 'No se pudieron cargar los proveedores.',
+        variant: 'destructive' 
+      });
+    } finally {
+      setLoading(false);
+    }
   };
 
   // Filter and sort
@@ -78,10 +80,10 @@ export default function Proveedores() {
       const term = searchTerm.toLowerCase();
       result = result.filter(p => 
         p.nombre.toLowerCase().includes(term) ||
-        p.contacto.toLowerCase().includes(term) ||
-        p.email.toLowerCase().includes(term) ||
-        p.telefono.includes(term) ||
-        p.direccion.toLowerCase().includes(term)
+        p.contacto?.toLowerCase().includes(term) ||
+        p.email?.toLowerCase().includes(term) ||
+        p.telefono?.includes(term) ||
+        p.direccion?.toLowerCase().includes(term)
       );
     }
     
@@ -113,9 +115,9 @@ export default function Proveedores() {
     setEditingProveedor(proveedor);
     setFormData({
       nombre: proveedor.nombre,
-      contacto: proveedor.contacto,
-      telefono: proveedor.telefono,
-      email: proveedor.email,
+      contacto: proveedor.contacto || '',
+      telefono: proveedor.telefono || '',
+      email: proveedor.email || '',
       direccion: proveedor.direccion,
       notas: proveedor.notas || '',
     });
@@ -139,10 +141,10 @@ export default function Proveedores() {
     
     try {
       if (editingProveedor) {
-        updateProveedor(editingProveedor.id, formData);
+        await proveedorService.update(editingProveedor.id, formData);
         toast({ title: 'Proveedor actualizado', description: 'Los cambios se han guardado correctamente.' });
       } else {
-        addProveedor(formData);
+        await proveedorService.create(formData);
         toast({ title: 'Proveedor creado', description: 'El proveedor se ha añadido correctamente.' });
       }
       setDialogOpen(false);
@@ -150,7 +152,7 @@ export default function Proveedores() {
     } catch (error) {
       toast({ 
         title: 'Error', 
-        description: 'No se ha podido guardar el proveedor.',
+        description: error instanceof Error ? error.message : 'No se ha podido guardar el proveedor.',
         variant: 'destructive' 
       });
     } finally {
@@ -158,20 +160,28 @@ export default function Proveedores() {
     }
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if (confirm('¿Estás seguro de que quieres eliminar este proveedor?')) {
-      deleteProveedor(id);
-      toast({ title: 'Proveedor eliminado', description: 'El proveedor se ha eliminado correctamente.' });
-      loadProveedores();
+      try {
+        await proveedorService.delete(id);
+        toast({ title: 'Proveedor eliminado', description: 'El proveedor se ha eliminado correctamente.' });
+        loadProveedores();
+      } catch (error) {
+        toast({ 
+          title: 'Error', 
+          description: 'No se ha podido eliminar el proveedor.',
+          variant: 'destructive' 
+        });
+      }
     }
   };
 
   const handleExportCSV = () => {
     const dataToExport = filteredProveedores.map(p => ({
       Nombre: p.nombre,
-      Contacto: p.contacto,
-      Teléfono: p.telefono,
-      Email: p.email,
+      Contacto: p.contacto || '',
+      Teléfono: p.telefono || '',
+      Email: p.email || '',
       Dirección: p.direccion,
       Notas: p.notas || '',
       'Fecha Creación': new Date(p.createdAt).toLocaleDateString('es-ES'),
@@ -424,8 +434,6 @@ export default function Proveedores() {
           </form>
         </DialogContent>
       </Dialog>
-
-      <Toaster />
     </div>
   );
 }

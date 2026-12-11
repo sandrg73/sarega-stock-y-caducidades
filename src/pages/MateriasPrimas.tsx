@@ -15,25 +15,14 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableFooter } from '@/components/ui/table';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Toast, Toaster } from '@/components/ui/toast';
 import { useToast } from '@/components/ui/use-toast';
 import {
   Plus, Search, Download, Edit, Trash2, Filter, ChevronUp, ChevronDown,
   Package, Tag, Warehouse, Building2, MoreHorizontal, AlertTriangle, CheckCircle
 } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
-import {
-  getMateriasPrimas,
-  addMateriaPrima,
-  updateMateriaPrima,
-  deleteMateriaPrima,
-  getProveedores,
-  type MateriaPrima,
-  type Proveedor,
-  exportToCSV,
-  CATEGORIAS_MATERIA_PRIMA,
-  UNIDADES_MEDIDA
-} from '@/lib/storage';
+import { materiaPrimaService, exportToCSV, CATEGORIAS_MATERIA_PRIMA, UNIDADES_MEDIDA } from '@/lib/services';
+import type { MateriaPrima, Proveedor } from '@/lib/types';
 
 const COLUMNS = [
   { key: 'nombre', label: 'Nombre' },
@@ -71,13 +60,24 @@ export default function MateriasPrimas() {
     loadData();
   }, []);
 
-  const loadData = () => {
-    const materiasData = getMateriasPrimas();
-    const proveedoresData = getProveedores();
-    setMaterias(materiasData);
-    setFilteredMaterias(materiasData);
-    setProveedores(proveedoresData);
-    setLoading(false);
+  const loadData = async () => {
+    try {
+      const [materiasData, proveedoresData] = await Promise.all([
+        materiaPrimaService.getAll(),
+        materiaPrimaService.getProveedores(),
+      ]);
+      setMaterias(materiasData);
+      setFilteredMaterias(materiasData);
+      setProveedores(proveedoresData);
+    } catch (error) {
+      toast({ 
+        title: 'Error', 
+        description: 'No se pudieron cargar los datos.',
+        variant: 'destructive' 
+      });
+    } finally {
+      setLoading(false);
+    }
   };
 
   // Get proveedor name
@@ -165,10 +165,10 @@ export default function MateriasPrimas() {
     
     try {
       if (editingMateria) {
-        updateMateriaPrima(editingMateria.id, formData);
+        await materiaPrimaService.update(editingMateria.id, formData);
         toast({ title: 'Materia prima actualizada', description: 'Los cambios se han guardado correctamente.' });
       } else {
-        addMateriaPrima(formData);
+        await materiaPrimaService.create(formData);
         toast({ title: 'Materia prima creada', description: 'La materia prima se ha añadido correctamente.' });
       }
       setDialogOpen(false);
@@ -176,7 +176,7 @@ export default function MateriasPrimas() {
     } catch (error) {
       toast({ 
         title: 'Error', 
-        description: 'No se ha podido guardar la materia prima.',
+        description: error instanceof Error ? error.message : 'No se ha podido guardar la materia prima.',
         variant: 'destructive' 
       });
     } finally {
@@ -184,11 +184,19 @@ export default function MateriasPrimas() {
     }
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if (confirm('¿Estás seguro de que quieres eliminar esta materia prima?')) {
-      deleteMateriaPrima(id);
-      toast({ title: 'Materia prima eliminada', description: 'La materia prima se ha eliminado correctamente.' });
-      loadData();
+      try {
+        await materiaPrimaService.delete(id);
+        toast({ title: 'Materia prima eliminada', description: 'La materia prima se ha eliminado correctamente.' });
+        loadData();
+      } catch (error) {
+        toast({ 
+          title: 'Error', 
+          description: 'No se ha podido eliminar la materia prima.',
+          variant: 'destructive' 
+        });
+      }
     }
   };
 
@@ -492,8 +500,6 @@ export default function MateriasPrimas() {
           </form>
         </DialogContent>
       </Dialog>
-
-      <Toaster />
     </div>
   );
 }

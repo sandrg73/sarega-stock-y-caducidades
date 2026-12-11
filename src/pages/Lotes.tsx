@@ -17,7 +17,6 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableFooter } from '@/components/ui/table';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Toast, Toaster } from '@/components/ui/toast';
 import { useToast } from '@/components/ui/use-toast';
 import {
   Plus, Search, Download, Edit, Trash2, Filter, ChevronUp, ChevronDown,
@@ -25,23 +24,15 @@ import {
   Clock, MoreHorizontal, Eye, RotateCcw
 } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
-import {
-  getLotes,
-  addLote,
-  updateLote,
-  deleteLote,
-  getMateriasPrimas,
-  getProveedores,
-  type Lote,
-  type MateriaPrima,
-  type Proveedor,
-  exportToCSV,
-  DIAS_ALERTA_AMARILLO,
-  DIAS_ALERTA_ROJO,
-  ALERTA_COLORES,
-  type AlertaNivel,
-  ESTADOS_LOTE
-} from '@/lib/storage';
+import { 
+  loteService, 
+  exportToCSV, 
+  DIAS_ALERTA_AMARILLO, 
+  DIAS_ALERTA_ROJO, 
+  ALERTA_COLORES, 
+  ESTADOS_LOTE 
+} from '@/lib/services';
+import type { Lote, MateriaPrima, Proveedor, AlertaNivel } from '@/lib/types';
 
 const COLUMNS = [
   { key: 'numeroLote', label: 'Nº Lote' },
@@ -57,9 +48,17 @@ const COLUMNS = [
 
 type SortableKey = 'numeroLote' | 'materiaPrimaId' | 'proveedorId' | 'fechaEntrada' | 'fechaCaducidad' | 'cantidad' | 'ubicacion';
 
+interface LoteEnriquecido extends Lote {
+  diasRestantes: number;
+  nivelAlerta: AlertaNivel;
+  materiaPrimaNombre: string;
+  proveedorNombre: string;
+  unidad: string;
+}
+
 export default function Lotes() {
-  const [lotes, setLotes] = useState<Lote[]>([]);
-  const [filteredLotes, setFilteredLotes] = useState<Lote[]>([]);
+  const [lotes, setLotes] = useState<LoteEnriquecido[]>([]);
+  const [filteredLotes, setFilteredLotes] = useState<LoteEnriquecido[]>([]);
   const [materiasPrimas, setMateriasPrimas] = useState<MateriaPrima[]>([]);
   const [proveedores, setProveedores] = useState<Proveedor[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
@@ -89,56 +88,30 @@ export default function Lotes() {
     loadData();
   }, []);
 
-  const loadData = () => {
-    const lotesData = getLotes();
-    const materiasData = getMateriasPrimas();
-    const proveedoresData = getProveedores();
-    setLotes(lotesData);
-    setMateriasPrimas(materiasData);
-    setProveedores(proveedoresData);
-    setLoading(false);
+  const loadData = async () => {
+    try {
+      const [lotesData, materiasData, proveedoresData] = await Promise.all([
+        loteService.getAllEnriched(),
+        loteService.getMateriasPrimas(),
+        loteService.getProveedores(),
+      ]);
+      setLotes(lotesData);
+      setMateriasPrimas(materiasData);
+      setProveedores(proveedoresData);
+    } catch (error) {
+      toast({ 
+        title: 'Error', 
+        description: 'No se pudieron cargar los datos.',
+        variant: 'destructive' 
+      });
+    } finally {
+      setLoading(false);
+    }
   };
-
-  // Get related names
-  const getMateriaNombre = (id: string) => materiasPrimas.find(m => m.id === id)?.nombre || 'Desconocida';
-  const getProveedorNombre = (id: string) => proveedores.find(p => p.id === id)?.nombre || 'Desconocido';
-  const getUnidad = (materiaPrimaId: string) => materiasPrimas.find(m => m.id === materiaPrimaId)?.unidad || '';
-
-  // Calculate days remaining and alert level
-  const calculateDiasRestantes = (fechaCaducidad: string): number => {
-    const hoy = new Date();
-    hoy.setHours(0, 0, 0, 0);
-    const caducidad = new Date(fechaCaducidad);
-    caducidad.setHours(0, 0, 0, 0);
-    return Math.ceil((caducidad.getTime() - hoy.getTime()) / (1000 * 60 * 60 * 24));
-  };
-
-  const getAlertaNivel = (dias: number, estado: Lote['estado']): AlertaNivel => {
-    if (estado === 'caducado' || dias < 0) return 'rojo';
-    if (dias <= DIAS_ALERTA_ROJO) return 'rojo';
-    if (dias <= DIAS_ALERTA_AMARILLO) return 'amarillo';
-    return 'verde';
-  };
-
-  // Enrich lotes with calculated fields
-  const enrichedLotes = useMemo(() => {
-    return lotes.map(lote => {
-      const diasRestantes = calculateDiasRestantes(lote.fechaCaducidad);
-      const nivelAlerta = getAlertaNivel(diasRestantes, lote.estado);
-      return {
-        ...lote,
-        diasRestantes,
-        nivelAlerta,
-        materiaPrimaNombre: getMateriaNombre(lote.materiaPrimaId),
-        proveedorNombre: getProveedorNombre(lote.proveedorId),
-        unidad: getUnidad(lote.materiaPrimaId),
-      };
-    });
-  }, [lotes, materiasPrimas, proveedores]);
 
   // Filter and sort
   useEffect(() => {
-    let result = [...enrichedLotes];
+    let result = [...lotes];
     
     if (searchTerm) {
       const term = searchTerm.toLowerCase();
@@ -146,7 +119,7 @@ export default function Lotes() {
         l.numeroLote.toLowerCase().includes(term) ||
         l.materiaPrimaNombre.toLowerCase().includes(term) ||
         l.proveedorNombre.toLowerCase().includes(term) ||
-        l.ubicacion.toLowerCase().includes(term)
+        l.ubicacion?.toLowerCase().includes(term)
       );
     }
     
@@ -179,7 +152,7 @@ export default function Lotes() {
     });
     
     setFilteredLotes(result);
-  }, [enrichedLotes, searchTerm, estadoFilter, alertaFilter, sortConfig]);
+  }, [lotes, searchTerm, estadoFilter, alertaFilter, sortConfig]);
 
   const handleSort = (key: SortableKey) => {
     setSortConfig(prev => ({
@@ -231,10 +204,10 @@ export default function Lotes() {
   // Update unidad when materiaPrima changes
   useEffect(() => {
     if (formData.materiaPrimaId) {
-      const unidad = getUnidad(formData.materiaPrimaId);
-      if (unidad) setFormData(prev => ({ ...prev, unidad }));
+      const materia = materiasPrimas.find(m => m.id === formData.materiaPrimaId);
+      if (materia?.unidad) setFormData(prev => ({ ...prev, unidad: materia.unidad }));
     }
-  }, [formData.materiaPrimaId]);
+  }, [formData.materiaPrimaId, materiasPrimas]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -247,10 +220,10 @@ export default function Lotes() {
       };
       
       if (editingLote) {
-        updateLote(editingLote.id, dataToSubmit);
+        await loteService.update(editingLote.id, dataToSubmit);
         toast({ title: 'Lote actualizado', description: 'Los cambios se han guardado correctamente.' });
       } else {
-        addLote(dataToSubmit);
+        await loteService.create(dataToSubmit);
         toast({ title: 'Lote creado', description: 'El lote se ha añadido correctamente.' });
       }
       setDialogOpen(false);
@@ -258,7 +231,7 @@ export default function Lotes() {
     } catch (error) {
       toast({ 
         title: 'Error', 
-        description: 'No se ha podido guardar el lote.',
+        description: error instanceof Error ? error.message : 'No se ha podido guardar el lote.',
         variant: 'destructive' 
       });
     } finally {
@@ -266,11 +239,19 @@ export default function Lotes() {
     }
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if (confirm('¿Estás seguro de que quieres eliminar este lote?')) {
-      deleteLote(id);
-      toast({ title: 'Lote eliminado', description: 'El lote se ha eliminado correctamente.' });
-      loadData();
+      try {
+        await loteService.delete(id);
+        toast({ title: 'Lote eliminado', description: 'El lote se ha eliminado correctamente.' });
+        loadData();
+      } catch (error) {
+        toast({ 
+          title: 'Error', 
+          description: 'No se ha podido eliminar el lote.',
+          variant: 'destructive' 
+        });
+      }
     }
   };
 
@@ -281,12 +262,12 @@ export default function Lotes() {
       Proveedor: l.proveedorNombre,
       Entrada: format(parseISO(l.fechaEntrada), 'dd/MM/yyyy', { locale: es }),
       Caducidad: format(parseISO(l.fechaCaducidad), 'dd/MM/yyyy', { locale: es }),
-      'Días Restantes': l.diasRestantes,
+      'Días Restantes': l.diasRestantes < 0 ? `Vencido hace ${Math.abs(l.diasRestantes)} días` : l.diasRestantes === 0 ? 'Hoy' : `${l.diasRestantes} días`,
       Estado: l.estado,
       Cantidad: l.cantidad,
       Unidad: l.unidad,
       Ubicación: l.ubicacion || '',
-      'Nivel Alerta': l.nivelAlerta,
+      'Nivel Alerta': l.nivelAlerta.toUpperCase(),
       Notas: l.notas || '',
     }));
     exportToCSV(dataToExport, 'lotes');
@@ -335,11 +316,11 @@ export default function Lotes() {
 
   // Count alerts for badges
   const alertCounts = useMemo(() => {
-    return enrichedLotes.reduce((acc, l) => {
+    return lotes.reduce((acc, l) => {
       acc[l.nivelAlerta]++;
       return acc;
     }, { verde: 0, amarillo: 0, rojo: 0 } as Record<AlertaNivel, number>);
-  }, [enrichedLotes]);
+  }, [lotes]);
 
   if (loading) {
     return (
@@ -387,10 +368,10 @@ export default function Lotes() {
             </Badge>
             <Badge className={cn('px-3 py-2 text-sm', ALERTA_COLORES.verde.bg, ALERTA_COLORES.verde.text, ALERTA_COLORES.verde.border)}>
               <CheckCircle className="h-4 w-4 mr-1" />
-              Normal (&amp;gt;{DIAS_ALERTA_AMARILLO}d): {alertCounts.verde}
+              Normal (&gt;{DIAS_ALERTA_AMARILLO}d): {alertCounts.verde}
             </Badge>
             <Badge variant="secondary" className="px-3 py-2 text-sm">
-              Total: {enrichedLotes.length}
+              Total: {lotes.length}
             </Badge>
           </div>
         </CardContent>
@@ -718,8 +699,6 @@ export default function Lotes() {
           </form>
         </DialogContent>
       </Dialog>
-
-      <Toaster />
     </div>
   );
 }
