@@ -9,6 +9,18 @@ export const ALERTA_COLORES: Record<AlertaNivel, { bg: string; text: string; bor
 export const DIAS_ALERTA_AMARILLO = 7;
 export const DIAS_ALERTA_ROJO = 2;
 
+export const CATEGORIAS_MATERIA_PRIMA = [
+  'Frutas y Verduras',
+  'Carnes y Pescados',
+  'Lácteos y Huevos',
+  'Cereales y Legumbres',
+  'Aceites y Grasas',
+  'Condimentos y Especias',
+  'Bebidas',
+  'Congelados',
+  'Panadería y Repostería',
+] as const;
+
 const STORAGE_KEYS = {
   proveedores: 'sarega_proveedores',
   materiasPrimas: 'sarega_materias_primas',
