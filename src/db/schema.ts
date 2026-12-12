@@ -1,4 +1,5 @@
 import { DBSchema, IDBPDatabase } from 'idb';
+import type { ValoracionNutricional } from '@/lib/nutricion';
 
 /** Tipos base compartidos */
 export interface BaseEntity {
@@ -105,6 +106,7 @@ export interface MateriaPrima extends BaseEntity {
   vidaUtilTrasAperturaDias?: number;
   alergenos?: string[];
   trazas?: string[];
+  nutricion?: ValoracionNutricional;
   fichaTecnica?: ArchivoMateriaPrima;
   fotografia?: ArchivoMateriaPrima;
   notas?: string;

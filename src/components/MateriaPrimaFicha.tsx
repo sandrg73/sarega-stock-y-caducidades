@@ -10,6 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { NUTRIENTES, normalizarNutricion, type Nutriente, type ValoracionNutricional } from '@/lib/nutricion';
 
 export const ALERGENOS = ['Cereales con gluten', 'Crustáceos', 'Huevos', 'Pescado', 'Cacahuetes', 'Soja', 'Leche', 'Frutos de cáscara', 'Apio', 'Mostaza', 'Sésamo', 'Dióxido de azufre y sulfitos', 'Altramuces', 'Moluscos'];
 const SELECT = 'h-10 w-full rounded-xl border border-input bg-background px-3 text-sm';
@@ -46,6 +47,11 @@ export function MateriaPrimaFicha({ materia, proveedores, onGuardar, onCerrar }:
   const [error, setError] = useState('');
   const [ocupado, setOcupado] = useState(false);
   const [tab, setTab] = useState('datos');
+  const [baseNutricion, setBaseNutricion] = useState<ValoracionNutricional['base']>(materia?.nutricion?.base ?? '100g');
+  const [fuenteNutricion, setFuenteNutricion] = useState(materia?.nutricion?.fuente ?? '');
+  const [valoresNutricion, setValoresNutricion] = useState<Partial<Record<Nutriente, string>>>(() => Object.fromEntries(
+    NUTRIENTES.map(([clave]) => [clave, String(materia?.nutricion?.valores[clave] ?? '')]),
+  ));
   const set = <K extends keyof DatosMateriaPrima>(key: K, value: DatosMateriaPrima[K]) => setForm(prev => ({ ...prev, [key]: value }));
 
   async function guardar(e: FormEvent) {
@@ -53,9 +59,21 @@ export function MateriaPrimaFicha({ materia, proveedores, onGuardar, onCerrar }:
     if (ocupado) return;
     setError(''); setOcupado(true);
     try {
+      const valores: ValoracionNutricional['valores'] = {};
+      let nutricion: ValoracionNutricional | undefined;
+      try {
+        for (const [clave, etiqueta, unidad] of NUTRIENTES) {
+          const texto = valoresNutricion[clave]?.trim();
+          if (!texto) continue;
+          if (!/^(?:\d+(?:[.,]\d+)?|[.,]\d+)(?:e[+-]?\d+)?$/i.test(texto)) throw new Error(`${etiqueta} (${unidad}): introduce un número igual o mayor que cero.`);
+          valores[clave] = Number(texto.replace(',', '.'));
+        }
+        nutricion = normalizarNutricion({ base: baseNutricion, fuente: fuenteNutricion, valores });
+      } catch (e) { setTab('nutricion'); throw e; }
       if (!form.nombre.trim() || !form.categoria?.trim() || !form.unidad.trim()) setTab('datos');
-      if (materia) await materiaPrimaService.update(materia.id, form);
-      else await materiaPrimaService.create(form);
+      const datos = { ...form, nutricion };
+      if (materia) await materiaPrimaService.update(materia.id, datos);
+      else await materiaPrimaService.create(datos);
       onGuardar();
     } catch (e) { setError(e instanceof Error ? e.message : 'No se pudo guardar la ficha.'); }
     finally { setOcupado(false); }
@@ -83,7 +101,20 @@ export function MateriaPrimaFicha({ materia, proveedores, onGuardar, onCerrar }:
     <DialogHeader><DialogTitle>{materia ? 'Ficha de materia prima' : 'Nueva materia prima'}</DialogTitle><DialogDescription>{materia?.codigo ?? 'El código interno se asigna automáticamente.'}</DialogDescription></DialogHeader>
     <form onSubmit={guardar} noValidate className="space-y-4">
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList className="h-auto w-full flex-wrap justify-start gap-1 rounded-xl">{[['datos','Datos'],['proveedores','Proveedores'],['conservacion','Conservación'],['alergenos','Alérgenos'],['adjuntos','Adjuntos']].map(([id,label]) => <TabsTrigger key={id} value={id} className="rounded-lg">{label}</TabsTrigger>)}</TabsList>
+        <TabsList className="h-auto w-full flex-wrap justify-start gap-1 rounded-xl">{[['datos','Datos'],['proveedores','Proveedores'],['conservacion','Conservación'],['alergenos','Alérgenos'],['nutricion','Nutrición'],['adjuntos','Adjuntos']].map(([id,label]) => <TabsTrigger key={id} value={id} className="rounded-lg">{label}</TabsTrigger>)}</TabsList>
+        <TabsContent value="nutricion" className="space-y-4">
+          <div className="space-y-3 rounded-xl border bg-muted/40 p-4">
+            <div><h3 className="font-semibold">Valoración nutricional</h3><p className="text-sm text-muted-foreground">Introduce los valores de la etiqueta o ficha técnica. Deja en blanco lo que no esté declarado; escribe 0 solo si la fuente lo indica.</p></div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-sm font-medium">Base de referencia<select className={SELECT} value={baseNutricion} onChange={e => setBaseNutricion(e.target.value === '100ml' ? '100ml' : '100g')}><option value="100g">Por 100 g</option><option value="100ml">Por 100 ml</option></select></label>
+              <label className="space-y-1 text-sm font-medium">Fuente (opcional)<Input className="rounded-xl bg-background" value={fuenteNutricion} onChange={e => setFuenteNutricion(e.target.value)} placeholder="Ej.: ficha técnica del proveedor" /></label>
+            </div>
+            <p className="text-xs text-muted-foreground">Cambiar la base no convierte los valores automáticamente.</p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {NUTRIENTES.map(([clave, etiqueta, unidad]) => <label key={clave} className="space-y-1 text-sm font-medium">{etiqueta} ({unidad})<Input className="rounded-xl" inputMode="decimal" value={valoresNutricion[clave] ?? ''} onChange={e => setValoresNutricion(prev => ({ ...prev, [clave]: e.target.value }))} placeholder="Sin declarar" /></label>)}
+          </div>
+        </TabsContent>
         <TabsContent value="datos" className="grid gap-3 sm:grid-cols-2">
           {([['nombre','Denominación *'],['ean','Código de barras EAN'],['marca','Marca comercial'],['formatoComercial','Formato comercial']] as const).map(([k,label]) => <label key={k} className="space-y-1 text-sm font-medium">{label}<Input className="rounded-xl" value={form[k] ?? ''} inputMode={k === 'ean' ? 'numeric' : undefined} onChange={e => set(k,e.target.value)} /></label>)}
           <label className="space-y-1 text-sm font-medium">Categoría *<Input className="rounded-xl" list="mp-categorias" value={form.categoria ?? ''} onChange={e => set('categoria',e.target.value)} /></label><datalist id="mp-categorias">{CATEGORIAS_MATERIA_PRIMA.map(c => <option value={c} key={c} />)}</datalist>

@@ -145,3 +145,28 @@ test('crea el primer almacén y zona sin salir de la ficha', async ({ page }) =>
   await page.reload();
   await expect(page.getByRole('row').filter({ hasText: 'LOTE-BETA' })).toContainText('Almacén Principal / Estantería A · Conservar este detalle');
 });
+
+test('guarda la valoración nutricional sin convertir campos vacíos en ceros', async ({ page }) => {
+  const url = '/materias-primas?materia=materia-a';
+  await page.goto(url);
+  const ficha = page.getByRole('dialog');
+  await ficha.getByLabel(/^Categoría/).fill('Bebidas');
+  await ficha.getByRole('tab', { name: 'Nutrición' }).click();
+  await ficha.getByLabel(/^Base de referencia/).selectOption('100ml');
+  await ficha.getByLabel('Energía (kcal)', { exact: true }).fill('42,5');
+  await ficha.getByLabel('Grasas (g)', { exact: true }).fill('0');
+  await ficha.getByLabel('Sal (g)', { exact: true }).fill('-1');
+  await ficha.getByLabel(/^Fuente/).fill('Etiqueta del proveedor');
+  await ficha.getByRole('button', { name: 'Guardar ficha' }).click();
+  await expect(ficha.getByRole('alert')).toContainText('Sal (g)');
+  await ficha.getByLabel('Sal (g)', { exact: true }).fill('');
+  await ficha.getByRole('button', { name: 'Guardar ficha' }).click();
+  await expect(ficha).toHaveCount(0);
+  await page.goto(url);
+  await ficha.getByRole('tab', { name: 'Nutrición' }).click();
+  await expect(ficha.getByLabel(/^Base de referencia/)).toHaveValue('100ml');
+  await expect(ficha.getByLabel('Energía (kcal)', { exact: true })).toHaveValue('42.5');
+  await expect(ficha.getByLabel('Grasas (g)', { exact: true })).toHaveValue('0');
+  await expect(ficha.getByLabel('Sal (g)', { exact: true })).toHaveValue('');
+  await expect(ficha.getByLabel(/^Fuente/)).toHaveValue('Etiqueta del proveedor');
+});

@@ -1,6 +1,7 @@
 import { getDB } from '@/db/connection';
 import { materiasPrimasRepository, proveedoresRepository } from '@/db/repositories';
 import type { MateriaPrima, Proveedor } from '@/db/schema';
+import { normalizarNutricion } from '@/lib/nutricion';
 import { getCurrentEmpresaId } from './empresaHelper';
 
 export type DatosMateriaPrima = Omit<MateriaPrima, 'id' | 'empresaId' | 'codigo' | 'createdAt' | 'updatedAt' | 'deletedAt'> & { proveedoresIds?: string[] };
@@ -48,6 +49,7 @@ export class MateriaPrimaService {
 
   private async guardar(data: DatosMateriaPrima, id?: string): Promise<MateriaPrima> {
     const { proveedoresIds, ...campos } = data;
+    if ('nutricion' in campos) campos.nutricion = normalizarNutricion(campos.nutricion);
     const nombre = campos.nombre.trim();
     if (!nombre || !campos.categoria?.trim() || !campos.unidad.trim()) throw new Error('Indica la denominación, la categoría y la unidad de medida.');
     const ean = campos.ean?.trim() || undefined;
