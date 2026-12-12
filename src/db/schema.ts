@@ -10,12 +10,22 @@ export interface BaseEntity {
 
 export interface Empresa extends BaseEntity {
   nombre: string;
+  razonSocial?: string;
+  nombreComercial?: string;
   cif: string;
   direccion?: string;
   telefono?: string;
   email?: string;
+  registroSanitario?: string;
+  responsable?: string;
   logo?: string; // base64 o URL
   activa: boolean;
+}
+
+export interface Almacen {
+  id: string;
+  nombre: string;
+  zonas: { id: string; nombre: string }[];
 }
 
 export interface Establecimiento extends BaseEntity {
@@ -25,6 +35,8 @@ export interface Establecimiento extends BaseEntity {
   telefono?: string;
   email?: string;
   responsable?: string;
+  registroSanitario?: string;
+  almacenes?: Almacen[];
   activo: boolean;
 }
 

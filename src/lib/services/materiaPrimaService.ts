@@ -1,5 +1,5 @@
 import { getDB } from '@/db/connection';
-import { empresasRepository, materiasPrimasRepository, proveedoresRepository } from '@/db/repositories';
+import { materiasPrimasRepository, proveedoresRepository } from '@/db/repositories';
 import type { MateriaPrima, Proveedor } from '@/db/schema';
 import { getCurrentEmpresaId } from './empresaHelper';
 
@@ -16,8 +16,8 @@ const codigo = (n: number) => `MP-${String(n).padStart(4, '0')}`;
 
 export class MateriaPrimaService {
   private async getEmpresaId() {
-    const id = await getCurrentEmpresaId() || (await empresasRepository.getDefault())?.id;
-    if (!id) throw new Error('No hay una empresa configurada. Abre el panel de control para inicializarla.');
+    const id = await getCurrentEmpresaId();
+    if (!id) throw new Error('Crea o selecciona una empresa en Empresas y establecimientos.');
     return id;
   }
 

@@ -1,8 +1,12 @@
 'use client';
 
-import { ReactNode, useState, useEffect } from 'react';
-import { Outlet, NavLink, useLocation } from 'react-router-dom';
+import { Fragment, ReactNode, useState, useEffect } from 'react';
+import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Building2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { SelectorOrganizacion, type Ambito } from '@/components/SelectorOrganizacion';
+import { leerAmbito, guardarAmbito } from '@/lib/services/empresaHelper';
+import { CAMBIO_ORGANIZACION } from '@/lib/services/organizacionService';
 import {
   LayoutDashboard,
   Truck,
@@ -28,14 +32,36 @@ const navItems: NavItem[] = [
   { path: '/materias-primas', label: 'Materias Primas', icon: <Package className="h-5 w-5" /> },
   { path: '/lotes', label: 'Lotes', icon: <Box className="h-5 w-5" /> },
   { path: '/alertas', label: 'Alertas', icon: <AlertTriangle className="h-5 w-5" /> },
+  { path: '/empresas', label: 'Empresas y establecimientos', icon: <Building2 className="h-5 w-5" /> },
   { path: '/seguridad', label: 'Copias de respaldo', icon: <Database className="h-5 w-5" /> },
   { path: '/migracion', label: 'Migración', icon: <Database className="h-5 w-5" /> },
 ];
 
-export function Layout({ children }: { children: ReactNode }) {
+export function Layout({ children }: { children?: ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
   const location = useLocation();
+  const navigate = useNavigate();
+  const [ambito, setAmbito] = useState<Ambito>();
+  const [errorAmbito, setErrorAmbito] = useState(false);
+  useEffect(() => {
+    let revision = 0;
+    function actualizar() {
+      const token = ++revision;
+      void leerAmbito().then(valor => { if (token === revision) { setAmbito(valor); setErrorAmbito(false); } }).catch(() => { if (token === revision) setErrorAmbito(true); });
+    }
+    actualizar();
+    window.addEventListener(CAMBIO_ORGANIZACION, actualizar);
+    return () => { revision++; window.removeEventListener(CAMBIO_ORGANIZACION, actualizar); };
+  }, [location.pathname]);
+
+  function cambiarAmbito(empresaId: string, sedeId: string) {
+    if (!ambito?.empresas.some(e => e.id === empresaId) || (sedeId && (ambito.empresa?.id !== empresaId || !ambito.establecimientos.some(s => s.id === sedeId)))) return;
+    guardarAmbito(empresaId, sedeId);
+    setAmbito(undefined);
+    if (location.search) navigate({ pathname: location.pathname }, { replace: true });
+    window.dispatchEvent(new Event(CAMBIO_ORGANIZACION));
+  }
 
   useEffect(() => {
     const checkMobile = () => setIsMobile(window.innerWidth < 1024);
@@ -142,9 +168,11 @@ export function Layout({ children }: { children: ReactNode }) {
           <span className="w-10 shrink-0" /> {/* Spacer for balance */}
         </header>
 
-        {/* Page content */}
+        <SelectorOrganizacion ambito={errorAmbito ? undefined : ambito} cambiar={cambiarAmbito} />
         <div className="flex-1 p-4 md:p-6 lg:p-8 pb-24 lg:pb-8">
-          {children ?? <Outlet />}
+          {errorAmbito && <p role="alert" className="mb-4 text-sm text-destructive">No se pudo consultar la organización local.</p>}
+          {ambito?.sedeNoDisponible && !errorAmbito && <p role="status" className="mb-4 rounded-xl border bg-card p-3 text-sm">El establecimiento seleccionado ya no está disponible. Elige otro establecimiento o selecciona «Todos los establecimientos» para consultar el inventario.</p>}
+          {(ambito && !errorAmbito) || ['/seguridad', '/migracion'].includes(location.pathname) ? <Fragment key={JSON.stringify([ambito?.empresa?.id, ambito?.establecimiento?.id, ambito?.sedeNoDisponible])}>{children ?? <Outlet />}</Fragment> : !errorAmbito && <p role="status" className="text-sm text-muted-foreground">Cargando ámbito de trabajo…</p>}
         </div>
       </main>
 
@@ -152,11 +180,11 @@ export function Layout({ children }: { children: ReactNode }) {
       {isMobile && (
         <nav 
           className="lg:hidden fixed bottom-0 left-0 right-0 z-50 bg-card border-t border-border safe-area-bottom"
-          role="navigation" 
+          role="navigation"
           aria-label="Navegación inferior"
         >
           <div className="grid grid-cols-5">
-            {navItems.map((item) => (
+            {navItems.slice(0, 5).map((item) => (
               <NavLink
                 key={item.path}
                 to={item.path}

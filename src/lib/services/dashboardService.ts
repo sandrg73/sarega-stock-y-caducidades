@@ -1,9 +1,9 @@
 import { getDB } from '@/db/connection';
 import type { Lote, Movimiento } from '@/db/schema';
-import { configuracionRepository, empresasRepository } from '@/db/repositories';
+import { configuracionRepository } from '@/db/repositories';
 import { diasHasta, hoyCalendario } from '@/lib/fechasLote';
 import { loteUtilizable } from '@/services/stockService';
-import { getCurrentEmpresaId } from './empresaHelper';
+import { ambitoInventario } from './empresaHelper';
 
 export const CLAVE_ULTIMA_COPIA = 'ultima_copia_completa';
 export const esPerdida = (m: Movimiento) => m.tipo === 'merma' && m.cantidad < 0;
@@ -12,19 +12,21 @@ export const fechaMovimiento = (m: Movimiento) => hoyCalendario(new Date(m.creat
 
 export class DashboardService {
   async getStats() {
-    const empresaId = await getCurrentEmpresaId() || (await empresasRepository.getDefault())?.id;
+    const { empresa, incluye } = await ambitoInventario();
     const ultimaCopia = await configuracionRepository.get('', CLAVE_ULTIMA_COPIA);
-    if (!empresaId) return null;
+    if (!empresa) return null;
+    const empresaId = empresa.id;
     const db = await getDB();
-    const tx = db.transaction(['empresas', 'proveedores', 'materiasPrimas', 'lotes', 'movimientos'] as const, 'readonly');
-    const [empresa, proveedores, materias, lotes, movimientos] = await Promise.all([
-      tx.objectStore('empresas').get(empresaId),
+    const tx = db.transaction(['proveedores', 'materiasPrimas', 'lotes', 'movimientos'] as const, 'readonly');
+    const [proveedores, materias, registrosLotes, registrosMovimientos] = await Promise.all([
       tx.objectStore('proveedores').index('by-empresa').getAll(empresaId),
       tx.objectStore('materiasPrimas').index('by-empresa').getAll(empresaId),
       tx.objectStore('lotes').index('by-empresa').getAll(empresaId),
       tx.objectStore('movimientos').index('by-empresa').getAll(empresaId),
       tx.done,
     ]);
+    const lotes = registrosLotes.filter(incluye);
+    const movimientos = registrosMovimientos.filter(incluye);
     const diasConfigurados = await configuracionRepository.getDiasAlertaGlobal();
     const horizonte = Number.isInteger(diasConfigurados) && diasConfigurados >= 0 ? diasConfigurados : 7;
     const proveedoresActivos = proveedores.filter(p => p.activo && !p.deletedAt).sort((a,b) => a.nombre.localeCompare(b.nombre, 'es'));

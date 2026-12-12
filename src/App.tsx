@@ -10,6 +10,7 @@ import Lotes from "@/pages/Lotes";
 import Alertas from "@/pages/Alertas";
 import MigrationPage from "@/pages/MigrationPage";
 import Seguridad from "@/pages/Seguridad";
+import Empresas from "@/pages/Empresas";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -28,9 +29,9 @@ const App = () => (
             <Route path="/alertas" element={<Alertas />} />
             <Route path="/seguridad" element={<Seguridad />} />
             <Route path="/migracion" element={<MigrationPage />} />
+            <Route path="/empresas" element={<Empresas />} />
+            <Route path="*" element={<NotFound />} />
           </Route>
-          {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
-          <Route path="*" element={<NotFound />} />
         </Routes>
       </BrowserRouter>
     </TooltipProvider>

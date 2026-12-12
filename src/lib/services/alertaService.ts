@@ -1,7 +1,7 @@
-import { empresasRepository, lotesRepository, materiasPrimasRepository, proveedoresRepository } from '@/db/repositories';
+import { lotesRepository, materiasPrimasRepository, proveedoresRepository } from '@/db/repositories';
 import { diasHasta } from '@/lib/fechasLote';
 import type { Lote } from '@/db/schema';
-import { getCurrentEmpresaId } from './empresaHelper';
+import { ambitoInventario } from './empresaHelper';
 import type { AlertaNivel } from '../types';
 import { DIAS_ALERTA_AMARILLO, DIAS_ALERTA_ROJO } from '../types';
 
@@ -19,14 +19,6 @@ export interface AlertaDeLote extends Lote {
 type AlertaLote = AlertaDeLote;
 
 export class AlertaService {
-  private async getEmpresaId(): Promise<string> {
-    const empresaId = await getCurrentEmpresaId() || (await empresasRepository.getDefault())?.id;
-    if (!empresaId) {
-      throw new Error('No hay empresa configurada. Configure una empresa primero.');
-    }
-    return empresaId;
-  }
-
   private calculateDiasRestantes(fechaCaducidad: string): number {
     return diasHasta(fechaCaducidad);
   }
@@ -53,15 +45,16 @@ export class AlertaService {
       notas: lote.observaciones,
       diasRestantes,
       nivelAlerta,
-      materiaPrimaNombre: materia?.nombre || 'Desconocida',
-      proveedorNombre: proveedor?.nombre || 'Desconocido',
+      materiaPrimaNombre: materia?.empresaId === lote.empresaId && !materia.deletedAt ? materia.nombre : 'Desconocida',
+      proveedorNombre: proveedor?.empresaId === lote.empresaId && !proveedor.deletedAt ? proveedor.nombre : 'Desconocido',
     };
   }
 
   async getAllAlertas(): Promise<AlertaLote[]> {
-    const empresaId = await this.getEmpresaId();
-    const lotes = await lotesRepository.findByEmpresa(empresaId);
-    const activeLotes = lotes.filter(l => !l.deletedAt);
+    const { empresa, incluye } = await ambitoInventario();
+    if (!empresa) return [];
+    const lotes = await lotesRepository.findByEmpresa(empresa.id);
+    const activeLotes = lotes.filter(l => !l.deletedAt && incluye(l));
     const enriched = await Promise.all(activeLotes.map(l => this.enrichLote(l)));
     return enriched.sort((a, b) => a.diasRestantes - b.diasRestantes);
   }

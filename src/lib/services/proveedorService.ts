@@ -1,7 +1,7 @@
 import { getDB } from '@/db/connection';
-import { empresasRepository, lotesRepository, materiasPrimasRepository, proveedoresRepository } from '@/db/repositories';
+import { lotesRepository, materiasPrimasRepository, proveedoresRepository } from '@/db/repositories';
 import type { Proveedor } from '@/db/schema';
-import { getCurrentEmpresaId } from './empresaHelper';
+import { ambitoInventario, getCurrentEmpresaId } from './empresaHelper';
 
 export type DatosProveedor = Omit<Proveedor, 'id' | 'empresaId' | 'codigo' | 'createdAt' | 'updatedAt' | 'deletedAt'>;
 
@@ -18,8 +18,8 @@ function codigoProveedor(numero: number) {
 
 export class ProveedorService {
   private async getEmpresaId(): Promise<string> {
-    const empresaId = await getCurrentEmpresaId() || (await empresasRepository.getDefault())?.id;
-    if (!empresaId) throw new Error('No hay una empresa configurada. Abre el panel de control para inicializarla.');
+    const empresaId = await getCurrentEmpresaId();
+    if (!empresaId) throw new Error('Crea o selecciona una empresa en Empresas y establecimientos.');
     return empresaId;
   }
 
@@ -59,9 +59,12 @@ export class ProveedorService {
   }
 
   async getHistorial(proveedorId: string) {
-    const empresaId = await this.getEmpresaId();
+    const { empresa, incluye } = await ambitoInventario();
+    if (!empresa) return [];
+    const proveedor = await proveedoresRepository.findById(proveedorId);
+    if (!proveedor || proveedor.deletedAt || proveedor.empresaId !== empresa.id) return [];
     const lotes = await lotesRepository.findByIndex('by-proveedor', proveedorId);
-    return lotes.filter(l => l.empresaId === empresaId && !l.deletedAt)
+    return lotes.filter(l => incluye(l) && !l.deletedAt)
       .sort((a, b) => b.fechaEntrada.localeCompare(a.fechaEntrada));
   }
 
@@ -72,16 +75,17 @@ export class ProveedorService {
     const nombreComercial = data.nombreComercial?.trim() || undefined;
     const cif = data.cif?.trim().toUpperCase() || undefined;
     const productosSuministrados = data.productosSuministrados;
-    if (productosSuministrados?.length) {
-      const validos = new Set((await this.getProductos()).map(p => p.id));
-      if (productosSuministrados.some(producto => !validos.has(producto))) {
-        throw new Error('Algún producto seleccionado ya no está disponible. Actualiza el catálogo.');
-      }
-    }
-
     const db = await getDB();
-    const tx = db.transaction('proveedores', 'readwrite');
-    const todos = await tx.store.index('by-empresa').getAll(empresaId);
+    const tx = db.transaction(['proveedores', 'materiasPrimas'] as const, 'readwrite');
+    const store = tx.objectStore('proveedores');
+    const [todos, productos] = await Promise.all([
+      store.index('by-empresa').getAll(empresaId),
+      Promise.all((productosSuministrados ?? []).map(producto => tx.objectStore('materiasPrimas').get(producto))),
+    ]);
+    if (productos.some(producto => !producto || producto.deletedAt || producto.empresaId !== empresaId)) {
+      await tx.done;
+      throw new Error('Algún producto seleccionado no está disponible en esta empresa.');
+    }
     const anterior = id ? todos.find(p => p.id === id && !p.deletedAt) : undefined;
     const duplicado = cif && todos.some(p => !p.deletedAt && p.id !== id && p.cif?.trim().toUpperCase() === cif);
     if ((id && !anterior) || duplicado) {
@@ -96,7 +100,7 @@ export class ProveedorService {
       codigo: anterior?.codigo ?? codigoProveedor(siguienteNumero(todos)),
       createdAt: anterior?.createdAt ?? ahora, updatedAt: ahora,
     };
-    await Promise.all([tx.store.put(proveedor), tx.done]);
+    await Promise.all([store.put(proveedor), tx.done]);
     return proveedor;
   }
 
