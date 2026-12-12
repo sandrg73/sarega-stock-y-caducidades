@@ -328,7 +328,7 @@ function FormularioDeclaracion({ destino, onCerrar, onGuardado }: {
             return (
               <div key={g.codigo} className="space-y-2 rounded-xl border p-3">
                 <div className="flex items-center gap-2">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-900"><AlergenoIcono grupo={g.codigo} className="h-5 w-5" /></span>
+                  <AlergenoIcono grupo={g.codigo} className="h-9 w-9 shrink-0" />
                   <div className="min-w-0"><p className="text-sm font-medium">{g.nombre}</p><p className="truncate text-xs text-muted-foreground">{g.detalle}</p></div>
                 </div>
                 <label className="block space-y-1 text-sm font-medium">Estado
