@@ -6,6 +6,7 @@ export * from './dashboardService';
 export * from './alertaService';
 export * from './initializeData';
 export * from './csvExport';
+export * from './empresaHelper';
 
 // Re-export constants from types for backward compatibility
 export {

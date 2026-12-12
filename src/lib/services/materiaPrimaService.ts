@@ -1,30 +1,47 @@
-import { materiaPrimaRepository, proveedorRepository } from '../repositories';
+import { materiasPrimasRepository, proveedoresRepository } from '@/db/repositories';
+import { getCurrentEmpresaId } from './empresaHelper';
 import type { MateriaPrima, Proveedor } from '../types';
 
 export class MateriaPrimaService {
+  private async getEmpresaId(): Promise<string> {
+    const empresaId = await getCurrentEmpresaId();
+    if (!empresaId) {
+      throw new Error('No hay empresa configurada. Configure una empresa primero.');
+    }
+    return empresaId;
+  }
+
   async getAll(): Promise<MateriaPrima[]> {
-    return materiaPrimaRepository.findAll();
+    const empresaId = await this.getEmpresaId();
+    return materiasPrimasRepository.findByEmpresa(empresaId);
+  }
+
+  async getActive(): Promise<MateriaPrima[]> {
+    const empresaId = await this.getEmpresaId();
+    return materiasPrimasRepository.findActiveByEmpresa(empresaId);
   }
 
   async getById(id: string): Promise<MateriaPrima | null> {
-    return materiaPrimaRepository.findById(id);
+    return materiasPrimasRepository.findById(id);
   }
 
   async getByProveedorId(proveedorId: string): Promise<MateriaPrima[]> {
-    return materiaPrimaRepository.findByProveedorId(proveedorId);
+    const empresaId = await this.getEmpresaId();
+    return materiasPrimasRepository.findByProveedor(empresaId, proveedorId);
   }
 
   async getByCategoria(categoria: string): Promise<MateriaPrima[]> {
-    return materiaPrimaRepository.findByCategoria(categoria);
+    const empresaId = await this.getEmpresaId();
+    return materiasPrimasRepository.findByCategoria(empresaId, categoria);
   }
 
   async getCategorias(): Promise<string[]> {
-    const materias = await this.getAll();
-    const categorias = new Set(materias.map(m => m.categoria));
+    const materias = await this.getActive();
+    const categorias = new Set(materias.map(m => m.categoria).filter(Boolean));
     return Array.from(categorias).sort();
   }
 
-  async create(data: Omit<MateriaPrima, 'id' | 'createdAt' | 'updatedAt'>): Promise<MateriaPrima> {
+  async create(data: Omit<MateriaPrima, 'id' | 'createdAt' | 'updatedAt' | 'empresaId'>): Promise<MateriaPrima> {
     // Validaciones de negocio
     if (!data.nombre?.trim()) {
       throw new Error('El nombre de la materia prima es obligatorio');
@@ -35,29 +52,31 @@ export class MateriaPrimaService {
     if (!data.unidad?.trim()) {
       throw new Error('La unidad de medida es obligatoria');
     }
-    if (!data.proveedorId?.trim()) {
+    if (!data.proveedorPreferidoId?.trim()) {
       throw new Error('El proveedor es obligatorio');
     }
-    if (data.stockMinimo < 0) {
+    if (data.stockMinimo !== undefined && data.stockMinimo < 0) {
       throw new Error('El stock mínimo no puede ser negativo');
     }
-    if (data.stockMaximo < 0) {
+    if (data.stockMaximo !== undefined && data.stockMaximo < 0) {
       throw new Error('El stock máximo no puede ser negativo');
     }
-    if (data.stockMaximo > 0 && data.stockMinimo > data.stockMaximo) {
+    if (data.stockMaximo !== undefined && data.stockMaximo > 0 && data.stockMinimo !== undefined && data.stockMinimo > data.stockMaximo) {
       throw new Error('El stock mínimo no puede ser mayor que el stock máximo');
     }
 
-    // Verificar que el proveedor existe
-    const proveedor = await proveedorRepository.findById(data.proveedorId);
-    if (!proveedor) {
-      throw new Error('El proveedor seleccionado no existe');
+    const empresaId = await this.getEmpresaId();
+
+    // Verificar que el proveedor existe y pertenece a la empresa
+    const proveedor = await proveedoresRepository.findById(data.proveedorPreferidoId);
+    if (!proveedor || proveedor.empresaId !== empresaId || proveedor.deletedAt) {
+      throw new Error('El proveedor seleccionado no existe o no pertenece a esta empresa');
     }
 
-    return materiaPrimaRepository.create(data);
+    return materiasPrimasRepository.createForEmpresa(empresaId, data as any);
   }
 
-  async update(id: string, data: Partial<Omit<MateriaPrima, 'id' | 'createdAt'>>): Promise<MateriaPrima | null> {
+  async update(id: string, data: Partial<Omit<MateriaPrima, 'id' | 'createdAt' | 'empresaId'>>): Promise<MateriaPrima | null> {
     if (data.nombre !== undefined && !data.nombre.trim()) {
       throw new Error('El nombre no puede estar vacío');
     }
@@ -67,7 +86,7 @@ export class MateriaPrimaService {
     if (data.unidad !== undefined && !data.unidad.trim()) {
       throw new Error('La unidad no puede estar vacía');
     }
-    if (data.proveedorId !== undefined && !data.proveedorId.trim()) {
+    if (data.proveedorPreferidoId !== undefined && !data.proveedorPreferidoId.trim()) {
       throw new Error('El proveedor es obligatorio');
     }
     if (data.stockMinimo !== undefined && data.stockMinimo < 0) {
@@ -82,23 +101,28 @@ export class MateriaPrimaService {
     }
 
     // Verificar que el proveedor existe si se cambia
-    if (data.proveedorId) {
-      const proveedor = await proveedorRepository.findById(data.proveedorId);
-      if (!proveedor) {
+    if (data.proveedorPreferidoId) {
+      const proveedor = await proveedoresRepository.findById(data.proveedorPreferidoId);
+      if (!proveedor || proveedor.deletedAt) {
         throw new Error('El proveedor seleccionado no existe');
       }
     }
 
-    return materiaPrimaRepository.update(id, data);
+    return materiasPrimasRepository.update(id, data as any);
   }
 
   async delete(id: string): Promise<boolean> {
-    return materiaPrimaRepository.delete(id);
+    // Soft delete
+    return materiasPrimasRepository.softDelete(id);
   }
 
   async search(term: string, categoriaFilter?: string): Promise<MateriaPrima[]> {
-    let materias = await this.getAll();
+    const empresaId = await this.getEmpresaId();
+    let materias = await materiasPrimasRepository.findByEmpresa(empresaId);
     
+    // Filtrar eliminados
+    materias = materias.filter(m => !m.deletedAt);
+
     if (categoriaFilter && categoriaFilter !== 'all') {
       materias = materias.filter(m => m.categoria === categoriaFilter);
     }
@@ -106,18 +130,19 @@ export class MateriaPrimaService {
     if (!term) return materias;
 
     const lowerTerm = term.toLowerCase();
-    const proveedores = await proveedorRepository.findAll();
+    const proveedores = await proveedoresRepository.findByEmpresa(empresaId);
     const proveedorMap = new Map(proveedores.map(p => [p.id, p.nombre]));
 
     return materias.filter(m =>
       m.nombre.toLowerCase().includes(lowerTerm) ||
       m.categoria.toLowerCase().includes(lowerTerm) ||
-      proveedorMap.get(m.proveedorId)?.toLowerCase().includes(lowerTerm)
+      proveedorMap.get(m.proveedorPreferidoId)?.toLowerCase().includes(lowerTerm)
     );
   }
 
   async getProveedores(): Promise<Proveedor[]> {
-    return proveedorRepository.findAll();
+    const empresaId = await this.getEmpresaId();
+    return proveedoresRepository.findActiveByEmpresa(empresaId);
   }
 }
 

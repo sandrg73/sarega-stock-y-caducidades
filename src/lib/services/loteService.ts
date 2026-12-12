@@ -1,4 +1,5 @@
-import { loteRepository, materiaPrimaRepository, proveedorRepository } from '../repositories';
+import { lotesRepository, materiasPrimasRepository, proveedoresRepository } from '@/db/repositories';
+import { getCurrentEmpresaId } from './empresaHelper';
 import type { Lote, MateriaPrima, Proveedor, AlertaNivel } from '../types';
 import { DIAS_ALERTA_AMARILLO, DIAS_ALERTA_ROJO } from '../types';
 
@@ -11,6 +12,14 @@ interface LoteEnriquecido extends Lote {
 }
 
 export class LoteService {
+  private async getEmpresaId(): Promise<string> {
+    const empresaId = await getCurrentEmpresaId();
+    if (!empresaId) {
+      throw new Error('No hay empresa configurada. Configure una empresa primero.');
+    }
+    return empresaId;
+  }
+
   private calculateDiasRestantes(fechaCaducidad: string): number {
     const hoy = new Date();
     hoy.setHours(0, 0, 0, 0);
@@ -28,8 +37,8 @@ export class LoteService {
 
   private async enrichLote(lote: Lote): Promise<LoteEnriquecido> {
     const [materia, proveedor] = await Promise.all([
-      materiaPrimaRepository.findById(lote.materiaPrimaId),
-      proveedorRepository.findById(lote.proveedorId),
+      materiasPrimasRepository.findById(lote.materiaPrimaId),
+      proveedoresRepository.findById(lote.proveedorId),
     ]);
 
     const diasRestantes = this.calculateDiasRestantes(lote.fechaCaducidad);
@@ -46,7 +55,8 @@ export class LoteService {
   }
 
   async getAll(): Promise<Lote[]> {
-    return loteRepository.findAll();
+    const empresaId = await this.getEmpresaId();
+    return lotesRepository.findByEmpresa(empresaId);
   }
 
   async getAllEnriched(): Promise<LoteEnriquecido[]> {
@@ -55,7 +65,7 @@ export class LoteService {
   }
 
   async getById(id: string): Promise<Lote | null> {
-    return loteRepository.findById(id);
+    return lotesRepository.findById(id);
   }
 
   async getByIdEnriched(id: string): Promise<LoteEnriquecido | null> {
@@ -65,31 +75,47 @@ export class LoteService {
   }
 
   async getByMateriaPrimaId(materiaPrimaId: string): Promise<LoteEnriquecido[]> {
-    const lotes = await loteRepository.findByMateriaPrimaId(materiaPrimaId);
-    return Promise.all(lotes.map(l => this.enrichLote(l)));
+    const empresaId = await this.getEmpresaId();
+    const lotes = await lotesRepository.findByMateriaPrima(materiaPrimaId);
+    // Filtrar por empresa por seguridad
+    const filtered = lotes.filter(l => l.empresaId === empresaId && !l.deletedAt);
+    return Promise.all(filtered.map(l => this.enrichLote(l)));
   }
 
   async getByProveedorId(proveedorId: string): Promise<LoteEnriquecido[]> {
-    const lotes = await loteRepository.findByProveedorId(proveedorId);
-    return Promise.all(lotes.map(l => this.enrichLote(l)));
+    const empresaId = await this.getEmpresaId();
+    const all = await lotesRepository.findByEmpresa(empresaId);
+    const filtered = all.filter(l => l.proveedorId === proveedorId && !l.deletedAt);
+    return Promise.all(filtered.map(l => this.enrichLote(l)));
   }
 
   async getByEstado(estado: Lote['estado']): Promise<LoteEnriquecido[]> {
-    const lotes = await loteRepository.findByEstado(estado);
+    const empresaId = await this.getEmpresaId();
+    const lotes = await lotesRepository.findByEstadoInEmpresa(empresaId, estado);
     return Promise.all(lotes.map(l => this.enrichLote(l)));
   }
 
+  async getByEstablecimiento(establecimientoId: string): Promise<LoteEnriquecido[]> {
+    const empresaId = await this.getEmpresaId();
+    const lotes = await lotesRepository.findByEstablecimiento(establecimientoId);
+    // Filtrar por empresa por seguridad
+    const filtered = lotes.filter(l => l.empresaId === empresaId && !l.deletedAt);
+    return Promise.all(filtered.map(l => this.enrichLote(l)));
+  }
+
   async getProximosACaducar(dias: number = DIAS_ALERTA_AMARILLO): Promise<LoteEnriquecido[]> {
-    const lotes = await loteRepository.findProximosACaducar(dias);
+    const empresaId = await this.getEmpresaId();
+    const lotes = await lotesRepository.findProximosACaducar(empresaId, dias);
     return Promise.all(lotes.map(l => this.enrichLote(l)));
   }
 
   async getCaducados(): Promise<LoteEnriquecido[]> {
-    const lotes = await loteRepository.findCaducados();
+    const empresaId = await this.getEmpresaId();
+    const lotes = await lotesRepository.findCaducados(empresaId);
     return Promise.all(lotes.map(l => this.enrichLote(l)));
   }
 
-  async create(data: Omit<Lote, 'id' | 'createdAt' | 'updatedAt'>): Promise<Lote> {
+  async create(data: Omit<Lote, 'id' | 'createdAt' | 'updatedAt' | 'empresaId'>): Promise<Lote> {
     // Validaciones de negocio
     if (!data.materiaPrimaId?.trim()) {
       throw new Error('La materia prima es obligatoria');
@@ -103,26 +129,29 @@ export class LoteService {
     if (!data.fechaCaducidad?.trim()) {
       throw new Error('La fecha de caducidad es obligatoria');
     }
-    if (data.cantidad <= 0) {
+    if (data.cantidadInicial <= 0) {
       throw new Error('La cantidad debe ser mayor que cero');
     }
     if (!data.unidad?.trim()) {
       throw new Error('La unidad es obligatoria');
     }
-
-    // Verificar que la materia prima existe
-    const materia = await materiaPrimaRepository.findById(data.materiaPrimaId);
-    if (!materia) {
-      throw new Error('La materia prima seleccionada no existe');
+    if (!data.establecimientoId?.trim()) {
+      throw new Error('El establecimiento es obligatorio');
     }
 
-    // Usar proveedor de la materia prima si no se especifica
-    const proveedorId = data.proveedorId || materia.proveedorId;
+    const empresaId = await this.getEmpresaId();
 
-    // Verificar que el proveedor existe
-    const proveedor = await proveedorRepository.findById(proveedorId);
-    if (!proveedor) {
-      throw new Error('El proveedor no existe');
+    // Verificar que la materia prima existe y pertenece a la empresa
+    const materia = await materiasPrimasRepository.findById(data.materiaPrimaId);
+    if (!materia || materia.empresaId !== empresaId || materia.deletedAt) {
+      throw new Error('La materia prima seleccionada no existe o no pertenece a esta empresa');
+    }
+
+    // Verificar que el proveedor existe y pertenece a la empresa
+    const proveedorId = data.proveedorId || materia.proveedorPreferidoId;
+    const proveedor = await proveedoresRepository.findById(proveedorId);
+    if (!proveedor || proveedor.empresaId !== empresaId || proveedor.deletedAt) {
+      throw new Error('El proveedor no existe o no pertenece a esta empresa');
     }
 
     // Verificar que la fecha de caducidad no sea anterior a la de entrada
@@ -130,17 +159,18 @@ export class LoteService {
       throw new Error('La fecha de caducidad no puede ser anterior a la fecha de entrada');
     }
 
-    return loteRepository.create({
+    return lotesRepository.createForEmpresa(empresaId, {
       ...data,
       proveedorId,
-    });
+      cantidadActual: data.cantidadInicial,
+    } as any);
   }
 
-  async update(id: string, data: Partial<Omit<Lote, 'id' | 'createdAt'>>): Promise<Lote | null> {
+  async update(id: string, data: Partial<Omit<Lote, 'id' | 'createdAt' | 'empresaId'>>): Promise<Lote | null> {
     if (data.numeroLote !== undefined && !data.numeroLote.trim()) {
       throw new Error('El número de lote no puede estar vacío');
     }
-    if (data.cantidad !== undefined && data.cantidad <= 0) {
+    if (data.cantidadInicial !== undefined && data.cantidadInicial <= 0) {
       throw new Error('La cantidad debe ser mayor que cero');
     }
     if (data.fechaEntrada && data.fechaCaducidad && new Date(data.fechaCaducidad) < new Date(data.fechaEntrada)) {
@@ -149,19 +179,20 @@ export class LoteService {
 
     // Si se cambia la materia prima, actualizar proveedor y unidad
     if (data.materiaPrimaId) {
-      const materia = await materiaPrimaRepository.findById(data.materiaPrimaId);
+      const materia = await materiasPrimasRepository.findById(data.materiaPrimaId);
       if (!materia) {
         throw new Error('La materia prima seleccionada no existe');
       }
-      data.proveedorId = data.proveedorId || materia.proveedorId;
+      data.proveedorId = data.proveedorId || materia.proveedorPreferidoId;
       data.unidad = data.unidad || materia.unidad;
     }
 
-    return loteRepository.update(id, data);
+    return lotesRepository.update(id, data as any);
   }
 
   async delete(id: string): Promise<boolean> {
-    return loteRepository.delete(id);
+    // Soft delete
+    return lotesRepository.softDelete(id);
   }
 
   async search(
@@ -193,11 +224,13 @@ export class LoteService {
   }
 
   async getMateriasPrimas(): Promise<MateriaPrima[]> {
-    return materiaPrimaRepository.findAll();
+    const empresaId = await this.getEmpresaId();
+    return materiasPrimasRepository.findActiveByEmpresa(empresaId);
   }
 
   async getProveedores(): Promise<Proveedor[]> {
-    return proveedorRepository.findAll();
+    const empresaId = await this.getEmpresaId();
+    return proveedoresRepository.findActiveByEmpresa(empresaId);
   }
 
   async getAlertCounts(): Promise<Record<AlertaNivel, number>> {

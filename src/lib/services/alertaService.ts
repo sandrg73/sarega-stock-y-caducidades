@@ -1,10 +1,19 @@
-import { loteRepository, materiaPrimaRepository, proveedorRepository } from '../repositories';
+import { lotesRepository, materiasPrimasRepository, proveedoresRepository } from '@/db/repositories';
+import { getCurrentEmpresaId } from './empresaHelper';
 import type { Lote, MateriaPrima, Proveedor, AlertaNivel, AlertaLote } from '../types';
 import { DIAS_ALERTA_AMARILLO, DIAS_ALERTA_ROJO } from '../types';
 
 type TabType = 'all' | 'rojo' | 'amarillo' | 'verde' | 'caducados';
 
 export class AlertaService {
+  private async getEmpresaId(): Promise<string> {
+    const empresaId = await getCurrentEmpresaId();
+    if (!empresaId) {
+      throw new Error('No hay empresa configurada. Configure una empresa primero.');
+    }
+    return empresaId;
+  }
+
   private calculateDiasRestantes(fechaCaducidad: string): number {
     const hoy = new Date();
     hoy.setHours(0, 0, 0, 0);
@@ -22,8 +31,8 @@ export class AlertaService {
 
   private async enrichLote(lote: Lote): Promise<AlertaLote> {
     const [materia, proveedor] = await Promise.all([
-      materiaPrimaRepository.findById(lote.materiaPrimaId),
-      proveedorRepository.findById(lote.proveedorId),
+      materiasPrimasRepository.findById(lote.materiaPrimaId),
+      proveedoresRepository.findById(lote.proveedorId),
     ]);
 
     const diasRestantes = this.calculateDiasRestantes(lote.fechaCaducidad);
@@ -39,14 +48,16 @@ export class AlertaService {
   }
 
   async getAllAlertas(): Promise<AlertaLote[]> {
-    const lotes = await loteRepository.findAll();
-    const enriched = await Promise.all(lotes.map(l => this.enrichLote(l)));
+    const empresaId = await this.getEmpresaId();
+    const lotes = await lotesRepository.findByEmpresa(empresaId);
+    const activeLotes = lotes.filter(l => !l.deletedAt);
+    const enriched = await Promise.all(activeLotes.map(l => this.enrichLote(l)));
     return enriched.sort((a, b) => a.diasRestantes - b.diasRestantes);
   }
 
   async getAlertasByTab(tab: TabType): Promise<AlertaLote[]> {
     const all = await this.getAllAlertas();
-    
+
     switch (tab) {
       case 'rojo':
         return all.filter(a => a.nivelAlerta === 'rojo' && a.estado !== 'caducado' && a.diasRestantes >= 0);

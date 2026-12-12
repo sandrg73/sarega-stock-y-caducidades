@@ -1,13 +1,25 @@
-import { proveedorRepository, materiaPrimaRepository, loteRepository } from '../repositories';
-import type { DashboardStats, Proveedor, MateriaPrima, Lote, AlertaNivel } from '../types';
+import { empresasRepository, proveedoresRepository, materiasPrimasRepository, lotesRepository, establecimientosRepository } from '@/db/repositories';
+import { getCurrentEmpresaId } from './empresaHelper';
+import type { DashboardStats, Proveedor, MateriaPrima, Lote, AlertaNivel, Empresa, Establecimiento } from '../types';
 import { DIAS_ALERTA_AMARILLO, DIAS_ALERTA_ROJO } from '../types';
 
 interface LoteEnriquecido extends Lote {
   diasRestantes: number;
   nivelAlerta: AlertaNivel;
+  materiaPrimaNombre: string;
+  proveedorNombre: string;
+  establecimientoNombre: string;
 }
 
 export class DashboardService {
+  private async getEmpresaId(): Promise<string> {
+    const empresaId = await getCurrentEmpresaId();
+    if (!empresaId) {
+      throw new Error('No hay empresa configurada. Configure una empresa primero.');
+    }
+    return empresaId;
+  }
+
   private calculateDiasRestantes(fechaCaducidad: string): number {
     const hoy = new Date();
     hoy.setHours(0, 0, 0, 0);
@@ -24,19 +36,42 @@ export class DashboardService {
   }
 
   private async enrichLote(lote: Lote): Promise<LoteEnriquecido> {
+    const [materia, proveedor, establecimiento] = await Promise.all([
+      materiasPrimasRepository.findById(lote.materiaPrimaId),
+      proveedoresRepository.findById(lote.proveedorId),
+      establecimientosRepository.findById(lote.establecimientoId),
+    ]);
+
     const diasRestantes = this.calculateDiasRestantes(lote.fechaCaducidad);
     const nivelAlerta = this.getAlertaNivel(diasRestantes, lote.estado);
-    return { ...lote, diasRestantes, nivelAlerta };
+
+    return {
+      ...lote,
+      diasRestantes,
+      nivelAlerta,
+      materiaPrimaNombre: materia?.nombre || 'Desconocida',
+      proveedorNombre: proveedor?.nombre || 'Desconocido',
+      establecimientoNombre: establecimiento?.nombre || 'Desconocido',
+    };
   }
 
   async getStats(): Promise<DashboardStats> {
-    const [proveedores, materiasPrimas, lotes] = await Promise.all([
-      proveedorRepository.findAll(),
-      materiaPrimaRepository.findAll(),
-      loteRepository.findAll(),
+    const empresaId = await this.getEmpresaId();
+
+    // Obtener empresa para información adicional
+    const empresa = await empresasRepository.findById(empresaId);
+
+    const [proveedores, materiasPrimas, lotes, establecimientos] = await Promise.all([
+      proveedoresRepository.findActiveByEmpresa(empresaId),
+      materiasPrimasRepository.findActiveByEmpresa(empresaId),
+      lotesRepository.findByEmpresa(empresaId),
+      establecimientosRepository.findByEmpresa(empresaId),
     ]);
 
-    const enrichedLotes = await Promise.all(lotes.map(l => this.enrichLote(l)));
+    // Filtrar eliminados
+    const activeLotes = lotes.filter(l => !l.deletedAt);
+
+    const enrichedLotes = await Promise.all(activeLotes.map(l => this.enrichLote(l)));
 
     let proximosCaducar = 0;
     let caducados = 0;
@@ -59,24 +94,25 @@ export class DashboardService {
     });
 
     // Sort by expiration date
-    const sortedLotes = [...enrichedLotes].sort((a, b) => 
+    const sortedLotes = [...enrichedLotes].sort((a, b) =>
       new Date(a.fechaCaducidad).getTime() - new Date(b.fechaCaducidad).getTime()
     );
 
     return {
       totalProveedores: proveedores.length,
       totalMateriasPrimas: materiasPrimas.length,
-      totalLotes: lotes.length,
+      totalLotes: activeLotes.length,
       lotesProximosCaducar: proximosCaducar,
       lotesCaducados: caducados,
       valorStockTotal: 0, // Would need price data
       recentLotes: sortedLotes.slice(0, 5),
       alertCounts: { verde, amarillo, rojo },
+      empresaNombre: empresa?.nombre || 'Sin empresa',
+      totalEstablecimientos: establecimientos.filter(e => !e.deletedAt).length,
     };
   }
 
   async refresh(): Promise<DashboardStats> {
-    // Force re-read from storage
     return this.getStats();
   }
 }
