@@ -1,0 +1,123 @@
+import { expect, test } from '@playwright/test';
+import { DB_NAME } from '../src/db/schema';
+
+const loteNuevo = 'LOTE-NUEVO-NORTE';
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByText('No hay una empresa configurada', { exact: true })).toBeVisible();
+  // El contexto de Playwright es nuevo para cada prueba; no abre el perfil del usuario.
+  await page.evaluate(async (nombreDB) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const peticion = indexedDB.open(nombreDB);
+      peticion.onsuccess = () => resolve(peticion.result);
+      peticion.onerror = () => reject(peticion.error);
+    });
+    const fecha = new Date().toISOString();
+    const base = (id: string) => ({ id, createdAt: fecha, updatedAt: fecha });
+    const tx = db.transaction(['empresas', 'establecimientos', 'materiasPrimas', 'proveedores', 'lotes'], 'readwrite');
+    const terminado = new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+    for (const [empresaId, nombre, cif] of [['a', 'Alfa', 'A00000001'], ['b', 'Beta', 'B00000002']]) {
+      tx.objectStore('empresas').add({ ...base(empresaId), nombre, cif, activa: true });
+      tx.objectStore('materiasPrimas').add({ ...base(`materia-${empresaId}`), empresaId, nombre: `Materia ${nombre}`, unidad: 'kg', diasAlertaCaducidad: 7, activa: true });
+      tx.objectStore('proveedores').add({ ...base(`proveedor-${empresaId}`), empresaId, nombre: `Proveedor ${nombre}`, activo: true });
+    }
+    for (const [id, empresaId, nombre, almacen, zona, numeroLote] of [
+      ['norte', 'a', 'Norte', 'Cámara Norte', 'Estante Norte', 'LOTE-LEGADO'],
+      ['sur', 'a', 'Sur', 'Cámara Sur', 'Estante Sur', 'LOTE-SUR'],
+      ['central', 'b', 'Central', 'Cámara Beta', 'Estante Beta', 'LOTE-BETA'],
+    ]) {
+      tx.objectStore('establecimientos').add({ ...base(id), empresaId, nombre, activo: true,
+        almacenes: [{ id: `almacen-${id}`, nombre: almacen, zonas: [{ id: `zona-${id}`, nombre: zona }] }] });
+      tx.objectStore('lotes').add({ ...base(`lote-${id}`), empresaId, establecimientoId: id, materiaPrimaId: `materia-${empresaId}`,
+        proveedorId: `proveedor-${empresaId}`, numeroLote, fechaEntrada: '2024-01-01', fechaCaducidad: '2024-02-01',
+        cantidadInicial: 5, cantidadActual: 5, estado: 'caducado', unidad: 'kg',
+        ...(id === 'norte' ? { ubicacion: 'Pasillo antiguo' } : { almacenId: `almacen-${id}`, zonaId: `zona-${id}` }) });
+    }
+    try { await terminado; } finally { db.close(); }
+  }, DB_NAME);
+});
+
+test('la selección aísla los lotes y las fichas enlazadas', async ({ page }) => {
+  await page.goto('/lotes');
+  const ambito = page.getByRole('region', { name: 'Ámbito de trabajo' });
+  const empresa = ambito.getByLabel(/^Empresa/);
+  const sede = ambito.getByLabel(/^Establecimiento/);
+  await expect(page.getByText('LOTE-LEGADO', { exact: true })).toBeVisible();
+  await expect(page.getByText('LOTE-SUR', { exact: true })).toBeVisible();
+  await expect(page.getByText('LOTE-BETA', { exact: true })).toHaveCount(0);
+  await sede.selectOption('norte');
+  await expect(page.getByText('LOTE-LEGADO', { exact: true })).toBeVisible();
+  await expect(page.getByText('LOTE-SUR', { exact: true })).toHaveCount(0);
+  await page.goto('/lotes?lote=lote-sur');
+  await expect(page.getByText('El lote enlazado no está disponible en este catálogo.')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await empresa.selectOption('b');
+  await expect(page.getByText('LOTE-BETA', { exact: true })).toBeVisible();
+  await expect(page.getByText('LOTE-LEGADO', { exact: true })).toHaveCount(0);
+  await page.reload();
+  await expect(empresa).toHaveValue('b');
+  await expect(page.getByText('LOTE-BETA', { exact: true })).toBeVisible();
+  await page.goto('/alertas');
+  await expect(page.getByText('LOTE-BETA', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('LOTE-LEGADO', { exact: true })).toHaveCount(0);
+  await page.goto('/');
+  await page.getByRole('button', { name: /Productos caducados/ }).click();
+  const detalle = page.getByRole('dialog');
+  await expect(detalle.getByRole('link', { name: /LOTE-BETA/ })).toBeVisible();
+  await expect(detalle.getByRole('link', { name: /LOTE-LEGADO|LOTE-SUR/ })).toHaveCount(0);
+});
+
+test('asigna, conserva y protege almacenes y zonas de los lotes', async ({ page }) => {
+  await page.goto('/lotes');
+  await page.getByRole('button', { name: 'Nuevo lote', exact: true }).click();
+  const dialogo = page.getByRole('dialog');
+  const almacen = dialogo.getByLabel(/^Almacén/);
+  const zona = dialogo.getByLabel(/^Zona/);
+  const establecimiento = dialogo.getByLabel(/^Establecimiento/);
+  await establecimiento.selectOption('norte');
+  await almacen.selectOption('almacen-norte');
+  await zona.selectOption('zona-norte');
+  await establecimiento.selectOption('sur');
+  await expect(almacen).toHaveValue('');
+  await expect(almacen.locator('option[value="almacen-norte"]')).toHaveCount(0);
+  await expect(zona).toBeDisabled();
+  await establecimiento.selectOption('norte');
+  await almacen.selectOption('almacen-norte');
+  await zona.selectOption('zona-norte');
+  await dialogo.getByLabel(/^Producto/).selectOption('materia-a');
+  await dialogo.getByLabel(/^Proveedor/).selectOption('proveedor-a');
+  await dialogo.getByLabel(/^Cantidad inicial/).fill('5');
+  await dialogo.getByLabel('Fecha de vencimiento').fill('2099-12-31');
+  await dialogo.getByLabel('Responsable').fill('Operadora de prueba');
+  await dialogo.getByLabel('Número de lote del proveedor').fill(loteNuevo);
+  await dialogo.getByRole('button', { name: 'Guardar lote' }).click();
+  await expect(dialogo).toHaveCount(0);
+  await expect(page.getByRole('row').filter({ hasText: loteNuevo })).toContainText('Cámara Norte / Estante Norte');
+
+  await page.getByRole('button', { name: 'LOTE-LEGADO', exact: true }).click();
+  await expect(dialogo.getByLabel(/^Detalle de ubicación/)).toHaveValue('Pasillo antiguo');
+  await almacen.selectOption('almacen-norte');
+  await zona.selectOption('zona-norte');
+  await dialogo.getByRole('button', { name: 'Guardar lote' }).click();
+  await expect(dialogo).toHaveCount(0);
+  await expect(page.getByRole('row').filter({ hasText: 'LOTE-LEGADO' })).toContainText('Cámara Norte / Estante Norte · Pasillo antiguo');
+
+  await page.goto('/empresas');
+  await page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Norte', exact: true }) }).getByRole('button', { name: 'Editar establecimiento' }).click();
+  await page.getByRole('button', { name: 'Quitar zona', exact: true }).click();
+  await page.getByRole('button', { name: 'Guardar ficha' }).click();
+  await expect(page.getByRole('alert')).toContainText('No se puede quitar un almacén o zona asignados a un lote');
+  await page.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  await page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Norte', exact: true }) }).getByRole('button', { name: 'Editar establecimiento' }).click();
+  await page.getByLabel('Zona 1', { exact: true }).fill('Estante renombrado');
+  await page.getByRole('button', { name: 'Guardar ficha' }).click();
+  await expect(page.getByText('Estante renombrado', { exact: false })).toBeVisible();
+  await page.goto('/lotes');
+  await page.getByRole('textbox', { name: 'Buscar lotes' }).fill('Estante renombrado');
+  await expect(page.getByRole('row').filter({ hasText: loteNuevo })).toContainText('Cámara Norte / Estante renombrado');
+  await expect(page.getByText('LOTE-SUR', { exact: true })).toHaveCount(0);
+});
