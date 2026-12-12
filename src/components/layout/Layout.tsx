@@ -22,7 +22,8 @@ import {
   Link2,
   ShieldAlert,
   ScanBarcode,
-  Tag
+  Tag,
+  FolderOpen
 } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -45,6 +46,7 @@ const navItems: NavItem[] = [
   { path: '/trazabilidad', label: 'Trazabilidad sanitaria', icon: <Link2 className="h-5 w-5" /> },
   { path: '/alergenos', label: 'Control de alérgenos', icon: <ShieldAlert className="h-5 w-5" /> },
   { path: '/etiquetas', label: 'Etiquetas y códigos QR', icon: <Tag className="h-5 w-5" /> },
+  { path: '/documentos', label: 'Gestión documental', icon: <FolderOpen className="h-5 w-5" /> },
   { path: '/alertas', label: 'Alertas', icon: <AlertTriangle className="h-5 w-5" /> },
   { path: '/empresas', label: 'Empresas y establecimientos', icon: <Building2 className="h-5 w-5" /> },
   { path: '/seguridad', label: 'Copias de respaldo', icon: <Database className="h-5 w-5" /> },

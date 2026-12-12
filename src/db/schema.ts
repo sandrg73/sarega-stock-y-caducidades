@@ -87,6 +87,46 @@ export interface ArchivoMateriaPrima {
   datos: string;
 }
 
+/** Categorías documentales del módulo 13 (gestión documental). */
+export type CategoriaDocumentoArchivo =
+  | 'factura'
+  | 'albaran'
+  | 'ficha_tecnica'
+  | 'certificado'
+  | 'documentacion_proveedor'
+  | 'fotografia'
+  | 'informe_analitico'
+  | 'incidencia'
+  | 'documento_retirada'
+  | 'otro';
+
+/**
+ * Archivo almacenado en IndexedDB (módulo 13). El contenido viaja en base64
+ * (sin prefijo data:) para reutilizar la copia de seguridad existente.
+ * Las relaciones son opcionales y múltiples: un documento puede vincularse
+ * a varios proveedores, productos (materias primas o terminados) y lotes.
+ */
+export interface DocumentoArchivo extends BaseEntity {
+  empresaId: string;
+  establecimientoId?: string;
+  categoria: CategoriaDocumentoArchivo;
+  nombre: string;
+  tipoMime: string;
+  tamanoBytes: number;
+  contenidoBase64: string;
+  descripcion?: string;
+  fechaDocumento?: string; // fecha del documento (factura, certificado…)
+  proveedorIds: string[];
+  materiaPrimaIds: string[];
+  productoTerminadoIds: string[];
+  loteIds: string[];
+  entradaId?: string;
+  documentoId?: string; // Documento (factura/albarán) del módulo de documentos
+  origen: 'subida' | 'proveedor' | 'materia_prima' | 'entrada';
+  origenId?: string; // id de la entidad de origen cuando procede de una migración
+  subidoPor?: string;
+}
+
 /** Los 14 grupos de alérgenos de declaración obligatoria (Reglamento (UE) 1169/2011, Anexo II). */
 export type GrupoAlergeno =
   | 'gluten'
@@ -459,13 +499,26 @@ export interface SaregaDBSchema extends DBSchema {
       'by-fecha': string;
     };
   };
+  documentosArchivo: {
+    key: string;
+    value: DocumentoArchivo;
+    indexes: {
+      'by-empresa': string;
+      'by-establecimiento': string;
+      'by-categoria': string;
+      'by-proveedor': string;
+      'by-materiaPrima': string;
+      'by-lote': string;
+      'by-fecha': string; // createdAt
+    };
+  };
 }
 
 /** Tipo de base de datos tipado */
 export type SaregaDB = IDBPDatabase<SaregaDBSchema>;
 
 /** Versión actual del esquema */
-export const DB_VERSION = 6;
+export const DB_VERSION = 7;
 export const DB_NAME = 'sarega-stock-caducidades';
 
 /** Generador de IDs deterministas (para migración idempotente) */

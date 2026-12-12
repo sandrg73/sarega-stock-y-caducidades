@@ -14,6 +14,7 @@ import { NUTRIENTES, normalizarNutricion, type Nutriente, type ValoracionNutrici
 import { GRUPOS_ALERGENOS } from '@/lib/alergenos';
 import { AlergenoIcono } from '@/components/AlergenoIcono';
 import type { DeclaracionAlergeno, GrupoAlergeno } from '@/db/schema';
+import { DocumentosRelacionados } from '@/components/DocumentosRelacionados';
 
 export const ALERGENOS = GRUPOS_ALERGENOS.map(g => g.nombre);
 const SELECT = 'h-10 w-full rounded-xl border border-input bg-background px-3 text-sm';
@@ -163,6 +164,12 @@ export function MateriaPrimaFicha({ materia, proveedores, onGuardar, onCerrar }:
         <TabsContent value="adjuntos" className="space-y-4">
           {([['fichaTecnica','Ficha técnica'],['fotografia','Fotografía']] as const).map(([k,label]) => <div key={k} className="space-y-2 rounded-xl border p-3"><label className="block space-y-1 text-sm font-medium">{label} · hasta 5 MB<Input className="rounded-xl" type="file" disabled={ocupado} accept={k === 'fotografia' ? 'image/jpeg,image/png,image/webp' : undefined} onChange={e => { void adjuntar(k,e.target.files?.[0]); e.target.value = ''; }} /></label>{form[k] && <div className="flex items-center gap-2 text-sm"><span className="min-w-0 flex-1 truncate">{form[k]?.nombre}</span><Button variant="ghost" type="button" size="icon" aria-label={`Descargar ${label}`} onClick={() => { try { descargar(form[k]!); } catch { setError('No se pudo abrir el archivo guardado.'); } }}><Download className="size-4" /></Button><Button variant="ghost" type="button" size="icon" aria-label={`Quitar ${label}`} onClick={() => set(k,undefined)}><X className="size-4" /></Button></div>}</div>)}
           {foto && tipoFoto && <img src={`data:image/${tipoFoto};base64,${foto}`} alt="Fotografía de la materia prima" className="max-h-40 rounded-xl border object-contain" />}
+          {materia && (
+            <div className="border-t pt-4">
+              <h3 className="mb-2 text-sm font-semibold">Almacén documental</h3>
+              <DocumentosRelacionados tipo="materiaPrima" id={materia.id} preseleccion={{ materiaPrimaIds: [materia.id], origen: 'materia_prima', origenId: materia.id }} />
+            </div>
+          )}
         </TabsContent>
       </Tabs>
       {error && <p role="alert" className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}

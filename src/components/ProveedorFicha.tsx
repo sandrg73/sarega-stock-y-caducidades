@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
+import { DocumentosRelacionados } from '@/components/DocumentosRelacionados';
 
 const CAMPOS = [
   { key: 'razonSocial', label: 'Razón social *' },
@@ -160,6 +161,12 @@ export function ProveedorFicha({ proveedor, productos, onGuardado, onCerrar }: {
               <Button type="button" size="icon" variant="ghost" aria-label={`Descargar ${doc.nombre}`} onClick={() => { try { descargarAdjunto(doc); } catch { setError('No se pudo leer el documento adjunto.'); } }}><Download className="size-4" /></Button>
               <Button type="button" size="icon" variant="ghost" aria-label={`Quitar ${doc.nombre}`} onClick={() => setForm({ ...form, adjuntos: form.adjuntos?.filter(d => d.id !== doc.id) })}><X className="size-4" /></Button>
             </div>)}
+            {proveedor && (
+              <div className="border-t pt-4">
+                <h3 className="mb-2 text-sm font-semibold">Almacén documental</h3>
+                <DocumentosRelacionados tipo="proveedor" id={proveedor.id} preseleccion={{ proveedorIds: [proveedor.id], origen: 'proveedor', origenId: proveedor.id }} />
+              </div>
+            )}
           </TabsContent>
           <TabsContent value="evaluacion" className="mt-4 space-y-3">
             {form.homologacion && <><div className="grid gap-3 sm:grid-cols-2">

@@ -11,6 +11,7 @@ import type { SubtipoMovimiento } from '@/db/schema';
 import { crearUbicacion } from '@/lib/services/organizacionService';
 import { diasHasta, hoyCalendario } from '@/lib/fechasLote';
 import { motivoNoUtilizable } from '@/services/stockService';
+import { DocumentosRelacionados } from '@/components/DocumentosRelacionados';
 
 type Catalogo = Awaited<ReturnType<typeof loteService.catalogo>>;
 export type ModoLote = 'alta' | 'ficha' | 'movimiento';
@@ -210,6 +211,10 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar, onUbicaci
         <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">{[['Inicial', formato.format(lote.cantidadInicial)], ['Existencia física', formato.format(lote.cantidadActual)], ['Consumo registrado', formato.format(lote.cantidadConsumida ?? (historial?.length ? Number(total('salida').replace(/\./g, '').replace(',', '.')) : 0))], ['Retirada registrada', formato.format(lote.cantidadRetirada ?? (historial?.length ? Number(total('merma').replace(/\./g, '').replace(',', '.')) : 0))]].map(([label, valor]) => <div key={label}><p className="text-muted-foreground">{label}</p><p className="font-semibold">{valor} {lote.unidad}</p></div>)}</div>
         <h3 className="font-semibold">Historial de movimientos</h3>
         {errorHistorial ? <p role="alert" className="text-sm text-destructive">No se pudo cargar el historial.</p> : !historial ? <p className="text-sm">Cargando…</p> : !historial.length ? <p className="text-sm text-muted-foreground">No hay movimientos registrados para este lote. Las cantidades históricas no se deducen.</p> : <ul className="divide-y rounded-xl border bg-background">{historial.map(m => <li className="px-3 py-2 text-sm" key={m.id}><div className="flex flex-wrap justify-between gap-2"><strong>{etiquetaMovimiento(m)} · {m.cantidad > 0 ? '+' : ''}{formato.format(m.cantidad)} {m.unidad}</strong><time className="text-muted-foreground">{new Date(m.fecha ?? m.createdAt).toLocaleString('es-ES')}</time></div><p className="break-words text-muted-foreground">{m.motivo}{(m.responsable ?? m.usuarioId) && ` · ${m.responsable ?? m.usuarioId}`}{m.destino && ` · Destino: ${m.destino}`} · {formato.format(m.cantidadAnterior)} → {formato.format(m.cantidadPosterior)}</p></li>)}</ul>}
+      </section>}
+      {modo === 'ficha' && lote && <section className="space-y-3 rounded-xl border bg-muted/30 p-3">
+        <h3 className="font-semibold">Documentos del lote</h3>
+        <DocumentosRelacionados tipo="lote" id={lote.id} preseleccion={{ loteIds: [lote.id], materiaPrimaIds: [lote.materiaPrimaId], proveedorIds: [lote.proveedorId], establecimientoId: lote.establecimientoId, entradaId: lote.entradaId, documentoId: lote.documentoEntradaId }} />
       </section>}
       {error && <p role="alert" className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
       <DialogFooter className="gap-2"><Button type="button" variant="outline" className="rounded-xl" onClick={onCerrar} disabled={guardando || creandoUbicacion}>Cerrar</Button><Button className="rounded-xl" type="submit" disabled={guardando || !!editorUbicacion}>{guardando ? 'Guardando…' : modo === 'movimiento' ? 'Registrar movimiento' : 'Guardar lote'}</Button></DialogFooter>

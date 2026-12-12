@@ -13,6 +13,7 @@ import Movimientos from "@/pages/Movimientos";
 import Trazabilidad from "@/pages/Trazabilidad";
 import Alergenos from "@/pages/Alergenos";
 import Etiquetas from "@/pages/Etiquetas";
+import Documentos from "@/pages/Documentos";
 import MigrationPage from "@/pages/MigrationPage";
 import Seguridad from "@/pages/Seguridad";
 import Empresas from "@/pages/Empresas";
@@ -36,6 +37,7 @@ const App = () => (
             <Route path="/trazabilidad" element={<Trazabilidad />} />
             <Route path="/alergenos" element={<Alergenos />} />
             <Route path="/etiquetas" element={<Etiquetas />} />
+            <Route path="/documentos" element={<Documentos />} />
             <Route path="/alertas" element={<Alertas />} />
             <Route path="/seguridad" element={<Seguridad />} />
             <Route path="/migracion" element={<MigrationPage />} />

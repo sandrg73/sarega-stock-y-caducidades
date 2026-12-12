@@ -79,6 +79,9 @@ import {
   ShieldAlert,
   ScanBarcode,
   QrCode,
+  FolderOpen,
+  HardDrive,
+  Image as ImageIcon,
 } from 'lucide-react';
 
 export {
@@ -162,4 +165,7 @@ export {
   ShieldAlert,
   ScanBarcode,
   QrCode,
+  FolderOpen,
+  HardDrive,
+  ImageIcon,
 };
