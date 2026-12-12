@@ -28,9 +28,32 @@ export interface Establecimiento extends BaseEntity {
   activo: boolean;
 }
 
+export interface AdjuntoProveedor {
+  id: string;
+  nombre: string;
+  contenidoBase64: string;
+}
+
+export interface IncidenciaProveedor {
+  id: string;
+  fecha: string;
+  descripcion: string;
+  medidaCorrectiva: string;
+  cerrada: boolean;
+}
+
+export interface HomologacionProveedor {
+  estado: 'pendiente' | 'homologado' | 'no_homologado';
+  fecha: string;
+  evaluacion: string;
+}
+
 export interface Proveedor extends BaseEntity {
   empresaId: string;
   nombre: string;
+  codigo?: string;
+  razonSocial?: string;
+  nombreComercial?: string;
   cif?: string;
   direccion?: string;
   telefono?: string;
@@ -38,6 +61,11 @@ export interface Proveedor extends BaseEntity {
   contacto?: string;
   notas?: string;
   activo: boolean;
+  registroSanitario?: string;
+  productosSuministrados?: string[];
+  adjuntos?: AdjuntoProveedor[];
+  homologacion?: HomologacionProveedor;
+  incidencias?: IncidenciaProveedor[];
 }
 
 export interface MateriaPrima extends BaseEntity {

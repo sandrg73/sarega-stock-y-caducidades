@@ -1,110 +1,116 @@
-import { proveedoresRepository } from '@/db/repositories';
+import { getDB } from '@/db/connection';
+import { empresasRepository, lotesRepository, materiasPrimasRepository, proveedoresRepository } from '@/db/repositories';
+import type { Proveedor } from '@/db/schema';
 import { getCurrentEmpresaId } from './empresaHelper';
-import type { Proveedor } from '../types';
+
+export type DatosProveedor = Omit<Proveedor, 'id' | 'empresaId' | 'codigo' | 'createdAt' | 'updatedAt' | 'deletedAt'>;
+
+function siguienteNumero(registros: Proveedor[]) {
+  return registros.reduce((max, p) => {
+    const numero = p.codigo?.match(/^PROV-(\d+)$/)?.[1];
+    return numero ? Math.max(max, Number(numero)) : max;
+  }, 0) + 1;
+}
+
+function codigoProveedor(numero: number) {
+  return `PROV-${String(numero).padStart(4, '0')}`;
+}
 
 export class ProveedorService {
   private async getEmpresaId(): Promise<string> {
-    const empresaId = await getCurrentEmpresaId();
-    if (!empresaId) {
-      throw new Error('No hay empresa configurada. Configure una empresa primero.');
-    }
+    const empresaId = await getCurrentEmpresaId() || (await empresasRepository.getDefault())?.id;
+    if (!empresaId) throw new Error('No hay una empresa configurada. Abre el panel de control para inicializarla.');
     return empresaId;
   }
 
   async getAll(): Promise<Proveedor[]> {
     const empresaId = await this.getEmpresaId();
-    return proveedoresRepository.findByEmpresa(empresaId);
+    const registros = await proveedoresRepository.findByEmpresa(empresaId);
+    if (registros.every(p => p.codigo || p.deletedAt)) return registros.filter(p => !p.deletedAt);
+
+    const db = await getDB();
+    const tx = db.transaction('proveedores', 'readwrite');
+    const actuales = await tx.store.index('by-empresa').getAll(empresaId);
+    let numero = siguienteNumero(actuales);
+    const visibles = actuales.filter(p => !p.deletedAt).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    for (const p of visibles) {
+      if (!p.codigo) {
+        p.codigo = codigoProveedor(numero++);
+        await tx.store.put(p);
+      }
+    }
+    await tx.done;
+    return visibles;
   }
 
   async getActive(): Promise<Proveedor[]> {
-    const empresaId = await this.getEmpresaId();
-    return proveedoresRepository.findActiveByEmpresa(empresaId);
+    return (await this.getAll()).filter(p => p.activo);
   }
 
   async getById(id: string): Promise<Proveedor | null> {
-    return proveedoresRepository.findById(id);
-  }
-
-  async create(data: Omit<Proveedor, 'id' | 'createdAt' | 'updatedAt' | 'empresaId'>): Promise<Proveedor> {
-    // Validaciones de negocio
-    if (!data.nombre?.trim()) {
-      throw new Error('El nombre del proveedor es obligatorio');
-    }
-    if (!data.direccion?.trim()) {
-      throw new Error('La dirección es obligatoria');
-    }
-
     const empresaId = await this.getEmpresaId();
-
-    // Verificar duplicados por CIF si se proporciona
-    if (data.cif?.trim()) {
-      const existing = await proveedoresRepository.findByCifInEmpresa(empresaId, data.cif);
-      if (existing) {
-        throw new Error('Ya existe un proveedor con ese CIF en esta empresa');
-      }
-    }
-
-    // Verificar duplicados por nombre
-    const allProveedores = await proveedoresRepository.findByEmpresa(empresaId);
-    const nombreExists = allProveedores.some(p => p.nombre.toLowerCase() === data.nombre.toLowerCase() && !p.deletedAt);
-    if (nombreExists) {
-      throw new Error('Ya existe un proveedor con ese nombre');
-    }
-
-    return proveedoresRepository.createForEmpresa(empresaId, data as any);
+    const p = await proveedoresRepository.findById(id);
+    return p && p.empresaId === empresaId && !p.deletedAt ? p : null;
   }
 
-  async update(id: string, data: Partial<Omit<Proveedor, 'id' | 'createdAt' | 'empresaId'>>): Promise<Proveedor | null> {
-    if (data.nombre !== undefined && !data.nombre.trim()) {
-      throw new Error('El nombre del proveedor no puede estar vacío');
-    }
-    if (data.direccion !== undefined && !data.direccion.trim()) {
-      throw new Error('La dirección no puede estar vacía');
-    }
+  async getProductos() {
+    const productos = await materiasPrimasRepository.findByEmpresa(await this.getEmpresaId());
+    return productos.filter(p => !p.deletedAt).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+  }
 
-    // Verificar duplicados si se cambia el nombre
-    if (data.nombre) {
-      const empresaId = await this.getEmpresaId();
-      const allProveedores = await proveedoresRepository.findByEmpresa(empresaId);
-      const nombreExists = allProveedores.some(p => 
-        p.id !== id && p.nombre.toLowerCase() === data.nombre!.toLowerCase() && !p.deletedAt
-      );
-      if (nombreExists) {
-        throw new Error('Ya existe un proveedor con ese nombre');
+  async getHistorial(proveedorId: string) {
+    const empresaId = await this.getEmpresaId();
+    const lotes = await lotesRepository.findByIndex('by-proveedor', proveedorId);
+    return lotes.filter(l => l.empresaId === empresaId && !l.deletedAt)
+      .sort((a, b) => b.fechaEntrada.localeCompare(a.fechaEntrada));
+  }
+
+  private async guardar(data: DatosProveedor, id?: string): Promise<Proveedor> {
+    const empresaId = await this.getEmpresaId();
+    const razonSocial = (data.razonSocial ?? data.nombre).trim();
+    if (!razonSocial) throw new Error('La razón social es obligatoria.');
+    const nombreComercial = data.nombreComercial?.trim() || undefined;
+    const cif = data.cif?.trim().toUpperCase() || undefined;
+    const productosSuministrados = data.productosSuministrados;
+    if (productosSuministrados?.length) {
+      const validos = new Set((await this.getProductos()).map(p => p.id));
+      if (productosSuministrados.some(producto => !validos.has(producto))) {
+        throw new Error('Algún producto seleccionado ya no está disponible. Actualiza el catálogo.');
       }
     }
 
-    // Verificar duplicados por CIF si se cambia
-    if (data.cif?.trim()) {
-      const empresaId = await this.getEmpresaId();
-      const existing = await proveedoresRepository.findByCifInEmpresa(empresaId, data.cif);
-      if (existing && existing.id !== id) {
-        throw new Error('Ya existe un proveedor con ese CIF');
-      }
+    const db = await getDB();
+    const tx = db.transaction('proveedores', 'readwrite');
+    const todos = await tx.store.index('by-empresa').getAll(empresaId);
+    const anterior = id ? todos.find(p => p.id === id && !p.deletedAt) : undefined;
+    const duplicado = cif && todos.some(p => !p.deletedAt && p.id !== id && p.cif?.trim().toUpperCase() === cif);
+    if ((id && !anterior) || duplicado) {
+      await tx.done;
+      throw new Error(duplicado ? 'Ya existe un proveedor con ese CIF/NIF.' : 'No se encontró el proveedor.');
     }
 
-    return proveedoresRepository.update(id, data as any);
+    const ahora = new Date().toISOString();
+    const proveedor: Proveedor = {
+      ...anterior, ...data, id: anterior?.id ?? crypto.randomUUID(), empresaId,
+      nombre: nombreComercial || razonSocial, razonSocial, nombreComercial, cif,
+      codigo: anterior?.codigo ?? codigoProveedor(siguienteNumero(todos)),
+      createdAt: anterior?.createdAt ?? ahora, updatedAt: ahora,
+    };
+    await Promise.all([tx.store.put(proveedor), tx.done]);
+    return proveedor;
+  }
+
+  create(data: DatosProveedor): Promise<Proveedor> {
+    return this.guardar(data);
+  }
+
+  update(id: string, data: DatosProveedor): Promise<Proveedor> {
+    return this.guardar(data, id);
   }
 
   async delete(id: string): Promise<boolean> {
-    // Soft delete
+    if (!await this.getById(id)) return false;
     return proveedoresRepository.softDelete(id);
-  }
-
-  async search(term: string): Promise<Proveedor[]> {
-    const empresaId = await this.getEmpresaId();
-    const all = await proveedoresRepository.findByEmpresa(empresaId);
-    const lowerTerm = term.toLowerCase();
-    return all.filter(p => 
-      !p.deletedAt && (
-        p.nombre.toLowerCase().includes(lowerTerm) ||
-        p.contacto?.toLowerCase().includes(lowerTerm) ||
-        p.email?.toLowerCase().includes(lowerTerm) ||
-        p.telefono?.includes(lowerTerm) ||
-        p.direccion?.toLowerCase().includes(lowerTerm) ||
-        p.cif?.toLowerCase().includes(lowerTerm)
-      )
-    );
   }
 }
 

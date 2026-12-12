@@ -1,7 +1,7 @@
 import { empresasRepository, proveedoresRepository, materiasPrimasRepository, lotesRepository, configuracionRepository } from '@/db/repositories';
 import { proveedorService, materiaPrimaService, loteService } from './index';
-import type { Proveedor, MateriaPrima, Lote } from '../types';
-import { CONFIG_KEYS } from '@/db/schema';
+import type { MateriaPrima, Lote } from '../types';
+import type { Proveedor } from '@/db/schema';
 
 function generateId(): string {
   return `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
