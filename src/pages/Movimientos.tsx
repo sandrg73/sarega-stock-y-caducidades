@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { ArrowRightLeft, Download, Plus, Search, TrendingDown } from 'lucide-react';
+import { ArrowRightLeft, ChefHat, Download, Plus, Search, ShoppingBag, TrendingDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -10,6 +10,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { exportToCSV } from '@/lib/services/csvExport';
 import { DEFINICIONES_MOVIMIENTO, DEFINICION_POR_SUBTIPO, etiquetaMovimiento, fechaMovimiento, movimientoService } from '@/lib/services/movimientoService';
 import type { CatalogoMovimientos } from '@/lib/services/movimientoService';
+import { stockService } from '@/services/stockService';
+import type { Elaboracion, ProductoTerminado } from '@/db/schema';
 import type { SubtipoMovimiento } from '@/db/schema';
 import { useToast } from '@/components/ui/use-toast';
 
@@ -51,11 +53,22 @@ export default function Movimientos() {
   const [desde, setDesde] = useState('');
   const [hasta, setHasta] = useState('');
   const [dialogo, setDialogo] = useState(false);
+  const [dialogoElaboracion, setDialogoElaboracion] = useState(false);
+  const [dialogoVenta, setDialogoVenta] = useState(false);
+  const [elaboraciones, setElaboraciones] = useState<Elaboracion[]>([]);
+  const [productosTerminados, setProductosTerminados] = useState<ProductoTerminado[]>([]);
   const { toast } = useToast();
 
   const cargar = useCallback(async () => {
     setCargando(true); setError('');
-    try { setCatalogo(await movimientoService.catalogo()); }
+    try {
+      const [cat, elabs, prods] = await Promise.all([
+        movimientoService.catalogo(),
+        stockService.listarElaboraciones().catch(() => [] as Elaboracion[]),
+        stockService.listarProductosTerminados().catch(() => [] as ProductoTerminado[]),
+      ]);
+      setCatalogo(cat); setElaboraciones(elabs); setProductosTerminados(prods);
+    }
     catch (e) { setError(e instanceof Error ? e.message : 'No se pudieron cargar los movimientos.'); }
     finally { setCargando(false); }
   }, []);
@@ -110,6 +123,8 @@ export default function Movimientos() {
       </div>
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" className="rounded-xl" onClick={exportar} disabled={cargando || !!error || !visibles.length}><Download className="mr-2 size-4" />Exportar CSV</Button>
+        <Button variant="outline" className="rounded-xl" onClick={() => setDialogoElaboracion(true)} disabled={cargando || !!error}><ChefHat className="mr-2 size-4" />Elaboración</Button>
+        <Button variant="outline" className="rounded-xl" onClick={() => setDialogoVenta(true)} disabled={cargando || !!error}><ShoppingBag className="mr-2 size-4" />Venta producto</Button>
         <Button className="rounded-xl" onClick={() => setDialogo(true)} disabled={cargando || !!error}><Plus className="mr-2 size-4" />Registrar movimiento</Button>
       </div>
     </header>
@@ -190,7 +205,155 @@ export default function Movimientos() {
     <Dialog open={dialogo} onOpenChange={setDialogo}>
       {dialogo && catalogo && <FormularioMovimiento catalogo={catalogo} onCerrar={() => setDialogo(false)} onGuardado={async mensaje => { toast({ title: mensaje }); setDialogo(false); await cargar(); }} />}
     </Dialog>
+
+    <Dialog open={dialogoElaboracion} onOpenChange={setDialogoElaboracion}>
+      {dialogoElaboracion && catalogo && <FormularioElaboracion catalogo={catalogo} onCerrar={() => setDialogoElaboracion(false)} onGuardado={async mensaje => { toast({ title: mensaje }); setDialogoElaboracion(false); await cargar(); }} />}
+    </Dialog>
+
+    <Dialog open={dialogoVenta} onOpenChange={setDialogoVenta}>
+      {dialogoVenta && catalogo && <FormularioVentaProducto catalogo={catalogo} productos={productosTerminados} onCerrar={() => setDialogoVenta(false)} onGuardado={async mensaje => { toast({ title: mensaje }); setDialogoVenta(false); await cargar(); }} />}
+    </Dialog>
+
+    {!cargando && !error && (elaboraciones.length > 0 || productosTerminados.length > 0) && <Card className="rounded-2xl">
+      <CardContent className="p-4 sm:p-5">
+        <h2 className="font-semibold">Elaboraciones y productos terminados</h2>
+        <p className="mt-1 text-xs text-muted-foreground">Cada elaboración consume lotes aptos y genera un producto terminado trazable hasta el cliente.</p>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          {elaboraciones.map(el => {
+            const prod = productosTerminados.find(p => p.id === el.productoTerminadoId);
+            return <div key={el.id} className="rounded-xl border bg-muted/25 p-3">
+              <p className="text-sm font-medium">{prod?.nombre ?? 'Producto terminado'} · Lote {el.numeroLoteProducto}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{fechaHora(el.fecha)} · {el.responsable} · {numero.format(el.cantidadProducida)} {el.unidadProducto}{prod ? ` · En stock: ${numero.format(prod.cantidadActual)} ${prod.unidad}` : ''}{prod?.cliente ? ` · Cliente: ${prod.cliente}` : ''}</p>
+              <p className="mt-1 text-xs text-muted-foreground">Ingredientes: {el.ingredientes.length} lote(s){el.costeTotal !== undefined ? ` · Coste ${moneda.format(el.costeTotal)}` : ''}</p>
+            </div>;
+          })}
+        </div>
+      </CardContent>
+    </Card>}
   </div>;
+}
+
+interface IngredienteForm { materiaPrimaId: string; cantidad: string; estrategia: 'FEFO' | 'FIFO' | 'lote'; loteId: string }
+
+function FormularioElaboracion({ catalogo, onCerrar, onGuardado }: { catalogo: CatalogoMovimientos; onCerrar: () => void; onGuardado: (mensaje: string) => Promise<void> }) {
+  const [establecimientoId, setEstablecimientoId] = useState(catalogo.establecimientos.length === 1 ? catalogo.establecimientos[0].id : '');
+  const [nombreProducto, setNombreProducto] = useState('');
+  const [numeroLoteProducto, setNumeroLoteProducto] = useState('');
+  const [unidadProducto, setUnidadProducto] = useState('ud');
+  const [cantidadProducida, setCantidadProducida] = useState('');
+  const [fechaCaducidadProducto, setFechaCaducidadProducto] = useState('');
+  const [responsable, setResponsable] = useState('');
+  const [fecha, setFecha] = useState(ahoraLocal());
+  const [observaciones, setObservaciones] = useState('');
+  const [ingredientes, setIngredientes] = useState<IngredienteForm[]>([{ materiaPrimaId: '', cantidad: '', estrategia: 'FEFO', loteId: '' }]);
+  const [error, setError] = useState('');
+  const [guardando, setGuardando] = useState(false);
+
+  const lotesPorMateria = (mpId: string) => catalogo.lotes.filter(l => l.materiaPrimaId === mpId && (!establecimientoId || l.establecimientoId === establecimientoId));
+
+  async function guardar(e: FormEvent) {
+    e.preventDefault();
+    if (guardando) return;
+    setGuardando(true); setError('');
+    try {
+      if (!establecimientoId) throw new Error('Selecciona el establecimiento.');
+      await stockService.registrarElaboracionAmbito({
+        establecimientoId, nombreProducto: nombreProducto.trim(), numeroLoteProducto: numeroLoteProducto.trim(),
+        unidadProducto: unidadProducto.trim(), cantidadProducida: Number(cantidadProducida),
+        fechaCaducidadProducto: fechaCaducidadProducto || undefined,
+        ingredientes: ingredientes.map(i => ({ materiaPrimaId: i.materiaPrimaId, cantidad: Number(i.cantidad), estrategia: i.estrategia === 'lote' ? undefined : i.estrategia, loteId: i.estrategia === 'lote' ? i.loteId : undefined })),
+        responsable: responsable.trim(), fecha: fecha ? new Date(fecha).toISOString() : undefined, observaciones: observaciones.trim() || undefined,
+      });
+      await onGuardado('Elaboración registrada. Se han descontado los ingredientes y creado el producto terminado.');
+    } catch (err) { setError(err instanceof Error ? err.message : 'No se pudo registrar la elaboración.'); }
+    finally { setGuardando(false); }
+  }
+
+  return <DialogContent className="max-h-[92dvh] w-[calc(100%-1rem)] max-w-2xl overflow-y-auto rounded-2xl p-4 sm:p-6">
+    <form onSubmit={guardar} className="space-y-4">
+      <DialogHeader><DialogTitle>Registrar elaboración</DialogTitle><DialogDescription>Consume materias primas de lotes aptos y crea el producto terminado con su lote.</DialogDescription></DialogHeader>
+      {error && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="space-y-1 text-sm font-medium">Establecimiento<select required className={selector} value={establecimientoId} onChange={e => setEstablecimientoId(e.target.value)}><option value="">Selecciona…</option>{catalogo.establecimientos.map(e => <option key={e.id} value={e.id}>{e.nombre}</option>)}</select></label>
+        <label className="space-y-1 text-sm font-medium">Responsable<Input required className="rounded-xl" value={responsable} onChange={e => setResponsable(e.target.value)} placeholder="Nombre del responsable" /></label>
+        <label className="space-y-1 text-sm font-medium">Producto terminado<Input required className="rounded-xl" value={nombreProducto} onChange={e => setNombreProducto(e.target.value)} placeholder="Ej.: Salsa de tomate" /></label>
+        <label className="space-y-1 text-sm font-medium">Lote del producto<Input required className="rounded-xl" value={numeroLoteProducto} onChange={e => setNumeroLoteProducto(e.target.value)} placeholder="Ej.: PT-2026-001" /></label>
+        <label className="space-y-1 text-sm font-medium">Cantidad producida<Input required type="number" min="0" step="any" className="rounded-xl" value={cantidadProducida} onChange={e => setCantidadProducida(e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-medium">Unidad del producto<Input required className="rounded-xl" value={unidadProducto} onChange={e => setUnidadProducto(e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-medium">Fecha de elaboración<Input type="datetime-local" className="rounded-xl" value={fecha} onChange={e => setFecha(e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-medium">Caducidad del producto (opcional)<Input type="date" className="rounded-xl" value={fechaCaducidadProducto} onChange={e => setFechaCaducidadProducto(e.target.value)} /></label>
+      </div>
+      <div className="space-y-2">
+        <p className="text-sm font-semibold">Ingredientes</p>
+        {ingredientes.map((ing, idx) => (
+          <div key={idx} className="grid gap-2 rounded-xl border p-3 sm:grid-cols-[2fr_1fr_1fr_auto]">
+            <select required className={selector} aria-label="Ingrediente" value={ing.materiaPrimaId} onChange={e => setIngredientes(prev => prev.map((p, i) => i === idx ? { ...p, materiaPrimaId: e.target.value, loteId: '' } : p))}>
+              <option value="">Selecciona materia prima…</option>
+              {catalogo.materias.map(m => <option key={m.id} value={m.id}>{m.nombre} ({m.unidad})</option>)}
+            </select>
+            <Input required type="number" min="0" step="any" className="rounded-xl" aria-label="Cantidad" placeholder="Cantidad" value={ing.cantidad} onChange={e => setIngredientes(prev => prev.map((p, i) => i === idx ? { ...p, cantidad: e.target.value } : p))} />
+            <select className={selector} aria-label="Estrategia" value={ing.estrategia} onChange={e => setIngredientes(prev => prev.map((p, i) => i === idx ? { ...p, estrategia: e.target.value as IngredienteForm['estrategia'] } : p))}>
+              <option value="FEFO">FEFO</option><option value="FIFO">FIFO</option><option value="lote">Lote concreto</option>
+            </select>
+            <Button type="button" variant="outline" size="sm" className="rounded-lg" disabled={ingredientes.length === 1} onClick={() => setIngredientes(prev => prev.filter((_, i) => i !== idx))}>Quitar</Button>
+            {ing.estrategia === 'lote' && (
+              <select required className={`${selector} sm:col-span-4`} aria-label="Lote concreto" value={ing.loteId} onChange={e => setIngredientes(prev => prev.map((p, i) => i === idx ? { ...p, loteId: e.target.value } : p))}>
+                <option value="">Selecciona lote…</option>
+                {lotesPorMateria(ing.materiaPrimaId).map(l => <option key={l.id} value={l.id}>{l.numeroLote} · {numero.format(l.cantidadActual)} {l.unidad} · vence {l.fechaCaducidad}</option>)}
+              </select>
+            )}
+          </div>
+        ))}
+        <Button type="button" variant="outline" size="sm" className="rounded-lg" onClick={() => setIngredientes(prev => [...prev, { materiaPrimaId: '', cantidad: '', estrategia: 'FEFO', loteId: '' }])}><Plus className="mr-1 size-3.5" />Añadir ingrediente</Button>
+      </div>
+      <label className="block space-y-1 text-sm font-medium">Observaciones<Textarea className="rounded-xl" value={observaciones} onChange={e => setObservaciones(e.target.value)} rows={2} /></label>
+      <DialogFooter><Button type="button" variant="outline" className="rounded-xl" onClick={onCerrar}>Cancelar</Button><Button type="submit" className="rounded-xl" disabled={guardando}>{guardando ? 'Guardando…' : 'Registrar elaboración'}</Button></DialogFooter>
+    </form>
+  </DialogContent>;
+}
+
+function FormularioVentaProducto({ catalogo, productos, onCerrar, onGuardado }: { catalogo: CatalogoMovimientos; productos: ProductoTerminado[]; onCerrar: () => void; onGuardado: (mensaje: string) => Promise<void> }) {
+  const disponibles = productos.filter(p => p.estado !== 'retirado' && p.cantidadActual > 0);
+  const [establecimientoId, setEstablecimientoId] = useState(catalogo.establecimientos.length === 1 ? catalogo.establecimientos[0].id : '');
+  const [productoId, setProductoId] = useState('');
+  const [cantidad, setCantidad] = useState('');
+  const [cliente, setCliente] = useState('');
+  const [responsable, setResponsable] = useState('');
+  const [fecha, setFecha] = useState(ahoraLocal());
+  const [referencia, setReferencia] = useState('');
+  const [error, setError] = useState('');
+  const [guardando, setGuardando] = useState(false);
+  const producto = disponibles.find(p => p.id === productoId);
+
+  async function guardar(e: FormEvent) {
+    e.preventDefault();
+    if (guardando) return;
+    setGuardando(true); setError('');
+    try {
+      if (!establecimientoId || !productoId) throw new Error('Selecciona el establecimiento y el producto terminado.');
+      await stockService.registrarVentaProductoAmbito({ establecimientoId, productoTerminadoId: productoId, cantidad: Number(cantidad), cliente: cliente.trim(), responsable: responsable.trim(), fecha: fecha ? new Date(fecha).toISOString() : undefined, referencia: referencia.trim() || undefined });
+      await onGuardado('Venta registrada. El producto terminado se ha actualizado.');
+    } catch (err) { setError(err instanceof Error ? err.message : 'No se pudo registrar la venta.'); }
+    finally { setGuardando(false); }
+  }
+
+  return <DialogContent className="max-h-[92dvh] w-[calc(100%-1rem)] max-w-2xl overflow-y-auto rounded-2xl p-4 sm:p-6">
+    <form onSubmit={guardar} className="space-y-4">
+      <DialogHeader><DialogTitle>Vender producto terminado</DialogTitle><DialogDescription>Registra la salida a un cliente y enlaza la venta con la elaboración de origen.</DialogDescription></DialogHeader>
+      {error && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
+      {!disponibles.length && <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">No hay productos terminados disponibles. Registra primero una elaboración.</p>}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="space-y-1 text-sm font-medium">Establecimiento<select required className={selector} value={establecimientoId} onChange={e => setEstablecimientoId(e.target.value)}><option value="">Selecciona…</option>{catalogo.establecimientos.map(e => <option key={e.id} value={e.id}>{e.nombre}</option>)}</select></label>
+        <label className="space-y-1 text-sm font-medium">Producto terminado<select required className={selector} value={productoId} onChange={e => setProductoId(e.target.value)}><option value="">Selecciona…</option>{disponibles.filter(p => !establecimientoId || p.establecimientoId === establecimientoId).map(p => <option key={p.id} value={p.id}>{p.nombre} · Lote {p.numeroLote} · {numero.format(p.cantidadActual)} {p.unidad}</option>)}</select></label>
+        <label className="space-y-1 text-sm font-medium">Cantidad<Input required type="number" min="0" step="any" className="rounded-xl" value={cantidad} onChange={e => setCantidad(e.target.value)} placeholder={producto ? `Máx. ${producto.cantidadActual} ${producto.unidad}` : ''} /></label>
+        <label className="space-y-1 text-sm font-medium">Cliente<Input required className="rounded-xl" value={cliente} onChange={e => setCliente(e.target.value)} placeholder="Nombre del cliente" /></label>
+        <label className="space-y-1 text-sm font-medium">Responsable<Input required className="rounded-xl" value={responsable} onChange={e => setResponsable(e.target.value)} placeholder="Nombre del responsable" /></label>
+        <label className="space-y-1 text-sm font-medium">Fecha y hora<Input type="datetime-local" className="rounded-xl" value={fecha} onChange={e => setFecha(e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-medium sm:col-span-2">Referencia (factura/albarán de venta)<Input className="rounded-xl" value={referencia} onChange={e => setReferencia(e.target.value)} /></label>
+      </div>
+      <DialogFooter><Button type="button" variant="outline" className="rounded-xl" onClick={onCerrar}>Cancelar</Button><Button type="submit" className="rounded-xl" disabled={guardando || !disponibles.length}>{guardando ? 'Guardando…' : 'Registrar venta'}</Button></DialogFooter>
+    </form>
+  </DialogContent>;
 }
 
 function FormularioMovimiento({ catalogo, onCerrar, onGuardado }: { catalogo: CatalogoMovimientos; onCerrar: () => void; onGuardado: (mensaje: string) => Promise<void> }) {

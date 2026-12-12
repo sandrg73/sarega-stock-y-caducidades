@@ -9,5 +9,7 @@ export { auditLogRepository } from './auditLog';
 export { configuracionRepository } from './configuracion';
 export { alertasConfigRepository } from './alertasConfig';
 export { entradasRepository } from './entradas';
+export { productosTerminadosRepository } from './productosTerminados';
+export { elaboracionesRepository } from './elaboraciones';
 
 export type { LoteEstado } from './lotes';

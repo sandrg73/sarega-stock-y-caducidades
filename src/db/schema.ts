@@ -149,7 +149,9 @@ export interface Lote extends BaseEntity {
   estado: 'disponible' | 'reservado' | 'consumido' | 'caducado' | 'merma';
   estadoSanitario?: EstadoSanitarioLote; // apto = utilizable; bloqueado/retirado = no consumible
   costeUnitario?: number;
-  documentoEntradaId?: string; // trazabilidad
+  documentoEntradaId?: string; // trazabilidad: documento (factura/albarán) de la recepción
+  entradaId?: string; // trazabilidad: recepción (Entrada) que originó el lote
+  loteOrigenId?: string; // trazabilidad: lote del que procede (traslado entre establecimientos)
 }
 
 export type TipoMovimiento = 'entrada' | 'salida' | 'merma' | 'ajuste' | 'transferencia' | 'devolucion';
@@ -187,8 +189,50 @@ export interface Movimiento extends BaseEntity {
   referencia?: string; // nº factura, albarán, parte de trabajo
   usuarioId?: string;
   documentoId?: string;
+  elaboracionId?: string; // trazabilidad: elaboración que consumió este lote
+  productoTerminadoId?: string; // trazabilidad: producto terminado generado o vendido
   costeUnitario?: number; // coste en el momento del movimiento (para valorar pérdidas)
   costeTotal?: number;
+}
+
+/** Producto terminado: resultado de una elaboración, vendible a un cliente. */
+export interface ProductoTerminado extends BaseEntity {
+  empresaId: string;
+  establecimientoId: string;
+  nombre: string;
+  numeroLote: string; // lote interno del producto terminado
+  unidad: string;
+  cantidadInicial: number;
+  cantidadActual: number;
+  fechaElaboracion: string; // ISO date
+  fechaCaducidad?: string; // ISO date
+  elaboracionId?: string; // elaboración que lo generó
+  cliente?: string; // destino habitual / último cliente conocido
+  estado: 'disponible' | 'vendido' | 'retirado';
+  observaciones?: string;
+}
+
+/** Elaboración: transforma materias primas (lotes) en un producto terminado. */
+export interface IngredienteElaboracion {
+  loteId: string;
+  materiaPrimaId: string;
+  cantidad: number;
+  unidad: string;
+  costeUnitario?: number;
+}
+
+export interface Elaboracion extends BaseEntity {
+  empresaId: string;
+  establecimientoId: string;
+  productoTerminadoId: string;
+  numeroLoteProducto: string;
+  fecha: string; // ISO con hora
+  responsable: string;
+  ingredientes: IngredienteElaboracion[];
+  cantidadProducida: number;
+  unidadProducto: string;
+  costeTotal?: number;
+  observaciones?: string;
 }
 
 export interface Documento extends BaseEntity {
@@ -358,13 +402,33 @@ export interface SaregaDBSchema extends DBSchema {
       'by-fechaEntrada': string;
     };
   };
+  productosTerminados: {
+    key: string;
+    value: ProductoTerminado;
+    indexes: {
+      'by-empresa': string;
+      'by-establecimiento': string;
+      'by-elaboracion': string;
+      'by-estado': string;
+    };
+  };
+  elaboraciones: {
+    key: string;
+    value: Elaboracion;
+    indexes: {
+      'by-empresa': string;
+      'by-establecimiento': string;
+      'by-productoTerminado': string;
+      'by-fecha': string;
+    };
+  };
 }
 
 /** Tipo de base de datos tipado */
 export type SaregaDB = IDBPDatabase<SaregaDBSchema>;
 
 /** Versión actual del esquema */
-export const DB_VERSION = 4;
+export const DB_VERSION = 5;
 export const DB_NAME = 'sarega-stock-caducidades';
 
 /** Generador de IDs deterministas (para migración idempotente) */

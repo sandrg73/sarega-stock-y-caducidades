@@ -1,6 +1,6 @@
 import { getDB } from '@/db/connection';
 import { entradasRepository, lotesRepository, proveedoresRepository, materiasPrimasRepository, establecimientosRepository } from '@/db/repositories';
-import type { Entrada, EstadoEntrada, Lote } from '@/db/schema';
+import type { Documento, Entrada, EstadoEntrada, Lote } from '@/db/schema';
 import { stockService, type EntradaRequest } from '@/services/stockService';
 import { ambitoInventario } from './empresaHelper';
 import { nowISO } from '@/db/schema';
@@ -145,6 +145,22 @@ export class EntradaService {
 
     const ahora = nowISO();
 
+    // 0. Crear (o reutilizar) el documento factura/albarán de la recepción para
+    //    que la cadena Proveedor → Documento → Recepción → Lote quede enlazada.
+    const dbPrevia = await getDB();
+    const existentes = await dbPrevia.getAllFromIndex('documentos', 'by-empresa', empresa.id);
+    let documento = existentes.find(d => !d.deletedAt && d.numero === entrada.numeroFacturaAlbaran && d.proveedorId === entrada.proveedorId && d.establecimientoId === entrada.establecimientoId);
+    if (!documento) {
+      documento = {
+        id: crypto.randomUUID(), empresaId: empresa.id, establecimientoId: entrada.establecimientoId,
+        tipo: /factura/i.test(entrada.numeroFacturaAlbaran) ? 'factura' : 'albaran',
+        numero: entrada.numeroFacturaAlbaran, fecha: entrada.fechaEntrada.slice(0, 10), proveedorId: entrada.proveedorId,
+        descripcion: `Documento de recepción ${entrada.loteInterno} · Lote fabricante ${entrada.numeroLoteFabricante}`,
+        relacionadoCon: [{ tipo: 'lote', id: '' }], createdAt: ahora, updatedAt: ahora,
+      } as Documento;
+      await dbPrevia.put('documentos', documento);
+    }
+
     // 1. Crear el lote a través del servicio de stock (abre su propia transacción)
     const solicitud: EntradaRequest = {
       empresaId: empresa.id,
@@ -165,7 +181,8 @@ export class EntradaService {
         entrada.medidasCorrectoras ? `Medidas correctoras: ${entrada.medidasCorrectoras}` : null,
       ].filter(Boolean).join(' · '),
       costeUnitario: entrada.precioUnitario,
-      documentoEntradaId: undefined,
+      documentoEntradaId: documento.id,
+      entradaId: entrada.id,
       usuarioId: entrada.responsableRecepcion,
       motivo: 'Recepción de mercancías',
       referencia: entrada.numeroFacturaAlbaran,
@@ -182,10 +199,14 @@ export class EntradaService {
       updatedAt: ahora,
     };
 
+    // Completar el enlace inverso documento → lote (sin duplicar relaciones)
+    const documentoActualizado: Documento = { ...documento, relacionadoCon: [...(documento.relacionadoCon ?? []).filter(r => r.id && r.id !== lote.id), { tipo: 'lote', id: lote.id }], updatedAt: ahora };
+
     const db = await getDB();
-    const tx = db.transaction(['entradas', 'auditLog'] as const, 'readwrite');
+    const tx = db.transaction(['entradas', 'documentos', 'auditLog'] as const, 'readwrite');
     const tarea = (async () => {
       await tx.objectStore('entradas').put(entradaActualizada);
+      await tx.objectStore('documentos').put(documentoActualizado);
       await tx.objectStore('auditLog').add({
         id: crypto.randomUUID(),
         empresaId: empresa.id,

@@ -75,6 +75,7 @@ import {
   Settings2,
   SlidersHorizontal,
   ArrowRightLeft,
+  Link2,
 } from 'lucide-react';
 
 export {
@@ -154,4 +155,5 @@ export {
   Settings2,
   SlidersHorizontal,
   ArrowRightLeft,
+  Link2,
 };

@@ -1,5 +1,5 @@
 import { getDB } from '../db/connection';
-import type { AuditLog, EstadoSanitarioLote, Lote, Movimiento, SubtipoMovimiento } from '../db/schema';
+import type { AuditLog, Elaboracion, EstadoSanitarioLote, IngredienteElaboracion, Lote, Movimiento, ProductoTerminado, SubtipoMovimiento } from '../db/schema';
 import { diaCalendario, diasHasta } from '@/lib/fechasLote';
 import { ambitoInventario } from '@/lib/services/empresaHelper';
 import { ubicacionValida } from '@/lib/ubicacionLote';
@@ -8,6 +8,26 @@ export interface ConsumoRequest {
   empresaId: string; establecimientoId: string; materiaPrimaId: string; cantidad: number; unidad: string;
   motivo?: string; referencia?: string; usuarioId?: string; documentoId?: string; estrategia?: 'FIFO' | 'FEFO'; loteId?: string;
   subtipo?: 'consumo' | 'venta'; destino?: string; responsable?: string; fecha?: string;
+  elaboracionId?: string; productoTerminadoId?: string;
+}
+
+export interface IngredienteRequest {
+  materiaPrimaId: string; cantidad: number; estrategia?: 'FIFO' | 'FEFO'; loteId?: string;
+}
+
+export interface ElaboracionRequest {
+  empresaId: string; establecimientoId: string;
+  nombreProducto: string; numeroLoteProducto: string; unidadProducto: string;
+  cantidadProducida: number; fechaCaducidadProducto?: string;
+  ingredientes: IngredienteRequest[];
+  responsable: string; fecha?: string; observaciones?: string;
+}
+
+export interface ElaboracionResult { elaboracion: Elaboracion; producto: ProductoTerminado; movimientos: Movimiento[] }
+
+export interface VentaProductoRequest {
+  empresaId: string; establecimientoId: string; productoTerminadoId: string;
+  cantidad: number; cliente: string; responsable: string; fecha?: string; referencia?: string;
 }
 
 export interface BajaRequest {
@@ -28,7 +48,8 @@ export interface EntradaRequest {
   numeroLote: string; fechaEntrada: string; fechaCaducidad: string; tipoFecha?: Lote['tipoFecha']; cantidad: number;
   unidad: string; almacenId?: string; zonaId?: string; ubicacion?: string; temperatura?: number; observaciones?: string; costeUnitario?: number;
   fechaApertura?: string; fechaLimiteTrasApertura?: string;
-  documentoEntradaId?: string; usuarioId?: string; motivo?: string; referencia?: string;
+  documentoEntradaId?: string; entradaId?: string; loteOrigenId?: string;
+  usuarioId?: string; motivo?: string; referencia?: string;
   estado?: 'disponible' | 'reservado' | 'caducado';
 }
 export interface EntradaResult { lote: Lote; movimiento: Movimiento }
@@ -74,7 +95,7 @@ export function motivoNoUtilizable(lote: Lote): string | null {
   return 'El lote no es utilizable.';
 }
 
-function movimientoDe(lote: Lote, anterior: number, tipo: Movimiento['tipo'], datos: Pick<ConsumoRequest, 'motivo' | 'usuarioId' | 'referencia' | 'documentoId'> & { subtipo?: SubtipoMovimiento; destino?: string; responsable?: string; fecha?: string; establecimientoDestinoId?: string; loteDestinoId?: string }): Movimiento {
+function movimientoDe(lote: Lote, anterior: number, tipo: Movimiento['tipo'], datos: Pick<ConsumoRequest, 'motivo' | 'usuarioId' | 'referencia' | 'documentoId'> & { subtipo?: SubtipoMovimiento; destino?: string; responsable?: string; fecha?: string; establecimientoDestinoId?: string; loteDestinoId?: string; elaboracionId?: string; productoTerminadoId?: string }): Movimiento {
   const cantidad = redondear(lote.cantidadActual - anterior);
   return { id: crypto.randomUUID(), empresaId: lote.empresaId, establecimientoId: lote.establecimientoId, materiaPrimaId: lote.materiaPrimaId,
     loteId: lote.id, unidad: lote.unidad, tipo, cantidad, cantidadAnterior: anterior, cantidadPosterior: lote.cantidadActual,
@@ -94,6 +115,12 @@ function auditoria(lote: Lote, movimiento: Movimiento): AuditLog {
   return { id: crypto.randomUUID(), empresaId: lote.empresaId, establecimientoId: lote.establecimientoId, entidad: 'lote', entidadId: lote.id,
     accion: movimiento.tipo === 'entrada' ? 'create' : 'update', usuarioId: movimiento.usuarioId, createdAt: movimiento.createdAt, updatedAt: movimiento.createdAt,
     cambios: { cantidadActual: { anterior: movimiento.cantidadAnterior, posterior: movimiento.cantidadPosterior }, motivo: { anterior: null, posterior: movimiento.motivo } } };
+}
+
+async function ambitoActual() {
+  const { empresa, incluye } = await ambitoInventario();
+  if (!empresa) throw new Error('Crea o selecciona una empresa en Empresas y establecimientos.');
+  return { empresaId: empresa.id, incluye };
 }
 
 async function comprobarAmbito(empresaId: string, establecimientoId: string) {
@@ -134,7 +161,7 @@ export class StockService {
         cantidadConsumida: 0, cantidadRetirada: 0,
         unidad: producto.unidad, almacenId: r.almacenId, zonaId: r.zonaId, ubicacion: r.ubicacion, temperatura: r.temperatura, observaciones: r.observaciones, costeUnitario: r.costeUnitario,
         fechaApertura: r.fechaApertura, fechaLimiteTrasApertura: r.fechaLimiteTrasApertura,
-        documentoEntradaId: r.documentoEntradaId, estado: diasHasta(r.fechaCaducidad) < 0 && tipoFecha === 'caducidad' ? 'caducado' : r.estado ?? 'disponible', estadoSanitario: 'apto', createdAt: ahora, updatedAt: ahora };
+        documentoEntradaId: r.documentoEntradaId, entradaId: r.entradaId, loteOrigenId: r.loteOrigenId, estado: diasHasta(r.fechaCaducidad) < 0 && tipoFecha === 'caducidad' ? 'caducado' : r.estado ?? 'disponible', estadoSanitario: 'apto', createdAt: ahora, updatedAt: ahora };
       const movimiento = movimientoDe(lote, 0, 'entrada', { motivo: r.motivo || 'Alta de lote', referencia: r.referencia, usuarioId: r.usuarioId, documentoId: r.documentoEntradaId });
       await Promise.all([tx.objectStore('lotes').add(lote), tx.objectStore('movimientos').add(movimiento), tx.objectStore('auditLog').add(auditoria(lote, movimiento))]);
       return { lote, movimiento };
@@ -169,7 +196,7 @@ export class StockService {
         const cantidad = Math.min(restante, anterior.cantidadActual);
         const cantidadActual = redondear(anterior.cantidadActual - cantidad);
         const lote: Lote = { ...anterior, cantidadActual, cantidadConsumida: redondear((anterior.cantidadConsumida ?? 0) + cantidad), estado: cantidadActual === 0 ? 'consumido' : 'disponible', updatedAt: new Date().toISOString() };
-        const mov = movimientoDe(lote, anterior.cantidadActual, 'salida', { motivo: r.motivo || (r.subtipo === 'venta' ? 'Venta' : 'Consumo'), usuarioId: r.usuarioId, referencia: r.referencia, documentoId: r.documentoId, subtipo: r.subtipo ?? 'consumo', destino: r.destino?.trim() || undefined, responsable: r.responsable?.trim() || r.usuarioId, fecha: fechaMov });
+        const mov = movimientoDe(lote, anterior.cantidadActual, 'salida', { motivo: r.motivo || (r.subtipo === 'venta' ? 'Venta' : 'Consumo'), usuarioId: r.usuarioId, referencia: r.referencia, documentoId: r.documentoId, subtipo: r.subtipo ?? 'consumo', destino: r.destino?.trim() || undefined, responsable: r.responsable?.trim() || r.usuarioId, fecha: fechaMov, elaboracionId: r.elaboracionId, productoTerminadoId: r.productoTerminadoId });
         await Promise.all([store.put(lote), tx.objectStore('movimientos').add(mov), tx.objectStore('auditLog').add(auditoria(lote, mov))]);
         restante = redondear(restante - cantidad);
         movimientos.push(mov); lotesAfectados.push(lote);
@@ -273,7 +300,7 @@ export class StockService {
         cantidadInicial: r.cantidad, cantidadActual: r.cantidad, cantidadConsumida: 0, cantidadRetirada: 0,
         unidad: anterior.unidad, almacenId: anterior.almacenId, zonaId: anterior.zonaId, ubicacion: anterior.ubicacion, temperatura: anterior.temperatura,
         observaciones: `Trasladado desde ${anterior.numeroLote} (${anterior.establecimientoId}). ${anterior.observaciones ?? ''}`.trim(),
-        costeUnitario: anterior.costeUnitario, documentoEntradaId: anterior.documentoEntradaId,
+        costeUnitario: anterior.costeUnitario, documentoEntradaId: anterior.documentoEntradaId, entradaId: anterior.entradaId, loteOrigenId: anterior.id,
         estado: anterior.estado === 'reservado' ? 'reservado' : 'disponible', estadoSanitario: anterior.estadoSanitario ?? 'apto',
         createdAt: ahora, updatedAt: ahora };
       const movOrigen = movimientoDe(loteOrigen, anterior.cantidadActual, 'transferencia', { motivo: r.motivo.trim(), usuarioId: r.responsable.trim(), subtipo: 'traslado', destino: destino.nombre, responsable: r.responsable.trim(), fecha: fechaMov, establecimientoDestinoId: destino.id, loteDestinoId: loteDestino.id });
@@ -289,6 +316,142 @@ export class StockService {
     })();
     const [resultado] = await Promise.all([tarea, tx.done]);
     return resultado;
+  }
+
+  /**
+   * Registra una elaboración: consume los ingredientes de lotes aptos
+   * (FEFO/FIFO o lote concreto) y crea el producto terminado resultante,
+   * enlazando cada consumo con la elaboración y el producto.
+   */
+  async registrarElaboracion(r: ElaboracionRequest): Promise<ElaboracionResult> {
+    if (!r.nombreProducto.trim() || !r.numeroLoteProducto.trim() || !r.unidadProducto.trim()) throw new Error('Indica el nombre, el lote y la unidad del producto terminado.');
+    if (!cantidadValida(r.cantidadProducida) || r.cantidadProducida <= 0) throw new Error('Indica una cantidad producida positiva.');
+    if (!r.responsable.trim()) throw new Error('Indica el responsable de la elaboración.');
+    if (!r.ingredientes.length) throw new Error('Añade al menos un ingrediente.');
+    for (const ing of r.ingredientes) {
+      if (!ing.materiaPrimaId || !cantidadValida(ing.cantidad) || ing.cantidad <= 0) throw new Error('Revisa los ingredientes: producto y cantidad positiva.');
+    }
+    const fechaMov = fechaMovimientoValida(r.fecha);
+    const ahora = fechaMov ?? new Date().toISOString();
+    await comprobarAmbito(r.empresaId, r.establecimientoId);
+    const db = await getDB();
+    const tx = db.transaction(['lotes', 'movimientos', 'auditLog', 'materiasPrimas', 'establecimientos', 'productosTerminados', 'elaboraciones'] as const, 'readwrite');
+    const tarea = (async () => {
+      const sede = await tx.objectStore('establecimientos').get(r.establecimientoId);
+      if (!sede || sede.deletedAt || !sede.activo || sede.empresaId !== r.empresaId) throw new Error('Selecciona un establecimiento activo.');
+      const elaboracionId = crypto.randomUUID();
+      const productoId = crypto.randomUUID();
+      const ingredientes: IngredienteElaboracion[] = [];
+      const movimientos: Movimiento[] = [];
+      let costeTotal = 0;
+      let hayCoste = false;
+      // Acumula lo ya descontado en esta elaboración para no sobrepasar el stock
+      const descontado = new Map<string, number>();
+      for (const ing of r.ingredientes) {
+        const producto = await tx.objectStore('materiasPrimas').get(ing.materiaPrimaId);
+        if (!producto || producto.deletedAt || producto.empresaId !== r.empresaId) throw new Error('Uno de los ingredientes no es válido para esta empresa.');
+        const todos = ing.loteId
+          ? [await tx.objectStore('lotes').get(ing.loteId)].filter((l): l is Lote => !!l)
+          : await tx.objectStore('lotes').index('by-materiaPrima').getAll(ing.materiaPrimaId);
+        const candidatos = todos
+          .filter(l => l.empresaId === r.empresaId && l.establecimientoId === r.establecimientoId && l.materiaPrimaId === ing.materiaPrimaId && loteUtilizable(l))
+          .map(l => ({ lote: l, disponible: redondear(l.cantidadActual - (descontado.get(l.id) ?? 0)) }))
+          .filter(c => c.disponible > 0)
+          .sort((a, b) => (ing.estrategia === 'FIFO' ? 0 : diaCalendario(a.lote.fechaCaducidad) - diaCalendario(b.lote.fechaCaducidad)) || diaCalendario(a.lote.fechaEntrada) - diaCalendario(b.lote.fechaEntrada) || a.lote.createdAt.localeCompare(b.lote.createdAt));
+        const totalDisponible = redondear(candidatos.reduce((s, c) => s + c.disponible, 0));
+        if (totalDisponible < ing.cantidad) throw new Error(`Stock apto insuficiente de ${producto.nombre}: ${totalDisponible} ${producto.unidad}. No se ha registrado la elaboración.`);
+        let restante = ing.cantidad;
+        for (const { lote: anterior, disponible } of candidatos) {
+          if (restante <= 0) break;
+          const cantidad = Math.min(restante, disponible);
+          const cantidadActual = redondear(anterior.cantidadActual - cantidad);
+          const lote: Lote = { ...anterior, cantidadActual, cantidadConsumida: redondear((anterior.cantidadConsumida ?? 0) + cantidad), estado: cantidadActual === 0 ? 'consumido' : 'disponible', updatedAt: ahora };
+          const mov = movimientoDe(lote, anterior.cantidadActual, 'salida', { motivo: `Elaboración de ${r.nombreProducto.trim()} (lote ${r.numeroLoteProducto.trim()})`, usuarioId: r.responsable.trim(), subtipo: 'consumo', destino: r.nombreProducto.trim(), responsable: r.responsable.trim(), fecha: fechaMov, elaboracionId, productoTerminadoId: productoId });
+          await Promise.all([tx.objectStore('lotes').put(lote), tx.objectStore('movimientos').add(mov), tx.objectStore('auditLog').add(auditoria(lote, mov))]);
+          descontado.set(anterior.id, redondear((descontado.get(anterior.id) ?? 0) + cantidad));
+          ingredientes.push({ loteId: anterior.id, materiaPrimaId: ing.materiaPrimaId, cantidad, unidad: anterior.unidad, costeUnitario: anterior.costeUnitario });
+          movimientos.push(mov);
+          if (anterior.costeUnitario !== undefined) { costeTotal += cantidad * anterior.costeUnitario; hayCoste = true; }
+          restante = redondear(restante - cantidad);
+        }
+      }
+      const producto: ProductoTerminado = { id: productoId, empresaId: r.empresaId, establecimientoId: r.establecimientoId,
+        nombre: r.nombreProducto.trim(), numeroLote: r.numeroLoteProducto.trim(), unidad: r.unidadProducto.trim(),
+        cantidadInicial: r.cantidadProducida, cantidadActual: r.cantidadProducida,
+        fechaElaboracion: ahora.slice(0, 10), fechaCaducidad: r.fechaCaducidadProducto, elaboracionId,
+        estado: 'disponible', observaciones: r.observaciones?.trim() || undefined, createdAt: ahora, updatedAt: ahora };
+      const elaboracion: Elaboracion = { id: elaboracionId, empresaId: r.empresaId, establecimientoId: r.establecimientoId,
+        productoTerminadoId: productoId, numeroLoteProducto: r.numeroLoteProducto.trim(), fecha: ahora,
+        responsable: r.responsable.trim(), ingredientes, cantidadProducida: r.cantidadProducida, unidadProducto: r.unidadProducto.trim(),
+        costeTotal: hayCoste ? redondear(costeTotal) : undefined, observaciones: r.observaciones?.trim() || undefined, createdAt: ahora, updatedAt: ahora };
+      await Promise.all([tx.objectStore('productosTerminados').add(producto), tx.objectStore('elaboraciones').add(elaboracion)]);
+      return { elaboracion, producto, movimientos };
+    })();
+    const [resultado] = await Promise.all([tarea, tx.done]);
+    return resultado;
+  }
+
+  /**
+   * Registra la venta (total o parcial) de un producto terminado a un cliente.
+   * Actualiza su existencia y deja constancia en el histórico de la elaboración.
+   */
+  async registrarVentaProducto(r: VentaProductoRequest): Promise<{ producto: ProductoTerminado; movimiento: Movimiento }> {
+    if (!r.cliente.trim() || !r.responsable.trim()) throw new Error('Indica el cliente y el responsable de la venta.');
+    if (!cantidadValida(r.cantidad) || r.cantidad <= 0) throw new Error('Introduce una cantidad positiva de hasta 1.000.000.');
+    const fechaMov = fechaMovimientoValida(r.fecha);
+    await comprobarAmbito(r.empresaId, r.establecimientoId);
+    const db = await getDB();
+    const tx = db.transaction(['productosTerminados', 'movimientos', 'auditLog'] as const, 'readwrite');
+    const tarea = (async () => {
+      const anterior = await tx.objectStore('productosTerminados').get(r.productoTerminadoId);
+      if (!anterior || anterior.deletedAt || anterior.empresaId !== r.empresaId || anterior.establecimientoId !== r.establecimientoId) throw new Error('No se encontró el producto terminado en este establecimiento.');
+      if (anterior.estado === 'retirado') throw new Error('El producto terminado está retirado: no se puede vender.');
+      if (r.cantidad > anterior.cantidadActual) throw new Error(`La cantidad supera la existencia del producto (${anterior.cantidadActual} ${anterior.unidad}).`);
+      const ahora = new Date().toISOString();
+      const cantidadActual = redondear(anterior.cantidadActual - r.cantidad);
+      const producto: ProductoTerminado = { ...anterior, cantidadActual, cliente: r.cliente.trim(), estado: cantidadActual === 0 ? 'vendido' : anterior.estado, updatedAt: ahora };
+      const movimiento: Movimiento = { id: crypto.randomUUID(), empresaId: r.empresaId, establecimientoId: r.establecimientoId,
+        materiaPrimaId: '', loteId: anterior.id, unidad: anterior.unidad, tipo: 'salida', subtipo: 'venta',
+        cantidad: -r.cantidad, cantidadAnterior: anterior.cantidadActual, cantidadPosterior: cantidadActual,
+        motivo: `Venta de ${anterior.nombre} (lote ${anterior.numeroLote})`, responsable: r.responsable.trim(), usuarioId: r.responsable.trim(),
+        destino: r.cliente.trim(), referencia: r.referencia?.trim() || undefined, productoTerminadoId: anterior.id, elaboracionId: anterior.elaboracionId,
+        fecha: fechaMov, createdAt: ahora, updatedAt: ahora };
+      const auditoriaVenta: AuditLog = { id: crypto.randomUUID(), empresaId: r.empresaId, establecimientoId: r.establecimientoId, entidad: 'productoTerminado', entidadId: anterior.id,
+        accion: 'update', usuarioId: r.responsable.trim(), createdAt: ahora, updatedAt: ahora,
+        cambios: { cantidadActual: { anterior: anterior.cantidadActual, posterior: cantidadActual }, cliente: { anterior: anterior.cliente ?? null, posterior: r.cliente.trim() } } };
+      await Promise.all([tx.objectStore('productosTerminados').put(producto), tx.objectStore('movimientos').add(movimiento), tx.objectStore('auditLog').add(auditoriaVenta)]);
+      return { producto, movimiento };
+    })();
+    const [resultado] = await Promise.all([tarea, tx.done]);
+    return resultado;
+  }
+
+  /** Lista las elaboraciones del ámbito actual (empresa/establecimiento seleccionados). */
+  async listarElaboraciones(): Promise<Elaboracion[]> {
+    const { empresaId, incluye } = await ambitoActual();
+    const db = await getDB();
+    const todas = await db.getAllFromIndex('elaboraciones', 'by-empresa', empresaId);
+    return todas.filter(e => !e.deletedAt && incluye(e)).sort((a, b) => b.fecha.localeCompare(a.fecha));
+  }
+
+  /** Lista los productos terminados del ámbito actual. */
+  async listarProductosTerminados(): Promise<ProductoTerminado[]> {
+    const { empresaId, incluye } = await ambitoActual();
+    const db = await getDB();
+    const todos = await db.getAllFromIndex('productosTerminados', 'by-empresa', empresaId);
+    return todos.filter(p => !p.deletedAt && incluye(p)).sort((a, b) => b.fechaElaboracion.localeCompare(a.fechaElaboracion));
+  }
+
+  /** Registra una elaboración resolviendo la empresa desde el ámbito actual. */
+  async registrarElaboracionAmbito(r: Omit<ElaboracionRequest, 'empresaId'>): Promise<ElaboracionResult> {
+    const { empresaId } = await ambitoActual();
+    return this.registrarElaboracion({ ...r, empresaId });
+  }
+
+  /** Registra la venta de un producto terminado resolviendo la empresa desde el ámbito actual. */
+  async registrarVentaProductoAmbito(r: Omit<VentaProductoRequest, 'empresaId'>) {
+    const { empresaId } = await ambitoActual();
+    return this.registrarVentaProducto({ ...r, empresaId });
   }
 
   /** Cambia el estado sanitario de un lote (apto/bloqueado/retirado) registrando el motivo en el histórico. */

@@ -10,6 +10,7 @@ import Lotes from "@/pages/Lotes";
 import Alertas from "@/pages/Alertas";
 import Entradas from "@/pages/Entradas";
 import Movimientos from "@/pages/Movimientos";
+import Trazabilidad from "@/pages/Trazabilidad";
 import MigrationPage from "@/pages/MigrationPage";
 import Seguridad from "@/pages/Seguridad";
 import Empresas from "@/pages/Empresas";
@@ -30,6 +31,7 @@ const App = () => (
             <Route path="/entradas" element={<Entradas />} />
             <Route path="/lotes" element={<Lotes />} />
             <Route path="/movimientos" element={<Movimientos />} />
+            <Route path="/trazabilidad" element={<Trazabilidad />} />
             <Route path="/alertas" element={<Alertas />} />
             <Route path="/seguridad" element={<Seguridad />} />
             <Route path="/migracion" element={<MigrationPage />} />
