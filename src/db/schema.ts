@@ -68,17 +68,38 @@ export interface Proveedor extends BaseEntity {
   incidencias?: IncidenciaProveedor[];
 }
 
+export interface ArchivoMateriaPrima {
+  nombre: string;
+  datos: string;
+}
+
 export interface MateriaPrima extends BaseEntity {
   empresaId: string;
   nombre: string;
+  codigo?: string;
+  ean?: string;
   descripcion?: string;
-  unidad: string; // kg, l, ud, etc.
+  marca?: string;
+  unidad: string;
   categoria?: string;
+  formatoComercial?: string;
+  pesoNetoGramos?: number;
+  precioUnitario?: number;
+  iva?: number;
+  condicionesConservacion?: string;
+  temperaturaConservacion?: number;
+  tipoFecha?: 'caducidad' | 'consumo_preferente';
+  vidaUtilDias?: number;
+  vidaUtilTrasAperturaDias?: number;
   alergenos?: string[];
+  trazas?: string[];
+  fichaTecnica?: ArchivoMateriaPrima;
+  fotografia?: ArchivoMateriaPrima;
+  notas?: string;
   proveedorPreferidoId?: string;
   stockMinimo?: number;
   stockMaximo?: number;
-  diasAlertaCaducidad: number; // días antes de caducar para alertar
+  diasAlertaCaducidad: number;
   activa: boolean;
 }
 

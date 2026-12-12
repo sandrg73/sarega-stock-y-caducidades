@@ -1,505 +1,97 @@
-'use client';
-
-import { useState, useEffect, useMemo } from 'react';
-import { 
-  Card, 
-  CardContent, 
-  CardHeader, 
-  CardTitle 
-} from '@/components/ui/card';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Download, Package, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { MateriaPrimaFicha } from '@/components/MateriaPrimaFicha';
 import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
-import { Badge } from '@/components/ui/badge';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableFooter } from '@/components/ui/table';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/components/ui/use-toast';
-import {
-  Plus, Search, Download, Edit, Trash2, Filter, ChevronUp, ChevronDown,
-  Package, Tag, Warehouse, Building2, MoreHorizontal, AlertTriangle, CheckCircle
-} from '@/components/ui/icons';
-import { cn } from '@/lib/utils';
-import { materiaPrimaService, exportToCSV, CATEGORIAS_MATERIA_PRIMA, UNIDADES_MEDIDA } from '@/lib/services';
-import type { MateriaPrima, Proveedor } from '@/lib/types';
+import type { MateriaPrima, Proveedor } from '@/db/schema';
+import { exportToCSV } from '@/lib/services/csvExport';
+import { materiaPrimaService, suministra } from '@/lib/services/materiaPrimaService';
 
-const COLUMNS = [
-  { key: 'nombre', label: 'Nombre' },
-  { key: 'categoria', label: 'Categoría' },
-  { key: 'unidad', label: 'Unidad' },
-  { key: 'proveedorId', label: 'Proveedor' },
-  { key: 'stockMinimo', label: 'Stock Mín' },
-  { key: 'stockMaximo', label: 'Stock Máx' },
-] as const;
+const COLUMNAS = ['Código', 'Denominación', 'Categoría', 'Proveedores', 'Unidad', 'Stock mínimo', 'Stock máximo', 'Precio unitario'] as const;
+const SELECT = 'h-10 w-full rounded-xl border border-input bg-background px-3 text-sm';
+const comparar = new Intl.Collator('es', { numeric: true, sensitivity: 'base' });
+const normalizar = (valor: string) => valor.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+const fecha = (m: MateriaPrima) => m.tipoFecha === 'caducidad' ? 'Caducidad' : m.tipoFecha === 'consumo_preferente' ? 'Consumo preferente' : '';
 
 export default function MateriasPrimas() {
   const [materias, setMaterias] = useState<MateriaPrima[]>([]);
-  const [filteredMaterias, setFilteredMaterias] = useState<MateriaPrima[]>([]);
   const [proveedores, setProveedores] = useState<Proveedor[]>([]);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [categoriaFilter, setCategoriaFilter] = useState('all');
-  const [sortConfig, setSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' }>({ key: 'nombre', direction: 'asc' });
-  const [loading, setLoading] = useState(true);
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingMateria, setEditingMateria] = useState<MateriaPrima | null>(null);
-  const [formData, setFormData] = useState<Omit<MateriaPrima, 'id' | 'createdAt' | 'updatedAt'>>({
-    nombre: '',
-    categoria: '',
-    unidad: '',
-    proveedorId: '',
-    stockMinimo: 0,
-    stockMaximo: 0,
-    notas: '',
-  });
-  const [submitting, setSubmitting] = useState(false);
+  const [ficha, setFicha] = useState<MateriaPrima | 'nueva' | null>(null);
+  const [cargando, setCargando] = useState(true);
+  const [error, setError] = useState('');
+  const [busqueda, setBusqueda] = useState('');
+  const [categoria, setCategoria] = useState('');
+  const [proveedor, setProveedor] = useState('');
+  const [tipoFecha, setTipoFecha] = useState('');
+  const [orden, setOrden] = useState<{ campo: typeof COLUMNAS[number]; asc: boolean }>({ campo: 'Denominación', asc: true });
   const { toast } = useToast();
-
-  // Load data
-  useEffect(() => {
-    loadData();
+  const cargar = useCallback(async () => {
+    setCargando(true); setError('');
+    try {
+      const [m, p] = await Promise.all([materiaPrimaService.getAll(), materiaPrimaService.getProveedores()]);
+      setMaterias(m); setProveedores(p);
+    } catch (e) { setError(e instanceof Error ? e.message : 'No se pudo cargar el catálogo.'); }
+    finally { setCargando(false); }
   }, []);
+  useEffect(() => { void cargar(); }, [cargar]);
 
-  const loadData = async () => {
+  const filas = useMemo(() => materias.map(m => {
+    const asociados = proveedores.filter(p => suministra(p, m));
+    return { m, asociados, datos: {
+      Código: m.codigo, Denominación: m.nombre, Categoría: m.categoria, Proveedores: asociados.map(p => p.nombre).join('; '),
+      Unidad: m.unidad, 'Stock mínimo': m.stockMinimo, 'Stock máximo': m.stockMaximo, 'Precio unitario': m.precioUnitario,
+      EAN: m.ean, Marca: m.marca, Descripción: m.descripcion, 'Formato comercial': m.formatoComercial, 'Peso neto (g)': m.pesoNetoGramos,
+      'IVA (%)': m.iva, 'Condiciones de conservación': m.condicionesConservacion, 'Temperatura (°C)': m.temperaturaConservacion,
+      'Tipo de fecha': fecha(m), 'Vida útil (días)': m.vidaUtilDias, 'Vida útil tras apertura (días)': m.vidaUtilTrasAperturaDias,
+      Alérgenos: m.alergenos?.join('; '), Trazas: m.trazas?.join('; '), 'Ficha técnica': m.fichaTecnica?.nombre, Fotografía: m.fotografia?.nombre, Observaciones: m.notas,
+    } };
+  }), [materias, proveedores]);
+  const categorias = [...new Set(materias.flatMap(m => m.categoria ? [m.categoria] : []))].sort(comparar.compare);
+  const terminos = normalizar(busqueda.trim()).split(/\s+/).filter(Boolean);
+  const visibles = filas.filter(({ m, asociados, datos }) => {
+    if ((categoria && m.categoria !== categoria) || (proveedor && !asociados.some(p => p.id === proveedor)) || (tipoFecha && (m.tipoFecha ?? 'sin_declarar') !== tipoFecha)) return false;
+    const texto = normalizar(Object.values(datos).join(' '));
+    return terminos.every(t => texto.includes(t));
+  }).sort((a,b) => {
+    const x = a.datos[orden.campo], y = b.datos[orden.campo];
+    if (x == null || y == null) return x == null ? y == null ? 0 : 1 : -1;
+    return (typeof x === 'number' && typeof y === 'number' ? x - y : comparar.compare(String(x), String(y))) * (orden.asc ? 1 : -1);
+  });
+
+  function exportar() {
+    exportToCSV(visibles.map(({ datos }) => Object.fromEntries(Object.entries(datos).map(([clave, valor]) => {
+      const texto = typeof valor === 'string' ? valor.replace(/\r\n?/g, '\n') : valor;
+      return [clave, typeof texto === 'string' && (/^\s*[=+@-]|^[\t\n]/.test(texto) || (clave === 'EAN' && texto)) ? `'${texto}` : texto];
+    }))), 'materias_primas');
+  }
+  async function eliminar(m: MateriaPrima) {
+    if (!window.confirm(`¿Quitar «${m.nombre}» del catálogo? Sus lotes históricos se conservan.`)) return;
     try {
-      const [materiasData, proveedoresData] = await Promise.all([
-        materiaPrimaService.getAll(),
-        materiaPrimaService.getProveedores(),
-      ]);
-      setMaterias(materiasData);
-      setFilteredMaterias(materiasData);
-      setProveedores(proveedoresData);
-    } catch (error) {
-      toast({ 
-        title: 'Error', 
-        description: 'No se pudieron cargar los datos.',
-        variant: 'destructive' 
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Get proveedor name
-  const getProveedorNombre = (proveedorId: string) => {
-    const prov = proveedores.find(p => p.id === proveedorId);
-    return prov ? prov.nombre : 'Desconocido';
-  };
-
-  // Filter and sort
-  useEffect(() => {
-    let result = [...materias];
-    
-    if (searchTerm) {
-      const term = searchTerm.toLowerCase();
-      result = result.filter(m => 
-        m.nombre.toLowerCase().includes(term) ||
-        m.categoria.toLowerCase().includes(term) ||
-        getProveedorNombre(m.proveedorId).toLowerCase().includes(term)
-      );
-    }
-    
-    if (categoriaFilter !== 'all') {
-      result = result.filter(m => m.categoria === categoriaFilter);
-    }
-    
-    result.sort((a, b) => {
-      let aVal: string | number = a[sortConfig.key as keyof MateriaPrima];
-      let bVal: string | number = b[sortConfig.key as keyof MateriaPrima];
-      
-      if (sortConfig.key === 'proveedorId') {
-        aVal = getProveedorNombre(a.proveedorId);
-        bVal = getProveedorNombre(b.proveedorId);
-      }
-      
-      if (aVal < bVal) return sortConfig.direction === 'asc' ? -1 : 1;
-      if (aVal > bVal) return sortConfig.direction === 'asc' ? 1 : -1;
-      return 0;
-    });
-    
-    setFilteredMaterias(result);
-  }, [materias, searchTerm, categoriaFilter, sortConfig, proveedores]);
-
-  const handleSort = (key: string) => {
-    setSortConfig(prev => ({
-      key,
-      direction: prev.key === key && prev.direction === 'asc' ? 'desc' : 'asc'
-    }));
-  };
-
-  const openCreateDialog = () => {
-    setEditingMateria(null);
-    resetForm();
-    setDialogOpen(true);
-  };
-
-  const openEditDialog = (materia: MateriaPrima) => {
-    setEditingMateria(materia);
-    setFormData({
-      nombre: materia.nombre,
-      categoria: materia.categoria,
-      unidad: materia.unidad,
-      proveedorId: materia.proveedorId,
-      stockMinimo: materia.stockMinimo,
-      stockMaximo: materia.stockMaximo,
-      notas: materia.notas || '',
-    });
-    setDialogOpen(true);
-  };
-
-  const resetForm = () => {
-    setFormData({
-      nombre: '',
-      categoria: CATEGORIAS_MATERIA_PRIMA[0],
-      unidad: UNIDADES_MEDIDA[0],
-      proveedorId: proveedores[0]?.id || '',
-      stockMinimo: 0,
-      stockMaximo: 0,
-      notas: '',
-    });
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSubmitting(true);
-    
-    try {
-      if (editingMateria) {
-        await materiaPrimaService.update(editingMateria.id, formData);
-        toast({ title: 'Materia prima actualizada', description: 'Los cambios se han guardado correctamente.' });
-      } else {
-        await materiaPrimaService.create(formData);
-        toast({ title: 'Materia prima creada', description: 'La materia prima se ha añadido correctamente.' });
-      }
-      setDialogOpen(false);
-      loadData();
-    } catch (error) {
-      toast({ 
-        title: 'Error', 
-        description: error instanceof Error ? error.message : 'No se ha podido guardar la materia prima.',
-        variant: 'destructive' 
-      });
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleDelete = async (id: string) => {
-    if (confirm('¿Estás seguro de que quieres eliminar esta materia prima?')) {
-      try {
-        await materiaPrimaService.delete(id);
-        toast({ title: 'Materia prima eliminada', description: 'La materia prima se ha eliminado correctamente.' });
-        loadData();
-      } catch (error) {
-        toast({ 
-          title: 'Error', 
-          description: 'No se ha podido eliminar la materia prima.',
-          variant: 'destructive' 
-        });
-      }
-    }
-  };
-
-  const handleExportCSV = () => {
-    const dataToExport = filteredMaterias.map(m => ({
-      Nombre: m.nombre,
-      Categoría: m.categoria,
-      Unidad: m.unidad,
-      Proveedor: getProveedorNombre(m.proveedorId),
-      'Stock Mínimo': m.stockMinimo,
-      'Stock Máximo': m.stockMaximo,
-      Notas: m.notas || '',
-      'Fecha Creación': new Date(m.createdAt).toLocaleDateString('es-ES'),
-    }));
-    exportToCSV(dataToExport, 'materias_primas');
-    toast({ title: 'Exportado', description: 'CSV descargado correctamente.' });
-  };
-
-  // Calculate categories for filter
-  const categorias = useMemo(() => {
-    const cats = new Set(materias.map(m => m.categoria));
-    return Array.from(cats).sort();
-  }, [materias]);
-
-  if (loading) {
-    return (
-      <div className="space-y-6 animate-pulse">
-        <Card><CardContent className="h-24 bg-muted/50" /></Card>
-        <Card><CardContent className="h-64 bg-muted/50" /></Card>
-      </div>
-    );
+      if (!await materiaPrimaService.delete(m.id)) throw new Error('No se encontró la ficha.');
+      toast({ title: 'Materia prima eliminada del catálogo' });
+      await cargar();
+    } catch (e) { toast({ title: 'No se pudo eliminar', description: e instanceof Error ? e.message : undefined, variant: 'destructive' }); }
   }
 
-  return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
-            <Package className="h-6 w-6 text-primary" />
-            Materias Primas
-          </h1>
-          <p className="text-muted-foreground mt-1">
-            Gestión de materias primas y configuración de stocks
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={handleExportCSV} disabled={filteredMaterias.length === 0}>
-            <Download className="h-4 w-4 mr-2" /> Exportar CSV
-          </Button>
-          <Button onClick={openCreateDialog}>
-            <Plus className="h-4 w-4 mr-2" /> Nueva Materia Prima
-          </Button>
-        </div>
+  return <div className="space-y-5">
+    <header className="flex flex-col gap-4 rounded-2xl border bg-card p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+      <div className="flex items-start gap-3"><span className="rounded-xl bg-primary/10 p-2.5 text-primary"><Package className="size-6" aria-hidden="true" /></span><div><h1 className="text-2xl font-bold tracking-tight">Materias primas</h1><p className="mt-1 text-sm text-muted-foreground">Catálogo de productos, proveedores, conservación y documentación.</p></div></div>
+      <div className="flex flex-wrap gap-2"><Button variant="outline" className="rounded-xl" onClick={exportar} disabled={cargando || !!error || !visibles.length}><Download className="mr-2 size-4" />Exportar CSV</Button><Button className="rounded-xl" disabled={cargando || !!error} onClick={() => setFicha('nueva')}><Plus className="mr-2 size-4" />Nueva materia prima</Button></div>
+    </header>
+    <Card className="overflow-hidden rounded-2xl"><CardContent className="p-0">
+      <div className="grid gap-3 border-b p-4 sm:grid-cols-2 xl:grid-cols-[2fr_1fr_1fr_1fr]">
+        <div className="relative"><Search className="pointer-events-none absolute left-3 top-3 size-4 text-muted-foreground" /><Input className="rounded-xl pl-9" aria-label="Buscar en los campos del catálogo" placeholder="Buscar por cualquier campo…" value={busqueda} onChange={e => setBusqueda(e.target.value)} /></div>
+        <select className={SELECT} aria-label="Filtrar por categoría" value={categoria} onChange={e => setCategoria(e.target.value)}><option value="">Todas las categorías</option>{categorias.map(c => <option key={c}>{c}</option>)}</select>
+        <select className={SELECT} aria-label="Filtrar por proveedor" value={proveedor} onChange={e => setProveedor(e.target.value)}><option value="">Todos los proveedores</option>{proveedores.map(p => <option value={p.id} key={p.id}>{p.nombre}</option>)}</select>
+        <select className={SELECT} aria-label="Filtrar por tipo de fecha" value={tipoFecha} onChange={e => setTipoFecha(e.target.value)}><option value="">Todos los tipos de fecha</option><option value="caducidad">Caducidad</option><option value="consumo_preferente">Consumo preferente</option><option value="sin_declarar">Sin declarar</option></select>
       </div>
-
-      {/* Search and Filters */}
-      <Card>
-        <CardContent className="pt-4">
-          <div className="flex flex-col sm:flex-row gap-4">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Buscar materias primas..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="pl-10"
-              />
-            </div>
-            <Select value={categoriaFilter} onValueChange={setCategoriaFilter}>
-              <SelectTrigger className="w-full sm:w-[200px]">
-                <SelectValue placeholder="Todas las categorías" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Todas las categorías</SelectItem>
-                {categorias.map(cat => (
-                  <SelectItem key={cat} value={cat}>{cat}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Badge className="self-center px-3 py-1">
-              {filteredMaterias.length} de {materias.length} materias
-            </Badge>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Table */}
-      <Card>
-        <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  {COLUMNS.map((col) => (
-                    <TableHead
-                      key={col.key}
-                      className="cursor-pointer hover:bg-muted"
-                      onClick={() => handleSort(col.key)}
-                    >
-                      <div className="flex items-center gap-1">
-                        {col.label}
-                        {sortConfig.key === col.key && (
-                          sortConfig.direction === 'asc' ? (
-                            <ChevronUp className="h-3 w-3" />
-                          ) : (
-                            <ChevronDown className="h-3 w-3" />
-                          )
-                        )}
-                      </div>
-                    </TableHead>
-                  ))}
-                  <TableHead className="w-32 text-center">Acciones</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredMaterias.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={7} className="py-12 text-center text-muted-foreground">
-                      {materias.length === 0 ? (
-                        <div className="flex flex-col items-center gap-2">
-                          <Package className="h-12 w-12 text-muted-foreground/50" />
-                          <p>No hay materias primas registradas</p>
-                          <Button variant="outline" onClick={openCreateDialog} className="mt-2">
-                            <Plus className="h-4 w-4 mr-2" /> Crear la primera
-                          </Button>
-                        </div>
-                      ) : (
-                        'No se encontraron materias primas con esa búsqueda'
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  filteredMaterias.map((materia) => (
-                    <TableRow key={materia.id} className="hover:bg-muted/50">
-                      <TableCell className="font-medium">{materia.nombre}</TableCell>
-                      <TableCell>
-                        <Badge variant="secondary" className="gap-1">
-                          <Tag className="h-3 w-3" />
-                          {materia.categoria}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="outline" className="gap-1">
-                          <Warehouse className="h-3 w-3" />
-                          {materia.unidad}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <span className="flex items-center gap-1 text-sm">
-                          <Building2 className="h-3 w-3 text-muted-foreground" />
-                          {getProveedorNombre(materia.proveedorId)}
-                        </span>
-                      </TableCell>
-                      <TableCell className="text-center font-mono">{materia.stockMinimo}</TableCell>
-                      <TableCell className="text-center font-mono">{materia.stockMaximo}</TableCell>
-                      <TableCell className="text-center">
-                        <div className="flex items-center justify-center gap-1">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => openEditDialog(materia)}
-                            className="text-muted-foreground hover:text-primary"
-                            aria-label="Editar materia prima"
-                          >
-                            <Edit className="h-4 w-4" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => handleDelete(materia.id)}
-                            className="text-muted-foreground hover:text-destructive"
-                            aria-label="Eliminar materia prima"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-              <TableFooter>
-                <TableRow>
-                  <TableCell colSpan={7} className="text-sm text-muted-foreground">
-                    Total: {filteredMaterias.length} materias primas
-                  </TableCell>
-                </TableRow>
-              </TableFooter>
-            </Table>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Create/Edit Dialog */}
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>
-              {editingMateria ? 'Editar Materia Prima' : 'Nueva Materia Prima'}
-            </DialogTitle>
-          </DialogHeader>
-          <form onSubmit={handleSubmit}>
-            <div className="grid gap-4 py-4">
-              <div className="grid gap-2 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="nombre">Nombre *</Label>
-                  <Input
-                    id="nombre"
-                    value={formData.nombre}
-                    onChange={(e) => setFormData(prev => ({ ...prev, nombre: e.target.value }))}
-                    placeholder="Nombre de la materia prima"
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="categoria">Categoría *</Label>
-                  <Select value={formData.categoria} onValueChange={v => setFormData(prev => ({ ...prev, categoria: v }))}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Seleccionar categoría" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {CATEGORIAS_MATERIA_PRIMA.map(cat => (
-                        <SelectItem key={cat} value={cat}>{cat}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-              <div className="grid gap-2 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="unidad">Unidad *</Label>
-                  <Select value={formData.unidad} onValueChange={v => setFormData(prev => ({ ...prev, unidad: v }))}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Seleccionar unidad" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {UNIDADES_MEDIDA.map(u => (
-                        <SelectItem key={u} value={u}>{u}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="proveedorId">Proveedor *</Label>
-                  <Select value={formData.proveedorId} onValueChange={v => setFormData(prev => ({ ...prev, proveedorId: v }))}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Seleccionar proveedor" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {proveedores.map(p => (
-                        <SelectItem key={p.id} value={p.id}>{p.nombre}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-              <div className="grid gap-2 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="stockMinimo">Stock Mínimo</Label>
-                  <Input
-                    id="stockMinimo"
-                    type="number"
-                    min="0"
-                    value={formData.stockMinimo}
-                    onChange={(e) => setFormData(prev => ({ ...prev, stockMinimo: parseInt(e.target.value) || 0 }))}
-                    placeholder="0"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="stockMaximo">Stock Máximo</Label>
-                  <Input
-                    id="stockMaximo"
-                    type="number"
-                    min="0"
-                    value={formData.stockMaximo}
-                    onChange={(e) => setFormData(prev => ({ ...prev, stockMaximo: parseInt(e.target.value) || 0 }))}
-                    placeholder="0"
-                  />
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="notas">Notas</Label>
-                <Textarea
-                  id="notas"
-                  value={formData.notas}
-                  onChange={(e) => setFormData(prev => ({ ...prev, notas: e.target.value }))}
-                  placeholder="Información adicional, condiciones de almacenamiento..."
-                  rows={3}
-                />
-              </div>
-            </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
-                Cancelar
-              </Button>
-              <Button type="submit" disabled={submitting}>
-                {submitting ? 'Guardando...' : editingMateria ? 'Actualizar' : 'Crear'}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-    </div>
-  );
+      {cargando ? <p role="status" className="p-6 text-sm text-muted-foreground">Cargando catálogo…</p> : error ? <div role="alert" className="space-y-2 p-6"><p className="text-sm text-destructive">{error}</p><Button variant="outline" onClick={cargar}>Reintentar</Button></div> : !visibles.length ? <div className="p-10 text-center"><p className="font-medium">{materias.length ? 'No hay resultados con estos filtros.' : 'Todavía no hay materias primas registradas.'}</p>{materias.length ? <Button variant="outline" className="mt-3 rounded-xl" onClick={() => {setBusqueda('');setCategoria('');setProveedor('');setTipoFecha('');}}>Limpiar filtros</Button> : <Button variant="outline" className="mt-3 rounded-xl" onClick={() => setFicha('nueva')}>Crear la primera</Button>}</div> : <Table><TableHeader className="bg-muted/40"><TableRow>{COLUMNAS.map(c => { const Icon = orden.campo === c ? orden.asc ? ArrowUp : ArrowDown : ArrowUpDown; return <TableHead key={c} aria-sort={orden.campo === c ? orden.asc ? 'ascending' : 'descending' : 'none'}><button type="button" className="inline-flex items-center gap-1 whitespace-nowrap hover:text-foreground" onClick={() => setOrden({ campo: c, asc: orden.campo !== c || !orden.asc })}>{c}<Icon className="size-3" aria-hidden="true" /></button></TableHead>; })}<TableHead>Acciones</TableHead></TableRow></TableHeader><TableBody>{visibles.map(({ m, datos }) => <TableRow key={m.id}>{COLUMNAS.map(c => <TableCell key={c} className={c === 'Denominación' ? 'min-w-40' : 'whitespace-nowrap'}>{c === 'Denominación' ? <button type="button" className="text-left font-semibold hover:text-primary hover:underline" onClick={() => setFicha(m)}>{m.nombre}</button> : datos[c] === '' || datos[c] == null ? '—' : c === 'Precio unitario' ? Number(datos[c]).toLocaleString('es-ES', { style: 'currency', currency: 'EUR', maximumFractionDigits: 4 }) : datos[c]}</TableCell>)}<TableCell><div className="flex gap-1"><Button variant="ghost" size="icon" aria-label={`Editar ${m.nombre}`} onClick={() => setFicha(m)}><Pencil className="size-4" /></Button><Button variant="ghost" size="icon" className="hover:text-destructive" aria-label={`Eliminar ${m.nombre}`} onClick={() => void eliminar(m)}><Trash2 className="size-4" /></Button></div></TableCell></TableRow>)}</TableBody></Table>}
+      {!cargando && !error && <p className="border-t px-4 py-3 text-xs text-muted-foreground">{visibles.length} de {materias.length} materias primas</p>}
+    </CardContent></Card>
+    <Dialog open={ficha !== null} onOpenChange={open => { if (!open) setFicha(null); }}>{ficha && <MateriaPrimaFicha key={ficha === 'nueva' ? 'nueva' : ficha.id} materia={ficha === 'nueva' ? null : ficha} proveedores={proveedores} onCerrar={() => setFicha(null)} onGuardar={() => { toast({ title: ficha === 'nueva' ? 'Materia prima creada' : 'Ficha actualizada' }); setFicha(null); void cargar(); }} />}</Dialog>
+  </div>;
 }

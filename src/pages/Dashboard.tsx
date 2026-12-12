@@ -26,14 +26,12 @@ import { es } from 'date-fns/locale';
 import {
   dashboardService,
   initializeDummyData,
-  type DashboardStats,
-  type Lote,
-  type MateriaPrima,
   ALERTA_COLORES,
-  type AlertaNivel,
   DIAS_ALERTA_AMARILLO,
   DIAS_ALERTA_ROJO
 } from '@/lib/services';
+import type { DashboardStats, Lote, AlertaNivel } from '@/lib/types';
+import type { MateriaPrima } from '@/db/schema';
 
 function StatCard({ 
   title, 
