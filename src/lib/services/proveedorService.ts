@@ -1,5 +1,5 @@
 import { getDB } from '@/db/connection';
-import { lotesRepository, materiasPrimasRepository, proveedoresRepository } from '@/db/repositories';
+import { materiasPrimasRepository, proveedoresRepository } from '@/db/repositories';
 import type { Proveedor } from '@/db/schema';
 import { ambitoInventario, getCurrentEmpresaId } from './empresaHelper';
 
@@ -59,13 +59,16 @@ export class ProveedorService {
   }
 
   async getHistorial(proveedorId: string) {
-    const { empresa, incluye } = await ambitoInventario();
+    const { empresa, incluye, establecimientos } = await ambitoInventario();
     if (!empresa) return [];
     const proveedor = await proveedoresRepository.findById(proveedorId);
     if (!proveedor || proveedor.deletedAt || proveedor.empresaId !== empresa.id) return [];
-    const lotes = await lotesRepository.findByIndex('by-proveedor', proveedorId);
-    return lotes.filter(l => incluye(l) && !l.deletedAt)
-      .sort((a, b) => b.fechaEntrada.localeCompare(a.fechaEntrada));
+    const db = await getDB();
+    const lotes = await db.getAllFromIndex('lotes', 'by-proveedor', proveedorId);
+    const sedes = new Map(establecimientos.map(s => [s.id, s.nombre]));
+    return lotes.filter(incluye)
+      .sort((a, b) => b.fechaEntrada.localeCompare(a.fechaEntrada))
+      .map(lote => ({ ...lote, establecimientoNombre: sedes.get(lote.establecimientoId) }));
   }
 
   private async guardar(data: DatosProveedor, id?: string): Promise<Proveedor> {

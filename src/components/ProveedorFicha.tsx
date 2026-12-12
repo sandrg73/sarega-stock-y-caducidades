@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { Download, FileText, Plus, X } from 'lucide-react';
-import type { AdjuntoProveedor, Lote, MateriaPrima, Proveedor } from '@/db/schema';
+import type { AdjuntoProveedor, MateriaPrima, Proveedor } from '@/db/schema';
 import { proveedorService } from '@/lib/services/proveedorService';
 import type { DatosProveedor } from '@/lib/services/proveedorService';
 import { Button } from '@/components/ui/button';
@@ -58,7 +59,7 @@ export function ProveedorFicha({ proveedor, productos, onGuardado, onCerrar }: {
     adjuntos: proveedor?.adjuntos ?? [], incidencias: proveedor?.incidencias ?? [],
   }));
   const [tab, setTab] = useState('datos');
-  const [historial, setHistorial] = useState<Lote[] | null>(null);
+  const [historial, setHistorial] = useState<Awaited<ReturnType<typeof proveedorService.getHistorial>> | null>(null);
   const [errorHistorial, setErrorHistorial] = useState(false);
   const [error, setError] = useState('');
   const [guardando, setGuardando] = useState(false);
@@ -123,7 +124,7 @@ export function ProveedorFicha({ proveedor, productos, onGuardado, onCerrar }: {
         <DialogTitle className="text-xl">{proveedor ? 'Ficha del proveedor' : 'Nuevo proveedor'}</DialogTitle>
         <DialogDescription>{proveedor?.codigo ?? 'El código se asigna automáticamente al guardar.'}</DialogDescription>
       </DialogHeader>
-      <form onSubmit={guardar} className="space-y-4">
+      <form onSubmit={guardar} noValidate className="space-y-4">
         <Tabs value={tab} onValueChange={setTab}>
           <TabsList className="h-auto w-full flex-wrap justify-start gap-1 rounded-xl p-1">
             {[['datos', 'Datos'], ['productos', 'Productos'], ['documentos', 'Documentos'], ['evaluacion', 'Homologación'], ['incidencias', 'Incidencias'], ['historial', 'Historial']].map(([value, label]) => (
@@ -179,8 +180,21 @@ export function ProveedorFicha({ proveedor, productos, onGuardado, onCerrar }: {
             <Button type="button" variant="outline" className="rounded-lg" onClick={() => setForm({ ...form, incidencias: [...incidencias, { id: crypto.randomUUID(), fecha: '', descripcion: '', medidaCorrectiva: '', cerrada: false }] })}><Plus className="mr-2 size-4" /> Añadir incidencia</Button>
           </TabsContent>
           <TabsContent value="historial" className="mt-4 space-y-3">
-            <p className="text-sm text-muted-foreground">El historial se obtiene de las entradas de lotes asociadas a este proveedor.</p>
-            {!proveedor ? <p className="text-sm">Guarda la ficha para consultar sus suministros.</p> : errorHistorial ? <p role="alert" className="text-sm text-destructive">No se pudo cargar el historial.</p> : !historial ? <p className="text-sm">Cargando historial…</p> : !historial.length ? <p className="text-sm">Todavía no hay suministros registrados.</p> : <div className="overflow-x-auto rounded-lg border"><table className="w-full text-left text-sm"><thead className="bg-muted"><tr>{['Entrada', 'Lote', 'Producto', 'Cantidad inicial'].map(c => <th key={c} className="px-3 py-2">{c}</th>)}</tr></thead><tbody>{historial.map(lote => <tr key={lote.id} className="border-t"><td className="px-3 py-2">{lote.fechaEntrada.slice(0, 10).split('-').reverse().join('/')}</td><td className="px-3 py-2">{lote.numeroLote}</td><td className="px-3 py-2">{nombres.get(lote.materiaPrimaId) ?? 'Producto fuera del catálogo'}</td><td className="px-3 py-2">{lote.cantidadInicial} {lote.unidad}</td></tr>)}</tbody></table></div>}
+            <p className="text-sm text-muted-foreground">Entradas de lotes en el ámbito seleccionado, incluidas las de lotes archivados.</p>
+            {!proveedor ? <p className="text-sm">Guarda la ficha para consultar sus suministros.</p> : errorHistorial ? <p role="alert" className="text-sm text-destructive">No se pudo cargar el historial.</p> : !historial ? <p role="status" className="text-sm">Cargando historial…</p> : !historial.length ? <p className="text-sm">No hay suministros registrados en el ámbito seleccionado.</p> : (
+              <div className="overflow-x-auto rounded-xl border">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-muted"><tr>{['Entrada', 'Establecimiento', 'Lote', 'Producto', 'Cantidad inicial'].map(c => <th key={c} scope="col" className="px-3 py-2">{c}</th>)}</tr></thead>
+                  <tbody>{historial.map(lote => <tr key={lote.id} className="border-t">
+                    <td className="px-3 py-2 tabular-nums">{lote.fechaEntrada.slice(0, 10).split('-').reverse().join('/')}</td>
+                    <td className="px-3 py-2">{lote.establecimientoNombre}</td>
+                    <td className="px-3 py-2">{lote.deletedAt ? <>{lote.numeroLote} <span className="inline-block rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">Archivado</span></> : <Link className="font-medium text-primary underline-offset-2 hover:underline" to={`/lotes?lote=${encodeURIComponent(lote.id)}`}>{lote.numeroLote}</Link>}</td>
+                    <td className="px-3 py-2">{nombres.get(lote.materiaPrimaId) ?? 'Producto fuera del catálogo'}</td>
+                    <td className="whitespace-nowrap px-3 py-2 tabular-nums">{lote.cantidadInicial} {lote.unidad}</td>
+                  </tr>)}</tbody>
+                </table>
+              </div>
+            )}
           </TabsContent>
         </Tabs>
         {error && <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}

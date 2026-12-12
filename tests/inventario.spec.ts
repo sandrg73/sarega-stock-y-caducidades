@@ -37,6 +37,9 @@ test.beforeEach(async ({ page }) => {
         cantidadInicial: 5, cantidadActual: 5, estado: 'caducado', unidad: 'kg',
         ...(id === 'sur' ? { almacenId: `almacen-${id}`, zonaId: `zona-${id}` } : { ubicacion: 'Pasillo antiguo' }) });
     }
+    tx.objectStore('materiasPrimas').add({ ...base('materia-aceite'), empresaId: 'a', nombre: 'Aceite', unidad: 'L', diasAlertaCaducidad: 7, activa: true });
+    tx.objectStore('lotes').add({ ...base('lote-archivado'), empresaId: 'a', establecimientoId: 'norte', materiaPrimaId: 'materia-a', proveedorId: 'proveedor-a',
+      numeroLote: 'LOTE-ARCHIVADO', fechaEntrada: '2023-01-01', fechaCaducidad: '2023-02-01', cantidadInicial: 5, cantidadActual: 0, estado: 'consumido', unidad: 'kg', deletedAt: fecha });
     try { await terminado; } finally { db.close(); }
   }, DB_NAME);
 });
@@ -169,4 +172,46 @@ test('guarda la valoración nutricional sin convertir campos vacíos en ceros', 
   await expect(ficha.getByLabel('Grasas (g)', { exact: true })).toHaveValue('0');
   await expect(ficha.getByLabel('Sal (g)', { exact: true })).toHaveValue('');
   await expect(ficha.getByLabel(/^Fuente/)).toHaveValue('Etiqueta del proveedor');
+});
+
+test('guarda proveedores con código y muestra su historial sin mezclar sedes', async ({ page }) => {
+  await page.goto('/proveedores');
+  await page.getByRole('button', { name: 'Nuevo proveedor', exact: true }).click();
+  const ficha = page.getByRole('dialog');
+  await ficha.getByLabel(/^Razón social/).fill('Distribuciones Alba');
+  await ficha.getByLabel('CIF/NIF').fill('B12345678');
+  await ficha.getByRole('tab', { name: 'Productos' }).click();
+  await ficha.getByRole('checkbox', { name: 'Materia Alfa' }).check();
+  await ficha.getByRole('checkbox', { name: 'Aceite' }).check();
+  await ficha.getByRole('tab', { name: 'Homologación' }).click();
+  await ficha.getByLabel('Estado de homologación').selectOption('homologado');
+  await ficha.getByLabel('Fecha de evaluación').fill('2025-01-11');
+  await ficha.getByLabel('Evaluación del proveedor').fill('Documentación revisada');
+  await ficha.getByRole('tab', { name: 'Incidencias' }).click();
+  await ficha.getByRole('button', { name: 'Añadir incidencia' }).click();
+  await ficha.getByLabel(/^Fecha/).fill('2025-01-12');
+  await ficha.getByLabel(/^Incidencia o no conformidad/).fill('Envase dañado');
+  await ficha.getByLabel('Medida correctiva').fill('Solicitar reposición');
+  await ficha.getByRole('tab', { name: 'Documentos' }).click();
+  await ficha.getByLabel(/Adjuntar documentación/).setInputFiles({ name: 'registro.txt', mimeType: 'text/plain', buffer: Buffer.from('Documento de prueba') });
+  await ficha.getByRole('button', { name: 'Guardar proveedor' }).click();
+  await expect(ficha).toHaveCount(0);
+  const primeraFila = page.getByRole('table').getByRole('row').nth(1);
+  await expect(primeraFila).toContainText('Distribuciones Alba');
+  await expect(primeraFila).toContainText('PROV-0002');
+  await expect(primeraFila).toContainText('Aceite, Materia Alfa');
+  await expect(primeraFila).toContainText('Homologado');
+  await primeraFila.getByRole('button', { name: 'Distribuciones Alba', exact: true }).click();
+  await ficha.getByRole('tab', { name: 'Incidencias' }).click();
+  await expect(ficha.getByLabel(/^Incidencia o no conformidad/)).toHaveValue('Envase dañado');
+  await expect(ficha.getByLabel('Medida correctiva')).toHaveValue('Solicitar reposición');
+  await ficha.getByRole('tab', { name: 'Documentos' }).click();
+  await expect(ficha.getByRole('button', { name: 'Descargar registro.txt' })).toBeVisible();
+  await ficha.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  await page.getByRole('region', { name: 'Ámbito de trabajo' }).getByLabel(/^Establecimiento/).selectOption('norte');
+  await page.getByRole('button', { name: 'Proveedor Alfa', exact: true }).click();
+  await ficha.getByRole('tab', { name: 'Historial' }).click();
+  await expect(ficha.getByRole('row', { name: /Norte.*LOTE-ARCHIVADO.*Archivado/ })).toBeVisible();
+  await expect(ficha.getByRole('link', { name: 'LOTE-LEGADO' })).toBeVisible();
+  await expect(ficha.getByText('LOTE-SUR', { exact: true })).toHaveCount(0);
 });
