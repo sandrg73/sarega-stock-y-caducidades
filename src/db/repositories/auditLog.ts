@@ -1,5 +1,5 @@
 import { BaseRepository } from './base';
-import { AuditLog, SaregaDBSchema } from '../db/schema';
+import type { AuditLog, BaseEntity } from '../schema';
 
 export class AuditLogRepository extends BaseRepository<'auditLog'> {
   constructor() {
@@ -7,7 +7,7 @@ export class AuditLogRepository extends BaseRepository<'auditLog'> {
   }
 
   /** Registra una acción de auditoría */
-  async log(entry: Omit<AuditLog, keyof import('../db/schema').BaseEntity>): Promise<AuditLog> {
+  async log(entry: Omit<AuditLog, keyof BaseEntity>): Promise<AuditLog> {
     return this.create(entry as any);
   }
 

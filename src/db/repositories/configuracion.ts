@@ -1,5 +1,6 @@
 import { EmpresaScopedRepository } from './base';
-import { Configuracion, SaregaDBSchema, CONFIG_KEYS } from '../db/schema';
+import { CONFIG_KEYS } from '../schema';
+import type { Configuracion } from '../schema';
 
 export class ConfiguracionRepository extends EmpresaScopedRepository<'configuracion'> {
   constructor() {

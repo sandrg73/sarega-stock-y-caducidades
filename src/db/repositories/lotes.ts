@@ -1,5 +1,5 @@
 import { EmpresaScopedRepository } from './base';
-import { Lote, SaregaDBSchema } from '../db/schema';
+import type { Lote } from '../schema';
 
 export type LoteEstado = Lote['estado'];
 

@@ -1,5 +1,5 @@
 import { EmpresaScopedRepository } from './base';
-import { MateriaPrima, SaregaDBSchema } from '../db/schema';
+import type { MateriaPrima } from '../schema';
 
 export class MateriasPrimasRepository extends EmpresaScopedRepository<'materiasPrimas'> {
   constructor() {

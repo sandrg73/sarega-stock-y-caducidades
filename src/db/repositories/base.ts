@@ -1,5 +1,6 @@
-import { getDB, writeTransaction, readTransaction } from '../db/connection';
-import { SaregaDBSchema, BaseEntity, generateId, nowISO } from '../db/schema';
+import { getDB, writeTransaction } from '../connection';
+import { generateId, nowISO } from '../schema';
+import type { SaregaDBSchema, BaseEntity } from '../schema';
 
 type StoreName = keyof SaregaDBSchema;
 type Entity<T extends StoreName> = SaregaDBSchema[T]['value'];

@@ -1,5 +1,5 @@
 import { EmpresaScopedRepository } from './base';
-import { AlertaConfig, SaregaDBSchema } from '../db/schema';
+import type { AlertaConfig } from '../schema';
 
 export class AlertasConfigRepository extends EmpresaScopedRepository<'alertasConfig'> {
   constructor() {
