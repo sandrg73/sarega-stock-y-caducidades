@@ -1,6 +1,7 @@
 import { lotesRepository, materiasPrimasRepository, proveedoresRepository } from '@/db/repositories';
 import { diasHasta } from '@/lib/fechasLote';
-import type { Lote } from '@/db/schema';
+import type { Establecimiento, Lote } from '@/db/schema';
+import { conUbicacionVisible } from '@/lib/ubicacionLote';
 import { ambitoInventario } from './empresaHelper';
 import type { AlertaNivel } from '../types';
 import { DIAS_ALERTA_AMARILLO, DIAS_ALERTA_ROJO } from '../types';
@@ -13,6 +14,7 @@ export interface AlertaDeLote extends Lote {
   materiaPrimaNombre: string;
   proveedorNombre: string;
   cantidad: number;
+  ubicacionVisible: string;
   notas?: string;
 }
 
@@ -30,7 +32,7 @@ export class AlertaService {
     return 'verde';
   }
 
-  private async enrichLote(lote: Lote): Promise<AlertaLote> {
+  private async enrichLote(lote: Lote, sede?: Establecimiento): Promise<AlertaLote> {
     const [materia, proveedor] = await Promise.all([
       materiasPrimasRepository.findById(lote.materiaPrimaId),
       lote.proveedorId ? proveedoresRepository.findById(lote.proveedorId) : undefined,
@@ -40,7 +42,7 @@ export class AlertaService {
     const nivelAlerta = this.getAlertaNivel(diasRestantes, lote.estado);
 
     return {
-      ...lote,
+      ...conUbicacionVisible(lote, sede),
       cantidad: lote.cantidadActual,
       notas: lote.observaciones,
       diasRestantes,
@@ -51,11 +53,12 @@ export class AlertaService {
   }
 
   async getAllAlertas(): Promise<AlertaLote[]> {
-    const { empresa, incluye } = await ambitoInventario();
+    const { empresa, incluye, establecimientos } = await ambitoInventario();
     if (!empresa) return [];
     const lotes = await lotesRepository.findByEmpresa(empresa.id);
     const activeLotes = lotes.filter(l => !l.deletedAt && incluye(l));
-    const enriched = await Promise.all(activeLotes.map(l => this.enrichLote(l)));
+    const sedes = new Map(establecimientos.map(s => [s.id, s]));
+    const enriched = await Promise.all(activeLotes.map(l => this.enrichLote(l, sedes.get(l.establecimientoId))));
     return enriched.sort((a, b) => a.diasRestantes - b.diasRestantes);
   }
 

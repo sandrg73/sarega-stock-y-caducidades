@@ -2,6 +2,7 @@ import { getDB } from '../db/connection';
 import type { AuditLog, Lote, Movimiento } from '../db/schema';
 import { diaCalendario, diasHasta } from '@/lib/fechasLote';
 import { ambitoInventario } from '@/lib/services/empresaHelper';
+import { ubicacionValida } from '@/lib/ubicacionLote';
 
 export interface ConsumoRequest {
   empresaId: string; establecimientoId: string; materiaPrimaId: string; cantidad: number; unidad: string;
@@ -11,7 +12,7 @@ export interface ConsumoResult { movimientos: Movimiento[]; lotesAfectados: Lote
 export interface EntradaRequest {
   empresaId: string; establecimientoId: string; materiaPrimaId: string; proveedorId?: string;
   numeroLote: string; fechaEntrada: string; fechaCaducidad: string; tipoFecha?: Lote['tipoFecha']; cantidad: number;
-  unidad: string; ubicacion?: string; temperatura?: number; observaciones?: string; costeUnitario?: number;
+  unidad: string; almacenId?: string; zonaId?: string; ubicacion?: string; temperatura?: number; observaciones?: string; costeUnitario?: number;
   documentoEntradaId?: string; usuarioId?: string; motivo?: string; referencia?: string;
   estado?: 'disponible' | 'reservado' | 'caducado';
 }
@@ -62,12 +63,13 @@ export class StockService {
       if (!establecimiento || establecimiento.empresaId !== r.empresaId || establecimiento.deletedAt || !establecimiento.activo) throw new Error('Selecciona un establecimiento activo.');
       if (r.proveedorId && (!proveedor || proveedor.empresaId !== r.empresaId || proveedor.deletedAt || !proveedor.activo)) throw new Error('Selecciona un proveedor activo de esta empresa.');
       if (r.documentoEntradaId && (!documento || documento.deletedAt || documento.empresaId !== r.empresaId || documento.establecimientoId !== r.establecimientoId)) throw new Error('El documento de entrada no pertenece a este establecimiento.');
+      if (!ubicacionValida(r, establecimiento.almacenes ?? [])) throw new Error('Selecciona un almacén y una zona válidos para este establecimiento.');
       const ahora = new Date().toISOString();
       const tipoFecha = r.tipoFecha ?? producto.tipoFecha ?? 'caducidad';
       const lote: Lote = { id: crypto.randomUUID(), empresaId: r.empresaId, establecimientoId: r.establecimientoId,
         materiaPrimaId: producto.id, proveedorId: proveedor?.id, numeroLote: r.numeroLote.trim(), tipoFecha,
         fechaEntrada: r.fechaEntrada, fechaCaducidad: r.fechaCaducidad, cantidadInicial: r.cantidad, cantidadActual: r.cantidad,
-        unidad: producto.unidad, ubicacion: r.ubicacion, temperatura: r.temperatura, observaciones: r.observaciones, costeUnitario: r.costeUnitario,
+        unidad: producto.unidad, almacenId: r.almacenId, zonaId: r.zonaId, ubicacion: r.ubicacion, temperatura: r.temperatura, observaciones: r.observaciones, costeUnitario: r.costeUnitario,
         documentoEntradaId: r.documentoEntradaId, estado: diasHasta(r.fechaCaducidad) < 0 && tipoFecha === 'caducidad' ? 'caducado' : r.estado ?? 'disponible', createdAt: ahora, updatedAt: ahora };
       const movimiento = movimientoDe(lote, 0, 'entrada', { motivo: r.motivo || 'Alta de lote', referencia: r.referencia, usuarioId: r.usuarioId, documentoId: r.documentoEntradaId });
       await Promise.all([tx.objectStore('lotes').add(lote), tx.objectStore('movimientos').add(movimiento), tx.objectStore('auditLog').add(auditoria(lote, movimiento))]);

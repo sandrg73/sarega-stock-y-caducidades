@@ -5,9 +5,10 @@ import { diaCalendario, diasHasta } from '@/lib/fechasLote';
 import { loteUtilizable, stockService } from '@/services/stockService';
 import type { EntradaRequest } from '@/services/stockService';
 import { ambitoInventario } from './empresaHelper';
+import { conUbicacionVisible, ubicacionValida } from '@/lib/ubicacionLote';
 
 type AltaLote = Omit<EntradaRequest, 'empresaId'>;
-export type EdicionLote = Pick<Lote, 'numeroLote' | 'ubicacion' | 'observaciones' | 'temperatura'>;
+export type EdicionLote = Pick<Lote, 'numeroLote' | 'ubicacion' | 'almacenId' | 'zonaId' | 'observaciones' | 'temperatura'>;
 
 export class LoteService {
   private async ambito() {
@@ -23,7 +24,8 @@ export class LoteService {
       proveedoresRepository.findByEmpresa(empresaId),
     ]);
     const porNombre = <T extends { nombre: string }>(lista: T[]) => [...lista].sort((a,b) => a.nombre.localeCompare(b.nombre, 'es'));
-    return { lotes: lotes.filter(l => !l.deletedAt && incluye(l)), materias: porNombre(materias), proveedores: porNombre(proveedores), establecimientos };
+    const sedes = new Map(establecimientos.map(s => [s.id, s]));
+    return { lotes: lotes.filter(l => !l.deletedAt && incluye(l)).map(l => conUbicacionVisible(l, sedes.get(l.establecimientoId))), materias: porNombre(materias), proveedores: porNombre(proveedores), establecimientos };
   }
 
   async create(data: AltaLote) {
@@ -55,13 +57,18 @@ export class LoteService {
     const { empresaId, incluye } = await this.ambito();
     if (!data.numeroLote.trim() || (data.temperatura !== undefined && !Number.isFinite(data.temperatura))) throw new Error('Revisa el número de lote y la temperatura.');
     const db = await getDB();
-    const tx = db.transaction(['lotes', 'auditLog'] as const, 'readwrite');
+    const tx = db.transaction(['lotes', 'auditLog', 'establecimientos'] as const, 'readwrite');
     const store = tx.objectStore('lotes');
     const anterior = await store.get(id);
     if (!anterior || anterior.deletedAt || !incluye(anterior)) throw new Error('No se encontró el lote en el ámbito actual.');
+    const sede = await tx.objectStore('establecimientos').get(anterior.establecimientoId);
+    if (!sede?.activo || sede.deletedAt || sede.empresaId !== empresaId || !ubicacionValida(data, sede.almacenes ?? [])) {
+      throw new Error('Selecciona una ubicación válida para el establecimiento del lote.');
+    }
     const ahora = new Date().toISOString();
-    const lote: Lote = { ...anterior, numeroLote: data.numeroLote.trim(), ubicacion: data.ubicacion, observaciones: data.observaciones, temperatura: data.temperatura, updatedAt: ahora };
-    const cambios = Object.fromEntries((['numeroLote','ubicacion','observaciones','temperatura'] as const).filter(k => lote[k] !== anterior[k]).map(k => [k, { anterior: anterior[k], posterior: lote[k] }]));
+    const { ubicacion, almacenId, zonaId, observaciones, temperatura } = data;
+    const lote: Lote = { ...anterior, ubicacion, almacenId, zonaId, observaciones, temperatura, numeroLote: data.numeroLote.trim(), updatedAt: ahora };
+    const cambios = Object.fromEntries((['numeroLote','ubicacion','almacenId','zonaId','observaciones','temperatura'] as const).filter(k => lote[k] !== anterior[k]).map(k => [k, { anterior: anterior[k], posterior: lote[k] }]));
     await Promise.all([store.put(lote), tx.objectStore('auditLog').add({ id: crypto.randomUUID(), empresaId, establecimientoId: lote.establecimientoId, entidad: 'lote', entidadId: id, accion: 'update', cambios, createdAt: ahora, updatedAt: ahora }), tx.done]);
     return lote;
   }

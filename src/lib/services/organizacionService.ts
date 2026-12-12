@@ -1,5 +1,6 @@
 import { getDB } from '@/db/connection';
 import type { Almacen, Empresa, Establecimiento } from '@/db/schema';
+import { ubicacionValida } from '@/lib/ubicacionLote';
 
 export type DatosEmpresa = Pick<Empresa, 'razonSocial' | 'nombreComercial' | 'cif' | 'direccion' | 'registroSanitario' | 'responsable' | 'telefono' | 'email' | 'logo'>;
 export type DatosSede = Pick<Establecimiento, 'nombre' | 'direccion' | 'registroSanitario' | 'responsable' | 'telefono' | 'email' | 'almacenes'>;
@@ -36,9 +37,19 @@ export async function guardarSede(empresaId: string, datos: DatosSede, id?: stri
   if (!nombre) throw new Error('Indica el nombre del establecimiento.');
   const almacenes: Almacen[] = validarNombres(datos.almacenes ?? []).map(a => ({ ...a, zonas: validarNombres(a.zonas) }));
   const db = await getDB();
-  const tx = db.transaction(['empresas', 'establecimientos'] as const, 'readwrite');
+  const tx = db.transaction(['empresas', 'establecimientos', 'lotes'] as const, 'readwrite');
   const store = tx.objectStore('establecimientos');
-  const [empresa, sedes] = await Promise.all([tx.objectStore('empresas').get(empresaId), store.index('by-empresa').getAll(empresaId)]);
+  const [empresa, sedes, lotes] = await Promise.all([
+    tx.objectStore('empresas').get(empresaId), store.index('by-empresa').getAll(empresaId),
+    id ? tx.objectStore('lotes').index('by-establecimiento').getAll(id) : [],
+  ]);
+  for (const lote of lotes) {
+    if (lote.empresaId !== empresaId || lote.deletedAt || !lote.almacenId) continue;
+    const anterior = sedes.find(s => s.id === id)?.almacenes ?? [];
+    if (ubicacionValida(lote, anterior) && !ubicacionValida(lote, almacenes)) {
+      throw new Error('No se puede quitar un almacén o zona asignados a un lote. Reasigna el lote antes de guardar.');
+    }
+  }
   if (!empresa?.activa || empresa.deletedAt) throw new Error('Selecciona una empresa activa.');
   const anterior = sedes.find(e => e.id === id && !e.deletedAt);
   if (id && !anterior) throw new Error('Ese establecimiento no pertenece a la empresa.');

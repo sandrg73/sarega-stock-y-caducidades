@@ -26,6 +26,11 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar }: { modo:
   const [vencimiento, setVencimiento] = useState('');
   const [tipoFecha, setTipoFecha] = useState<NonNullable<Lote['tipoFecha']>>('caducidad');
   const [ubicacion, setUbicacion] = useState(lote?.ubicacion ?? '');
+  const [almacenId, setAlmacenId] = useState(lote?.almacenId ?? '');
+  const [zonaId, setZonaId] = useState(lote?.zonaId ?? '');
+  const sede = establecimientos.find(e => e.id === (lote?.establecimientoId ?? establecimientoId));
+  const almacenes = sede?.almacenes ?? [];
+  const almacen = almacenes.find(a => a.id === almacenId);
   const [temperatura, setTemperatura] = useState(lote?.temperatura?.toString() ?? '');
   const [observaciones, setObservaciones] = useState(lote?.observaciones ?? '');
   const [coste, setCoste] = useState('');
@@ -52,7 +57,7 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar }: { modo:
     if (guardando) return;
     setGuardando(true); setError('');
     try {
-      const campos = { numeroLote, ubicacion: ubicacion.trim(), observaciones: observaciones.trim(), temperatura: temperatura === '' ? undefined : Number(temperatura) };
+      const campos = { numeroLote, almacenId: almacenId || undefined, zonaId: zonaId || undefined, ubicacion: ubicacion.trim(), observaciones: observaciones.trim(), temperatura: temperatura === '' ? undefined : Number(temperatura) };
       if (modo === 'alta') {
         if (!producto || !proveedorId) throw new Error('Selecciona el producto y el proveedor.');
         await loteService.create({ ...campos, establecimientoId, materiaPrimaId: producto.id, proveedorId, unidad: producto.unidad, fechaEntrada,
@@ -79,7 +84,7 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar }: { modo:
       {modo === 'alta' && <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-sm font-medium">Producto<select className={selector} required value={productoId} onChange={e => { const p = productos.find(m => m.id === e.target.value); setProductoId(e.target.value); setProveedorId(proveedores.some(pr => pr.id === p?.proveedorPreferidoId) ? p?.proveedorPreferidoId ?? '' : ''); setTipoFecha(p?.tipoFecha ?? 'caducidad'); }}><option value="">Seleccionar producto</option>{productos.map(m => <option value={m.id} key={m.id}>{m.nombre}</option>)}</select></label>
         <label className="space-y-1 text-sm font-medium">Proveedor<select className={selector} required value={proveedorId} onChange={e => setProveedorId(e.target.value)}><option value="">Seleccionar proveedor</option>{proveedores.map(p => <option value={p.id} key={p.id}>{p.nombre}</option>)}</select></label>
-        <label className="space-y-1 text-sm font-medium">Establecimiento<select className={selector} required value={establecimientoId} onChange={e => setEstablecimientoId(e.target.value)}><option value="">Seleccionar establecimiento</option>{establecimientos.map(p => <option value={p.id} key={p.id}>{p.nombre}</option>)}</select></label>
+        <label className="space-y-1 text-sm font-medium">Establecimiento<select className={selector} required value={establecimientoId} onChange={e => { setEstablecimientoId(e.target.value); setAlmacenId(''); setZonaId(''); }}><option value="">Seleccionar establecimiento</option>{establecimientos.map(p => <option value={p.id} key={p.id}>{p.nombre}</option>)}</select></label>
         <label className="space-y-1 text-sm font-medium">Cantidad inicial {producto && `(${producto.unidad})`}<Input className="rounded-xl" type="number" step="any" min="0" required value={cantidad} onChange={e => setCantidad(e.target.value)} /></label>
         <label className="space-y-1 text-sm font-medium">Fecha de entrada<Input className="rounded-xl" type="date" required value={fechaEntrada} onChange={e => setFechaEntrada(e.target.value)} /></label>
         <label className="space-y-1 text-sm font-medium">Tipo de vencimiento<select className={selector} value={tipoFecha} onChange={e => setTipoFecha(e.target.value === 'consumo_preferente' ? 'consumo_preferente' : 'caducidad')}><option value="caducidad">Caducidad</option><option value="consumo_preferente">Consumo preferente</option></select></label>
@@ -90,8 +95,21 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar }: { modo:
       </div>}
       {modo !== 'movimiento' && <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-sm font-medium">Número de lote del proveedor<Input className="rounded-xl" required value={numeroLote} onChange={e => setNumeroLote(e.target.value)} /></label>
-        <label className="space-y-1 text-sm font-medium">Ubicación física<Input className="rounded-xl" value={ubicacion} onChange={e => setUbicacion(e.target.value)} /></label>
         <label className="space-y-1 text-sm font-medium">Temperatura (°C)<Input className="rounded-xl" type="number" step="any" value={temperatura} onChange={e => setTemperatura(e.target.value)} /></label>
+        <fieldset className="grid gap-3 rounded-xl border bg-muted/25 p-3 sm:col-span-2 sm:grid-cols-2">
+          <legend className="px-1 text-sm font-semibold">Ubicación {sede && `· ${sede.nombre}`}</legend>
+          <label className="space-y-1 text-sm font-medium">Almacén<select className={selector} value={almacenId} disabled={!sede} onChange={e => { setAlmacenId(e.target.value); setZonaId(''); }}>
+            <option value="">{!sede ? 'Selecciona un establecimiento' : almacenes.length ? 'Sin almacén asignado' : 'No hay almacenes configurados'}</option>
+            {almacenId && !almacen && <option value={almacenId} disabled>Almacén no disponible</option>}
+            {almacenes.map(a => <option key={a.id} value={a.id}>{a.nombre}</option>)}
+          </select></label>
+          <label className="space-y-1 text-sm font-medium">Zona<select className={selector} value={zonaId} disabled={!almacen} onChange={e => setZonaId(e.target.value)}>
+            <option value="">{!almacen ? 'Selecciona un almacén' : almacen.zonas.length ? 'Sin zona asignada' : 'No hay zonas configuradas'}</option>
+            {zonaId && !almacen?.zonas.some(z => z.id === zonaId) && <option value={zonaId} disabled>Zona no disponible</option>}
+            {almacen?.zonas.map(z => <option key={z.id} value={z.id}>{z.nombre}</option>)}
+          </select></label>
+          <label className="space-y-1 text-sm font-medium sm:col-span-2">Detalle de ubicación (opcional)<Input className="rounded-xl" value={ubicacion} onChange={e => setUbicacion(e.target.value)} placeholder="Ej.: estante superior" /></label>
+        </fieldset>
         <label className="space-y-1 text-sm font-medium sm:col-span-2">Observaciones<Textarea className="rounded-xl" value={observaciones} onChange={e => setObservaciones(e.target.value)} /></label>
       </div>}
       {modo === 'movimiento' && <div className="grid gap-3 sm:grid-cols-2">

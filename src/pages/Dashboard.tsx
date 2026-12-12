@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { PanelGraficos } from '@/components/PanelGraficos';
 import { dashboardService, tieneCoste, type PanelDatos } from '@/lib/services/dashboardService';
 import { estadoLote } from '@/lib/services/loteService';
+import { conUbicacionVisible } from '@/lib/ubicacionLote';
 import type { Lote, Movimiento } from '@/db/schema';
 
 const numero = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 9 });
@@ -20,8 +21,13 @@ const tipos: Record<Movimiento['tipo'], string> = { entrada: 'Entrada', salida: 
 function indicadores(datos: PanelDatos) {
   const productos = new Map(datos.catalogo.map(m => [m.id, m.nombre]));
   const lotes = new Map(datos.lotes.map(l => [l.id, l]));
+  const sedes = new Map(datos.establecimientos.map(s => [s.id, s]));
   const nombre = (id: string) => productos.get(id) ?? 'Producto no disponible en el catálogo';
-  const filaLote = (l: Lote): Fila => ({ id: l.id, titulo: `${nombre(l.materiaPrimaId)} · ${l.numeroLote}`, descripcion: `${estadoLote(l).texto} · Fecha: ${dia(l.fechaCaducidad)}${l.ubicacion ? ` · ${l.ubicacion}` : ''}`, valor: `${numero.format(l.cantidadActual)} ${l.unidad}`, enlace: enlaceLote(l.id) });
+  const filaLote = (l: Lote): Fila => {
+    const sede = sedes.get(l.establecimientoId);
+    const { ubicacionVisible } = conUbicacionVisible(l, sede);
+    return { id: l.id, titulo: `${nombre(l.materiaPrimaId)} · ${l.numeroLote}`, descripcion: [estadoLote(l).texto, `Fecha: ${dia(l.fechaCaducidad)}`, sede?.nombre, ubicacionVisible].filter(Boolean).join(' · '), valor: `${numero.format(l.cantidadActual)} ${l.unidad}`, enlace: enlaceLote(l.id) };
+  };
   const filaMovimiento = (m: Movimiento): Fila => {
     const lote = lotes.get(m.loteId);
     return { id: m.id, titulo: `${tipos[m.tipo]} · ${nombre(m.materiaPrimaId)}`, descripcion: [fecha(m.createdAt), lote?.numeroLote, m.motivo, m.usuarioId].filter(Boolean).join(' · '), valor: `${m.cantidad > 0 ? '+' : ''}${numero.format(m.cantidad)} ${m.unidad}`, enlace: lote && !lote.deletedAt ? enlaceLote(lote.id) : undefined, movimiento: m };

@@ -127,7 +127,9 @@ export interface Lote extends BaseEntity {
   cantidadInicial: number;
   cantidadActual: number;
   unidad: string; // redundante para consultas rápidas
-  ubicacion?: string; // estantería, nevera, etc.
+  almacenId?: string;
+  zonaId?: string;
+  ubicacion?: string; // detalle libre, incluida la ubicación anterior a la vinculación
   temperatura?: number; // °C
   observaciones?: string;
   estado: 'disponible' | 'reservado' | 'consumido' | 'caducado' | 'merma';

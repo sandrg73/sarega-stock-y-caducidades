@@ -12,7 +12,7 @@ export const fechaMovimiento = (m: Movimiento) => hoyCalendario(new Date(m.creat
 
 export class DashboardService {
   async getStats() {
-    const { empresa, incluye } = await ambitoInventario();
+    const { empresa, establecimientos, incluye } = await ambitoInventario();
     const ultimaCopia = await configuracionRepository.get('', CLAVE_ULTIMA_COPIA);
     if (!empresa) return null;
     const empresaId = empresa.id;
@@ -57,7 +57,7 @@ export class DashboardService {
     const agotados = stock.filter(m => m.disponible === 0);
     const valor = fisicos.reduce((s, l) => s + (tieneCoste(l.costeUnitario) ? l.costeUnitario * l.cantidadActual : 0), 0);
     const sinCoste = fisicos.filter(l => !tieneCoste(l.costeUnitario)).length;
-    return { empresa, ultimaCopia, proveedoresActivos, catalogo, lotes, disponibles, caducados, preferente, proximos, alertas, minimo, agotados, fisicos, valor, sinCoste, horizonte,
+    return { empresa, establecimientos, ultimaCopia, proveedoresActivos, catalogo, lotes, disponibles, caducados, preferente, proximos, alertas, minimo, agotados, fisicos, valor, sinCoste, horizonte,
       movimientos: movimientos.filter(m => !m.deletedAt && Number.isFinite(Date.parse(m.createdAt)) && Number.isFinite(m.cantidad)).sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)) };
   }
 }

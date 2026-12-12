@@ -51,7 +51,7 @@ export default function Lotes() {
     return catalogo.lotes.map(lote => ({ lote, producto: materias.get(lote.materiaPrimaId) ?? 'Producto no disponible', proveedor: proveedores.get(lote.proveedorId ?? '') ?? 'Sin proveedor', centro: establecimientos.get(lote.establecimientoId) ?? 'Sin establecimiento', estado: estadoLote(lote), disponible: loteUtilizable(lote) ? lote.cantidadActual : 0 }));
   }, [catalogo]);
   const filtro = normalizar(busqueda.trim());
-  const visibles = filas.filter(f => (!establecimiento || f.lote.establecimientoId === establecimiento) && (!estado || f.estado.texto === estado) && normalizar([f.lote.numeroLote, f.lote.id, f.producto, f.proveedor, f.centro, f.lote.ubicacion].join(' ')).includes(filtro))
+  const visibles = filas.filter(f => (!establecimiento || f.lote.establecimientoId === establecimiento) && (!estado || f.estado.texto === estado) && normalizar([f.lote.numeroLote, f.lote.id, f.producto, f.proveedor, f.centro, f.lote.ubicacionVisible].join(' ')).includes(filtro))
     .sort((a,b) => orden === 'producto' ? a.producto.localeCompare(b.producto, 'es') : orden === 'entrada' ? b.lote.fechaEntrada.localeCompare(a.lote.fechaEntrada) : a.lote.fechaCaducidad.localeCompare(b.lote.fechaCaducidad));
   const estados = [...new Set(filas.map(f => f.estado.texto))].sort((a,b) => a.localeCompare(b,'es'));
 
@@ -61,7 +61,7 @@ export default function Lotes() {
     catch (e) { toast({ title: 'No se pudo archivar', description: e instanceof Error ? e.message : undefined, variant: 'destructive' }); }
   }
   function exportar() {
-    exportToCSV(visibles.map(f => ({ Identificador: f.lote.id, Lote: textoCSV(f.lote.numeroLote), Producto: textoCSV(f.producto), Proveedor: textoCSV(f.proveedor), Establecimiento: textoCSV(f.centro), Ubicación: textoCSV(f.lote.ubicacion ?? ''), Entrada: f.lote.fechaEntrada, Vencimiento: f.lote.fechaCaducidad, 'Tipo de fecha': tipoFecha(f.lote), Inicial: f.lote.cantidadInicial, Existencia: f.lote.cantidadActual, Disponible: f.disponible, Unidad: textoCSV(f.lote.unidad), Estado: f.estado.texto, Observaciones: textoCSV(f.lote.observaciones ?? '') })), 'lotes');
+    exportToCSV(visibles.map(f => ({ Identificador: f.lote.id, Lote: textoCSV(f.lote.numeroLote), Producto: textoCSV(f.producto), Proveedor: textoCSV(f.proveedor), Establecimiento: textoCSV(f.centro), Ubicación: textoCSV(f.lote.ubicacionVisible), Entrada: f.lote.fechaEntrada, Vencimiento: f.lote.fechaCaducidad, 'Tipo de fecha': tipoFecha(f.lote), Inicial: f.lote.cantidadInicial, Existencia: f.lote.cantidadActual, Disponible: f.disponible, Unidad: textoCSV(f.lote.unidad), Estado: f.estado.texto, Observaciones: textoCSV(f.lote.observaciones ?? '') })), 'lotes');
   }
 
   return <div className="space-y-5">
@@ -81,7 +81,7 @@ export default function Lotes() {
         <TableHeader className="bg-muted/40"><TableRow>{['Lote / Producto', 'Proveedor / Ubicación', 'Fechas', 'Existencias', 'Estado', 'Acciones'].map(t => <TableHead key={t} className="whitespace-nowrap">{t}</TableHead>)}</TableRow></TableHeader>
         <TableBody>{visibles.map(f => <TableRow key={f.lote.id}>
           <TableCell className="min-w-36"><button type="button" className="text-left font-semibold hover:text-primary hover:underline" onClick={() => setDialogo({ modo: 'ficha', lote: f.lote })}>{f.lote.numeroLote}</button><p className="text-xs text-muted-foreground">{f.producto}</p></TableCell>
-          <TableCell className="min-w-36"><p>{f.proveedor}</p><p className="text-xs text-muted-foreground">{f.centro}{f.lote.ubicacion && ` · ${f.lote.ubicacion}`}</p></TableCell>
+          <TableCell className="min-w-36"><p>{f.proveedor}</p><p className="text-xs text-muted-foreground">{f.centro}{f.lote.ubicacionVisible && ` · ${f.lote.ubicacionVisible}`}</p></TableCell>
           <TableCell className="whitespace-nowrap"><p>{fecha(f.lote.fechaCaducidad)} <span className="text-xs text-muted-foreground">{tipoFecha(f.lote)}</span></p><p className="text-xs text-muted-foreground">Entrada: {fecha(f.lote.fechaEntrada)}</p></TableCell>
           <TableCell className="whitespace-nowrap tabular-nums"><p className="font-semibold">{numero.format(f.disponible)} {f.lote.unidad} disponibles</p><p className="text-xs text-muted-foreground">{numero.format(f.lote.cantidadActual)} en almacén · {numero.format(f.lote.cantidadInicial)} iniciales</p></TableCell>
           <TableCell><span className={`inline-block whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${f.estado.color}`}>{f.estado.texto}</span></TableCell>

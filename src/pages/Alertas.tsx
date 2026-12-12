@@ -123,7 +123,7 @@ export default function Alertas() {
       'Nivel Alerta': a.nivelAlerta.toUpperCase(),
       Estado: a.estado,
       Cantidad: `${a.cantidad} ${a.unidad || ''}`,
-      Ubicación: a.ubicacion || '',
+      Ubicación: /^\s*[=+@-]|^[\t\n\r]/.test(a.ubicacionVisible) ? `'${a.ubicacionVisible}` : a.ubicacionVisible,
       Notas: a.notas || '',
     }));
     exportToCSV(dataToExport, `alertas_${activeTab}`);
@@ -218,10 +218,10 @@ export default function Alertas() {
                   <Package className="h-3.5 w-3.5" />
                   {alerta.cantidad} {alerta.unidad || ''}
                 </span>
-                {alerta.ubicacion && (
+                {alerta.ubicacionVisible && (
                   <span className="flex items-center gap-1">
                     <Box className="h-3.5 w-3.5" />
-                    {alerta.ubicacion}
+                    {alerta.ubicacionVisible}
                   </span>
                 )}
               </div>
