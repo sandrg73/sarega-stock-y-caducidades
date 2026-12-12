@@ -154,20 +154,40 @@ export interface Lote extends BaseEntity {
 
 export type TipoMovimiento = 'entrada' | 'salida' | 'merma' | 'ajuste' | 'transferencia' | 'devolucion';
 
+/** Detalle operativo de la salida (módulo 9). Los movimientos antiguos no lo tienen. */
+export type SubtipoMovimiento =
+  | 'consumo'
+  | 'venta'
+  | 'traslado'
+  | 'devolucion_proveedor'
+  | 'rotura'
+  | 'merma'
+  | 'retirada'
+  | 'destruccion'
+  | 'caducado'
+  | 'ajuste';
+
 export interface Movimiento extends BaseEntity {
   empresaId: string;
   establecimientoId: string;
   loteId: string;
   materiaPrimaId: string;
   tipo: TipoMovimiento;
+  subtipo?: SubtipoMovimiento;
   cantidad: number; // positivo para entrada, negativo para salida/merma
   cantidadAnterior: number;
   cantidadPosterior: number;
   unidad: string;
+  fecha?: string; // ISO con hora del movimiento (si difiere de createdAt)
   motivo?: string;
+  responsable?: string; // nombre de quien registra/ejecuta el movimiento
+  destino?: string; // destino libre: cliente, proveedor, otro establecimiento, gestor de residuos…
+  establecimientoDestinoId?: string; // solo traslados entre establecimientos
+  loteDestinoId?: string; // lote creado en el establecimiento destino (traslado)
   referencia?: string; // nº factura, albarán, parte de trabajo
   usuarioId?: string;
   documentoId?: string;
+  costeUnitario?: number; // coste en el momento del movimiento (para valorar pérdidas)
   costeTotal?: number;
 }
 

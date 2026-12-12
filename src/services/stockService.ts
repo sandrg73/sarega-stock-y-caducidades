@@ -1,5 +1,5 @@
 import { getDB } from '../db/connection';
-import type { AuditLog, EstadoSanitarioLote, Lote, Movimiento } from '../db/schema';
+import type { AuditLog, EstadoSanitarioLote, Lote, Movimiento, SubtipoMovimiento } from '../db/schema';
 import { diaCalendario, diasHasta } from '@/lib/fechasLote';
 import { ambitoInventario } from '@/lib/services/empresaHelper';
 import { ubicacionValida } from '@/lib/ubicacionLote';
@@ -7,7 +7,21 @@ import { ubicacionValida } from '@/lib/ubicacionLote';
 export interface ConsumoRequest {
   empresaId: string; establecimientoId: string; materiaPrimaId: string; cantidad: number; unidad: string;
   motivo?: string; referencia?: string; usuarioId?: string; documentoId?: string; estrategia?: 'FIFO' | 'FEFO'; loteId?: string;
+  subtipo?: 'consumo' | 'venta'; destino?: string; responsable?: string; fecha?: string;
 }
+
+export interface BajaRequest {
+  empresaId: string; establecimientoId: string; loteId: string; cantidad: number;
+  subtipo: Exclude<SubtipoMovimiento, 'consumo' | 'venta' | 'traslado' | 'ajuste' | 'devolucion_proveedor'>;
+  motivo: string; responsable: string; destino?: string; referencia?: string; fecha?: string;
+}
+
+export interface TrasladoRequest {
+  empresaId: string; establecimientoOrigenId: string; establecimientoDestinoId: string; loteId: string;
+  cantidad: number; motivo: string; responsable: string; fecha?: string;
+}
+
+export interface TrasladoResult { loteOrigen: Lote; loteDestino: Lote; movimientoOrigen: Movimiento; movimientoDestino: Movimiento }
 export interface ConsumoResult { movimientos: Movimiento[]; lotesAfectados: Lote[]; cantidadConsumida: number; cantidadFaltante: number }
 export interface EntradaRequest {
   empresaId: string; establecimientoId: string; materiaPrimaId: string; proveedorId?: string;
@@ -60,12 +74,20 @@ export function motivoNoUtilizable(lote: Lote): string | null {
   return 'El lote no es utilizable.';
 }
 
-function movimientoDe(lote: Lote, anterior: number, tipo: Movimiento['tipo'], datos: Pick<ConsumoRequest, 'motivo' | 'usuarioId' | 'referencia' | 'documentoId'>): Movimiento {
+function movimientoDe(lote: Lote, anterior: number, tipo: Movimiento['tipo'], datos: Pick<ConsumoRequest, 'motivo' | 'usuarioId' | 'referencia' | 'documentoId'> & { subtipo?: SubtipoMovimiento; destino?: string; responsable?: string; fecha?: string; establecimientoDestinoId?: string; loteDestinoId?: string }): Movimiento {
   const cantidad = redondear(lote.cantidadActual - anterior);
   return { id: crypto.randomUUID(), empresaId: lote.empresaId, establecimientoId: lote.establecimientoId, materiaPrimaId: lote.materiaPrimaId,
     loteId: lote.id, unidad: lote.unidad, tipo, cantidad, cantidadAnterior: anterior, cantidadPosterior: lote.cantidadActual,
-    ...datos, costeTotal: lote.costeUnitario === undefined ? undefined : Math.abs(cantidad) * lote.costeUnitario,
+    ...datos, costeUnitario: lote.costeUnitario, costeTotal: lote.costeUnitario === undefined ? undefined : Math.abs(cantidad) * lote.costeUnitario,
     createdAt: lote.updatedAt, updatedAt: lote.updatedAt };
+}
+
+/** Valida una fecha/hora ISO opcional de movimiento. */
+function fechaMovimientoValida(fecha?: string): string | undefined {
+  if (!fecha) return undefined;
+  const d = new Date(fecha);
+  if (Number.isNaN(d.getTime())) throw new Error('La fecha y hora del movimiento no son válidas.');
+  return d.toISOString();
 }
 
 function auditoria(lote: Lote, movimiento: Movimiento): AuditLog {
@@ -141,12 +163,13 @@ export class StockService {
       if (total < r.cantidad) throw new Error(`Stock apto insuficiente: ${total} ${r.unidad}. No se ha registrado ningún consumo.`);
       let restante = r.cantidad;
       const movimientos: Movimiento[] = [], lotesAfectados: Lote[] = [];
+      const fechaMov = fechaMovimientoValida(r.fecha);
       for (const anterior of lotes) {
         if (restante <= 0) break;
         const cantidad = Math.min(restante, anterior.cantidadActual);
         const cantidadActual = redondear(anterior.cantidadActual - cantidad);
         const lote: Lote = { ...anterior, cantidadActual, cantidadConsumida: redondear((anterior.cantidadConsumida ?? 0) + cantidad), estado: cantidadActual === 0 ? 'consumido' : 'disponible', updatedAt: new Date().toISOString() };
-        const mov = movimientoDe(lote, anterior.cantidadActual, 'salida', { motivo: r.motivo || 'Consumo', usuarioId: r.usuarioId, referencia: r.referencia, documentoId: r.documentoId });
+        const mov = movimientoDe(lote, anterior.cantidadActual, 'salida', { motivo: r.motivo || (r.subtipo === 'venta' ? 'Venta' : 'Consumo'), usuarioId: r.usuarioId, referencia: r.referencia, documentoId: r.documentoId, subtipo: r.subtipo ?? 'consumo', destino: r.destino?.trim() || undefined, responsable: r.responsable?.trim() || r.usuarioId, fecha: fechaMov });
         await Promise.all([store.put(lote), tx.objectStore('movimientos').add(mov), tx.objectStore('auditLog').add(auditoria(lote, mov))]);
         restante = redondear(restante - cantidad);
         movimientos.push(mov); lotesAfectados.push(lote);
@@ -157,7 +180,7 @@ export class StockService {
     return resultado;
   }
 
-  private async cambiar(empresaId: string, establecimientoId: string, id: string, cantidad: number, motivo: string, tipo: 'merma' | 'ajuste', usuarioId?: string): Promise<EntradaResult> {
+  private async cambiar(empresaId: string, establecimientoId: string, id: string, cantidad: number, motivo: string, tipo: 'merma' | 'ajuste', usuarioId?: string, extra?: { subtipo?: SubtipoMovimiento; destino?: string; responsable?: string; fecha?: string }): Promise<EntradaResult> {
     if (!motivo.trim() || !cantidadValida(cantidad) || cantidad < 0 || (tipo === 'merma' && cantidad === 0)) throw new Error('Introduce una cantidad válida y explica el motivo.');
     await comprobarAmbito(empresaId, establecimientoId);
     const db = await getDB();
@@ -175,7 +198,7 @@ export class StockService {
         cantidadRetirada: tipo === 'merma' ? redondear((anterior.cantidadRetirada ?? 0) + cantidad) : anterior.cantidadRetirada,
         cantidadConsumida: tipo === 'ajuste' && delta < 0 ? redondear(Math.max(0, (anterior.cantidadConsumida ?? 0) + delta)) : anterior.cantidadConsumida,
         estado: cantidadActual === 0 ? tipo === 'merma' ? 'merma' : 'consumido' : anterior.estado };
-      const movimiento = movimientoDe(lote, anterior.cantidadActual, tipo, { motivo: motivo.trim(), usuarioId });
+      const movimiento = movimientoDe(lote, anterior.cantidadActual, tipo, { motivo: motivo.trim(), usuarioId, subtipo: extra?.subtipo ?? (tipo === 'merma' ? 'merma' : 'ajuste'), destino: extra?.destino?.trim() || undefined, responsable: extra?.responsable?.trim() || usuarioId, fecha: fechaMovimientoValida(extra?.fecha) });
       await Promise.all([store.put(lote), tx.objectStore('movimientos').add(movimiento), tx.objectStore('auditLog').add(auditoria(lote, movimiento))]);
       return { lote, movimiento };
     })();
@@ -186,8 +209,86 @@ export class StockService {
   registrarMerma(empresaId: string, establecimientoId: string, id: string, cantidad: number, motivo: string, usuarioId?: string) {
     return this.cambiar(empresaId, establecimientoId, id, cantidad, motivo, 'merma', usuarioId);
   }
-  registrarAjuste(empresaId: string, establecimientoId: string, id: string, cantidad: number, motivo: string, usuarioId?: string) {
-    return this.cambiar(empresaId, establecimientoId, id, cantidad, motivo, 'ajuste', usuarioId);
+  registrarAjuste(empresaId: string, establecimientoId: string, id: string, cantidad: number, motivo: string, usuarioId?: string, extra?: { destino?: string; responsable?: string; fecha?: string }) {
+    return this.cambiar(empresaId, establecimientoId, id, cantidad, motivo, 'ajuste', usuarioId, { subtipo: 'ajuste', ...extra });
+  }
+
+  /**
+   * Baja de stock por rotura, merma, retirada, destrucción, caducidad o devolución
+   * a proveedor. Descuenta del lote indicado y registra el movimiento con
+   * fecha, responsable y destino. Nunca permite existencias negativas.
+   */
+  async registrarBaja(r: BajaRequest): Promise<EntradaResult> {
+    if (!r.motivo.trim() || !r.responsable.trim()) throw new Error('Indica el motivo y el responsable de la baja.');
+    if (!cantidadValida(r.cantidad) || r.cantidad <= 0) throw new Error('Introduce una cantidad positiva de hasta 1.000.000.');
+    const fechaMov = fechaMovimientoValida(r.fecha);
+    await comprobarAmbito(r.empresaId, r.establecimientoId);
+    const db = await getDB();
+    const tx = db.transaction(['lotes', 'movimientos', 'auditLog'] as const, 'readwrite');
+    const store = tx.objectStore('lotes');
+    const tarea = (async () => {
+      const anterior = await store.get(r.loteId);
+      if (!anterior || anterior.deletedAt || anterior.empresaId !== r.empresaId || anterior.establecimientoId !== r.establecimientoId) throw new Error('No se encontró el lote en este establecimiento.');
+      if (r.cantidad > anterior.cantidadActual) throw new Error(`La cantidad supera la existencia registrada (${anterior.cantidadActual} ${anterior.unidad}). No se permiten existencias negativas.`);
+      const cantidadActual = redondear(anterior.cantidadActual - r.cantidad);
+      const esPerdida = r.subtipo === 'rotura' || r.subtipo === 'merma' || r.subtipo === 'retirada' || r.subtipo === 'caducado';
+      const lote: Lote = { ...anterior, cantidadActual, updatedAt: new Date().toISOString(),
+        cantidadRetirada: esPerdida ? redondear((anterior.cantidadRetirada ?? 0) + r.cantidad) : anterior.cantidadRetirada,
+        estado: cantidadActual === 0 ? (r.subtipo === 'caducado' ? 'caducado' : r.subtipo === 'devolucion_proveedor' ? 'consumido' : 'merma') : anterior.estado };
+      const tipo: Movimiento['tipo'] = r.subtipo === 'devolucion_proveedor' ? 'devolucion' : 'merma';
+      const movimiento = movimientoDe(lote, anterior.cantidadActual, tipo, { motivo: r.motivo.trim(), usuarioId: r.responsable.trim(), referencia: r.referencia?.trim() || undefined, subtipo: r.subtipo, destino: r.destino?.trim() || undefined, responsable: r.responsable.trim(), fecha: fechaMov });
+      await Promise.all([store.put(lote), tx.objectStore('movimientos').add(movimiento), tx.objectStore('auditLog').add(auditoria(lote, movimiento))]);
+      return { lote, movimiento };
+    })();
+    const [resultado] = await Promise.all([tarea, tx.done]);
+    return resultado;
+  }
+
+  /**
+   * Traslado de existencias entre establecimientos de la misma empresa.
+   * Descuenta del lote origen y crea un lote destino con la misma trazabilidad
+   * (producto, lote de proveedor, vencimiento, coste), enlazados entre sí.
+   */
+  async registrarTraslado(r: TrasladoRequest): Promise<TrasladoResult> {
+    if (!r.motivo.trim() || !r.responsable.trim()) throw new Error('Indica el motivo y el responsable del traslado.');
+    if (!cantidadValida(r.cantidad) || r.cantidad <= 0) throw new Error('Introduce una cantidad positiva de hasta 1.000.000.');
+    if (r.establecimientoOrigenId === r.establecimientoDestinoId) throw new Error('El establecimiento destino debe ser distinto del origen.');
+    const fechaMov = fechaMovimientoValida(r.fecha);
+    await comprobarAmbito(r.empresaId, r.establecimientoOrigenId);
+    const db = await getDB();
+    const tx = db.transaction(['lotes', 'movimientos', 'auditLog', 'establecimientos'] as const, 'readwrite');
+    const store = tx.objectStore('lotes');
+    const tarea = (async () => {
+      const [anterior, destino] = await Promise.all([store.get(r.loteId), tx.objectStore('establecimientos').get(r.establecimientoDestinoId)]);
+      if (!anterior || anterior.deletedAt || anterior.empresaId !== r.empresaId || anterior.establecimientoId !== r.establecimientoOrigenId) throw new Error('No se encontró el lote en el establecimiento origen.');
+      if (!destino || destino.deletedAt || !destino.activo || destino.empresaId !== r.empresaId) throw new Error('Selecciona un establecimiento destino activo de esta empresa.');
+      if (r.cantidad > anterior.cantidadActual) throw new Error(`La cantidad supera la existencia registrada (${anterior.cantidadActual} ${anterior.unidad}). No se permiten existencias negativas.`);
+      const ahora = new Date().toISOString();
+      const cantidadOrigen = redondear(anterior.cantidadActual - r.cantidad);
+      const loteOrigen: Lote = { ...anterior, cantidadActual: cantidadOrigen, updatedAt: ahora, estado: cantidadOrigen === 0 ? 'consumido' : anterior.estado };
+      const loteDestino: Lote = { id: crypto.randomUUID(), empresaId: r.empresaId, establecimientoId: destino.id,
+        materiaPrimaId: anterior.materiaPrimaId, proveedorId: anterior.proveedorId, numeroLote: anterior.numeroLote, tipoFecha: anterior.tipoFecha,
+        fechaEntrada: ahora.slice(0, 10), fechaCaducidad: anterior.fechaCaducidad, fechaApertura: anterior.fechaApertura, fechaLimiteTrasApertura: anterior.fechaLimiteTrasApertura,
+        evaluacionConsumoPreferente: anterior.evaluacionConsumoPreferente,
+        cantidadInicial: r.cantidad, cantidadActual: r.cantidad, cantidadConsumida: 0, cantidadRetirada: 0,
+        unidad: anterior.unidad, almacenId: anterior.almacenId, zonaId: anterior.zonaId, ubicacion: anterior.ubicacion, temperatura: anterior.temperatura,
+        observaciones: `Trasladado desde ${anterior.numeroLote} (${anterior.establecimientoId}). ${anterior.observaciones ?? ''}`.trim(),
+        costeUnitario: anterior.costeUnitario, documentoEntradaId: anterior.documentoEntradaId,
+        estado: anterior.estado === 'reservado' ? 'reservado' : 'disponible', estadoSanitario: anterior.estadoSanitario ?? 'apto',
+        createdAt: ahora, updatedAt: ahora };
+      const movOrigen = movimientoDe(loteOrigen, anterior.cantidadActual, 'transferencia', { motivo: r.motivo.trim(), usuarioId: r.responsable.trim(), subtipo: 'traslado', destino: destino.nombre, responsable: r.responsable.trim(), fecha: fechaMov, establecimientoDestinoId: destino.id, loteDestinoId: loteDestino.id });
+      const movDestino: Movimiento = { id: crypto.randomUUID(), empresaId: r.empresaId, establecimientoId: destino.id, materiaPrimaId: anterior.materiaPrimaId,
+        loteId: loteDestino.id, unidad: anterior.unidad, tipo: 'entrada', subtipo: 'traslado', cantidad: r.cantidad, cantidadAnterior: 0, cantidadPosterior: r.cantidad,
+        motivo: `Traslado recibido desde ${anterior.numeroLote}. ${r.motivo.trim()}`, responsable: r.responsable.trim(), usuarioId: r.responsable.trim(),
+        destino: destino.nombre, establecimientoDestinoId: destino.id, loteDestinoId: loteOrigen.id,
+        costeUnitario: anterior.costeUnitario, costeTotal: anterior.costeUnitario === undefined ? undefined : r.cantidad * anterior.costeUnitario,
+        fecha: fechaMov, createdAt: ahora, updatedAt: ahora };
+      await Promise.all([store.put(loteOrigen), store.add(loteDestino), tx.objectStore('movimientos').add(movOrigen), tx.objectStore('movimientos').add(movDestino),
+        tx.objectStore('auditLog').add(auditoria(loteOrigen, movOrigen)), tx.objectStore('auditLog').add(auditoria(loteDestino, movDestino))]);
+      return { loteOrigen, loteDestino, movimientoOrigen: movOrigen, movimientoDestino: movDestino };
+    })();
+    const [resultado] = await Promise.all([tarea, tx.done]);
+    return resultado;
   }
 
   /** Cambia el estado sanitario de un lote (apto/bloqueado/retirado) registrando el motivo en el histórico. */

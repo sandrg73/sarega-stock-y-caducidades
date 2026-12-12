@@ -6,6 +6,8 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ESTADO_SANITARIO_LABEL, loteService } from '@/lib/services/loteService';
+import { DEFINICIONES_MOVIMIENTO, etiquetaMovimiento } from '@/lib/services/movimientoService';
+import type { SubtipoMovimiento } from '@/db/schema';
 import { crearUbicacion } from '@/lib/services/organizacionService';
 import { diasHasta, hoyCalendario } from '@/lib/fechasLote';
 import { motivoNoUtilizable } from '@/services/stockService';
@@ -39,6 +41,9 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar, onUbicaci
   const [cantidad, setCantidad] = useState('');
   const [estado, setEstado] = useState<'disponible' | 'reservado'>('disponible');
   const [accion, setAccion] = useState<'salida' | 'merma' | 'ajuste'>('salida');
+  const [subtipoMov, setSubtipoMov] = useState<SubtipoMovimiento>('consumo');
+  const [destinoMov, setDestinoMov] = useState('');
+  const [fechaMov, setFechaMov] = useState(() => { const d = new Date(); const pad = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; });
   const [estrategia, setEstrategia] = useState<'FEFO' | 'FIFO' | 'lote'>('FEFO');
   const [estadoSanitario, setEstadoSanitario] = useState<EstadoSanitarioLote>(lote?.estadoSanitario ?? 'apto');
   const [motivoSanitario, setMotivoSanitario] = useState('');
@@ -105,8 +110,8 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar, onUbicaci
           evaluacionConsumoPreferente: evaluarPreferente ? { resultado: resultadoEvaluacion, motivo: motivoEvaluacion.trim(), responsable: responsableEvaluacion.trim() } : undefined });
         onGuardar('Ficha de lote actualizada');
       } else if (lote) {
-        await loteService.movimiento(lote, accion, Number(cantidad), motivo, responsable, estrategia);
-        onGuardar('Movimiento registrado');
+        await loteService.movimiento(lote, accion, Number(cantidad), motivo, responsable, estrategia, { subtipo: subtipoMov, destino: destinoMov.trim() || undefined, fecha: fechaMov ? new Date(fechaMov).toISOString() : undefined });
+        onGuardar('Movimiento registrado. El stock se ha actualizado.');
       }
     } catch (e) { setError(e instanceof Error ? e.message : 'No se pudo guardar la operación.'); }
     finally { setGuardando(false); }
@@ -177,11 +182,14 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar, onUbicaci
         <label className="space-y-1 text-sm font-medium sm:col-span-2">Observaciones<Textarea className="rounded-xl" value={observaciones} onChange={e => setObservaciones(e.target.value)} /></label>
       </div>}
       {modo === 'movimiento' && <div className="grid gap-3 sm:grid-cols-2">
-        <label className="space-y-1 text-sm font-medium">Operación<select className={selector} value={accion} onChange={e => setAccion(e.target.value as typeof accion)}><option value="salida">Consumo</option><option value="merma">Retirada / merma</option><option value="ajuste">Ajuste de inventario</option></select></label>
+        <label className="space-y-1 text-sm font-medium">Tipo de movimiento<select className={selector} value={subtipoMov} onChange={e => { const s = e.target.value as SubtipoMovimiento; setSubtipoMov(s); setAccion(s === 'consumo' || s === 'venta' ? 'salida' : s === 'ajuste' ? 'ajuste' : 'merma'); if (s !== 'consumo' && s !== 'venta') setEstrategia('lote'); setDestinoMov(DEFINICIONES_MOVIMIENTO.find(d => d.subtipo === s)?.destinoSugerido ?? ''); }}>{DEFINICIONES_MOVIMIENTO.filter(d => d.subtipo !== 'traslado').map(d => <option key={d.subtipo} value={d.subtipo}>{d.etiqueta}{d.esPerdida ? ' · pérdida' : ''}</option>)}</select></label>
         {accion === 'salida' && <label className="space-y-1 text-sm font-medium">Selección del lote<select className={selector} value={estrategia} onChange={e => setEstrategia(e.target.value as typeof estrategia)}><option value="FEFO">FEFO · primero en vencer</option><option value="FIFO">FIFO · primero en entrar</option><option value="lote">Solo este lote</option></select></label>}
         <label className="space-y-1 text-sm font-medium">{accion === 'ajuste' ? 'Nueva existencia total' : 'Cantidad a descontar'} ({lote?.unidad})<Input className="rounded-xl" type="number" min="0" step="any" required value={cantidad} onChange={e => setCantidad(e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-medium">Fecha y hora<Input className="rounded-xl" type="datetime-local" required value={fechaMov} onChange={e => setFechaMov(e.target.value)} /></label>
         <label className="space-y-1 text-sm font-medium">Responsable<Input className="rounded-xl" required value={responsable} onChange={e => setResponsable(e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-medium">Destino<Input className="rounded-xl" value={destinoMov} onChange={e => setDestinoMov(e.target.value)} placeholder="Ej.: cliente, proveedor, gestor de residuos…" /></label>
         <label className="space-y-1 text-sm font-medium sm:col-span-2">Motivo<Textarea className="rounded-xl" required value={motivo} onChange={e => setMotivo(e.target.value)} /></label>
+        {DEFINICIONES_MOVIMIENTO.find(d => d.subtipo === subtipoMov)?.esPerdida && <p role="status" className="rounded-xl bg-red-50 p-3 text-sm text-red-900 sm:col-span-2">Este movimiento se contabiliza como <strong>pérdida económica</strong> y se valorará al coste unitario del lote{lote?.costeUnitario !== undefined ? ` (${new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(lote.costeUnitario)}/unidad)` : ''}.</p>}
         <p className="text-sm text-muted-foreground sm:col-span-2">{accion === 'salida' && estrategia !== 'lote' ? 'Se usan solo lotes aptos del mismo producto y establecimiento. Si no alcanza el stock, no se registra ningún consumo.' : `Existencia registrada de este lote: ${formato.format(lote?.cantidadActual ?? 0)} ${lote?.unidad ?? ''}.`}</p>
         {accion !== 'ajuste' && cantidad && Number(cantidad) > (lote?.cantidadActual ?? 0) && <p role="alert" className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive sm:col-span-2">La cantidad supera la existencia registrada ({formato.format(lote?.cantidadActual ?? 0)} {lote?.unidad}). No se permiten existencias negativas.</p>}
       </div>}
@@ -201,7 +209,7 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar, onUbicaci
         <p className="break-all text-xs text-muted-foreground">Identificador interno: {lote.id}</p>
         <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">{[['Inicial', formato.format(lote.cantidadInicial)], ['Existencia física', formato.format(lote.cantidadActual)], ['Consumo registrado', formato.format(lote.cantidadConsumida ?? (historial?.length ? Number(total('salida').replace(/\./g, '').replace(',', '.')) : 0))], ['Retirada registrada', formato.format(lote.cantidadRetirada ?? (historial?.length ? Number(total('merma').replace(/\./g, '').replace(',', '.')) : 0))]].map(([label, valor]) => <div key={label}><p className="text-muted-foreground">{label}</p><p className="font-semibold">{valor} {lote.unidad}</p></div>)}</div>
         <h3 className="font-semibold">Historial de movimientos</h3>
-        {errorHistorial ? <p role="alert" className="text-sm text-destructive">No se pudo cargar el historial.</p> : !historial ? <p className="text-sm">Cargando…</p> : !historial.length ? <p className="text-sm text-muted-foreground">No hay movimientos registrados para este lote. Las cantidades históricas no se deducen.</p> : <ul className="divide-y rounded-xl border bg-background">{historial.map(m => <li className="px-3 py-2 text-sm" key={m.id}><div className="flex flex-wrap justify-between gap-2"><strong>{({ entrada:'Entrada', salida:'Consumo', merma:'Retirada / merma', ajuste:'Ajuste', transferencia:'Transferencia', devolucion:'Devolución' })[m.tipo]} · {m.cantidad > 0 ? '+' : ''}{formato.format(m.cantidad)} {m.unidad}</strong><time className="text-muted-foreground">{new Date(m.createdAt).toLocaleString('es-ES')}</time></div><p className="break-words text-muted-foreground">{m.motivo}{m.usuarioId && ` · ${m.usuarioId}`} · {formato.format(m.cantidadAnterior)} → {formato.format(m.cantidadPosterior)}</p></li>)}</ul>}
+        {errorHistorial ? <p role="alert" className="text-sm text-destructive">No se pudo cargar el historial.</p> : !historial ? <p className="text-sm">Cargando…</p> : !historial.length ? <p className="text-sm text-muted-foreground">No hay movimientos registrados para este lote. Las cantidades históricas no se deducen.</p> : <ul className="divide-y rounded-xl border bg-background">{historial.map(m => <li className="px-3 py-2 text-sm" key={m.id}><div className="flex flex-wrap justify-between gap-2"><strong>{etiquetaMovimiento(m)} · {m.cantidad > 0 ? '+' : ''}{formato.format(m.cantidad)} {m.unidad}</strong><time className="text-muted-foreground">{new Date(m.fecha ?? m.createdAt).toLocaleString('es-ES')}</time></div><p className="break-words text-muted-foreground">{m.motivo}{(m.responsable ?? m.usuarioId) && ` · ${m.responsable ?? m.usuarioId}`}{m.destino && ` · Destino: ${m.destino}`} · {formato.format(m.cantidadAnterior)} → {formato.format(m.cantidadPosterior)}</p></li>)}</ul>}
       </section>}
       {error && <p role="alert" className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
       <DialogFooter className="gap-2"><Button type="button" variant="outline" className="rounded-xl" onClick={onCerrar} disabled={guardando || creandoUbicacion}>Cerrar</Button><Button className="rounded-xl" type="submit" disabled={guardando || !!editorUbicacion}>{guardando ? 'Guardando…' : modo === 'movimiento' ? 'Registrar movimiento' : 'Guardar lote'}</Button></DialogFooter>

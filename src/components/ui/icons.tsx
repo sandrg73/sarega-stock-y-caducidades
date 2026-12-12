@@ -74,6 +74,7 @@ import {
   TrendingDown,
   Settings2,
   SlidersHorizontal,
+  ArrowRightLeft,
 } from 'lucide-react';
 
 export {
@@ -152,4 +153,5 @@ export {
   TrendingDown,
   Settings2,
   SlidersHorizontal,
+  ArrowRightLeft,
 };

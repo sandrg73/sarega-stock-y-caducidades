@@ -73,15 +73,19 @@ export class LoteService {
     return (await db.getAllFromIndex('movimientos', 'by-lote', id)).filter(m => incluye(m) && m.establecimientoId === lote.establecimientoId && !m.deletedAt).sort((a,b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  async movimiento(lote: Lote, accion: 'salida' | 'merma' | 'ajuste', cantidad: number, motivo: string, responsable: string, estrategia: 'lote' | 'FIFO' | 'FEFO') {
+  async movimiento(lote: Lote, accion: 'salida' | 'merma' | 'ajuste', cantidad: number, motivo: string, responsable: string, estrategia: 'lote' | 'FIFO' | 'FEFO', opciones?: { subtipo?: 'consumo' | 'venta' | 'rotura' | 'merma' | 'retirada' | 'destruccion' | 'caducado' | 'devolucion_proveedor' | 'ajuste'; destino?: string; fecha?: string }) {
     const { empresaId, incluye } = await this.ambito();
     const vigente = await (await getDB()).get('lotes', lote.id);
     if (!vigente || vigente.deletedAt || !incluye(vigente) || vigente.establecimientoId !== lote.establecimientoId) throw new Error('No se encontró el lote en el ámbito actual.');
     if (!motivo.trim() || !responsable.trim()) throw new Error('Indica el motivo y el responsable del movimiento.');
+    const subtipo = opciones?.subtipo;
     if (accion === 'salida') return stockService.registrarConsumo({ empresaId, establecimientoId: vigente.establecimientoId, materiaPrimaId: vigente.materiaPrimaId, unidad: vigente.unidad,
-      loteId: estrategia === 'lote' ? vigente.id : undefined, estrategia: estrategia === 'lote' ? undefined : estrategia, cantidad, motivo: motivo.trim(), usuarioId: responsable.trim() });
-    const args = [empresaId, vigente.establecimientoId, vigente.id, cantidad, motivo, responsable.trim()] as const;
-    return accion === 'merma' ? stockService.registrarMerma(...args) : stockService.registrarAjuste(...args);
+      loteId: estrategia === 'lote' ? vigente.id : undefined, estrategia: estrategia === 'lote' ? undefined : estrategia, cantidad, motivo: motivo.trim(), usuarioId: responsable.trim(),
+      subtipo: subtipo === 'venta' ? 'venta' : 'consumo', destino: opciones?.destino, responsable: responsable.trim(), fecha: opciones?.fecha });
+    if (accion === 'ajuste') return stockService.registrarAjuste(empresaId, vigente.establecimientoId, vigente.id, cantidad, motivo.trim(), responsable.trim(), { destino: opciones?.destino, responsable: responsable.trim(), fecha: opciones?.fecha });
+    // Bajas: rotura, merma, retirada, destrucción, caducado o devolución a proveedor
+    const subtipoBaja = subtipo && subtipo !== 'consumo' && subtipo !== 'venta' && subtipo !== 'ajuste' ? subtipo : 'merma';
+    return stockService.registrarBaja({ empresaId, establecimientoId: vigente.establecimientoId, loteId: vigente.id, cantidad, subtipo: subtipoBaja, motivo: motivo.trim(), responsable: responsable.trim(), destino: opciones?.destino, fecha: opciones?.fecha });
   }
 
   async update(id: string, data: EdicionLote) {
