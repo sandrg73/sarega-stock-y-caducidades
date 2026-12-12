@@ -76,6 +76,7 @@ import {
   SlidersHorizontal,
   ArrowRightLeft,
   Link2,
+  ShieldAlert,
 } from 'lucide-react';
 
 export {
@@ -156,4 +157,5 @@ export {
   SlidersHorizontal,
   ArrowRightLeft,
   Link2,
+  ShieldAlert,
 };

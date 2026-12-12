@@ -11,8 +11,11 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { NUTRIENTES, normalizarNutricion, type Nutriente, type ValoracionNutricional } from '@/lib/nutricion';
+import { GRUPOS_ALERGENOS } from '@/lib/alergenos';
+import { AlergenoIcono } from '@/components/AlergenoIcono';
+import type { DeclaracionAlergeno, GrupoAlergeno } from '@/db/schema';
 
-export const ALERGENOS = ['Cereales con gluten', 'Crustáceos', 'Huevos', 'Pescado', 'Cacahuetes', 'Soja', 'Leche', 'Frutos de cáscara', 'Apio', 'Mostaza', 'Sésamo', 'Dióxido de azufre y sulfitos', 'Altramuces', 'Moluscos'];
+export const ALERGENOS = GRUPOS_ALERGENOS.map(g => g.nombre);
 const SELECT = 'h-10 w-full rounded-xl border border-input bg-background px-3 text-sm';
 
 function leerArchivo(archivo: File): Promise<ArchivoMateriaPrima> {
@@ -41,6 +44,7 @@ export function MateriaPrimaFicha({ materia, proveedores, onGuardar, onCerrar }:
     stockMinimo: materia?.stockMinimo, stockMaximo: materia?.stockMaximo, condicionesConservacion: materia?.condicionesConservacion,
     temperaturaConservacion: materia?.temperaturaConservacion, tipoFecha: materia?.tipoFecha, vidaUtilDias: materia?.vidaUtilDias,
     vidaUtilTrasAperturaDias: materia?.vidaUtilTrasAperturaDias, alergenos: materia?.alergenos, trazas: materia?.trazas,
+    declaracionesAlergenos: materia?.declaracionesAlergenos,
     fichaTecnica: materia?.fichaTecnica, fotografia: materia?.fotografia, notas: materia?.notas,
     proveedorPreferidoId: materia?.proveedorPreferidoId, proveedoresIds: materia ? proveedores.filter(p => suministra(p, materia)).map(p => p.id) : [],
   }));
@@ -93,7 +97,15 @@ export function MateriaPrimaFicha({ materia, proveedores, onGuardar, onCerrar }:
   const numeros = [ ['pesoNetoGramos', 'Peso neto (g)'], ['precioUnitario', 'Precio unitario (€)'], ['iva', 'IVA (%)'], ['stockMinimo', 'Stock mínimo'], ['stockMaximo', 'Stock máximo'] ] as const;
   const conservacion = [ ['temperaturaConservacion', 'Temperatura de conservación (°C)'], ['vidaUtilDias', 'Vida útil orientativa (días)'], ['vidaUtilTrasAperturaDias', 'Vida útil tras la apertura (días)'] ] as const;
   const asociados = form.proveedoresIds ?? [];
-  const grupos = [...new Set([...ALERGENOS, ...(form.alergenos ?? []), ...(form.trazas ?? [])])];
+  const estadoGrupo = (codigo: GrupoAlergeno): DeclaracionAlergeno['estado'] | '' => form.declaracionesAlergenos?.find(d => d.grupo === codigo)?.estado ?? '';
+  const fijarGrupo = (codigo: GrupoAlergeno, estado: DeclaracionAlergeno['estado'] | '') => {
+    setForm(prev => {
+      const anterior = (prev.declaracionesAlergenos ?? []).find(d => d.grupo === codigo);
+      const resto = (prev.declaracionesAlergenos ?? []).filter(d => d.grupo !== codigo);
+      const declaraciones = estado ? [...resto, { grupo: codigo, estado, fuente: anterior?.fuente, fecha: anterior?.fecha, responsable: anterior?.responsable }] : resto;
+      return { ...prev, declaracionesAlergenos: declaraciones };
+    });
+  };
   const foto = form.fotografia?.datos;
   const tipoFoto = foto?.startsWith('/9j/') ? 'jpeg' : foto?.startsWith('iVBORw0KGgo') ? 'png' : foto?.startsWith('UklGR') ? 'webp' : undefined;
 
@@ -133,7 +145,21 @@ export function MateriaPrimaFicha({ materia, proveedores, onGuardar, onCerrar }:
           <label className="space-y-1 text-sm font-medium">Tipo de fecha<select className={SELECT} value={form.tipoFecha ?? ''} onChange={e => set('tipoFecha', (e.target.value || undefined) as MateriaPrima['tipoFecha'])}><option value="">Sin declarar</option><option value="caducidad">Caducidad</option><option value="consumo_preferente">Consumo preferente</option></select></label>
           {conservacion.map(([k,label]) => <label className="space-y-1 text-sm font-medium" key={k}>{label}<Input className="rounded-xl" type="number" step={k === 'temperaturaConservacion' ? 'any' : 1} value={form[k] ?? ''} onChange={e => set(k,e.target.value === '' ? undefined : e.target.valueAsNumber)} /></label>)}
         </TabsContent>
-        <TabsContent value="alergenos" className="space-y-3"><p className="text-sm text-muted-foreground">«No declarado» no significa que el alérgeno esté ausente.</p><div className="grid gap-2 sm:grid-cols-2">{grupos.map(a => <label key={a} className="space-y-1 rounded-xl border p-3 text-sm font-medium">{a}<select className={SELECT} value={form.alergenos?.includes(a) ? 'presente' : form.trazas?.includes(a) ? 'traza' : ''} onChange={e => { const valor = e.target.value; setForm(prev => ({ ...prev, alergenos: [...(prev.alergenos ?? []).filter(i => i !== a), ...(valor === 'presente' ? [a] : [])], trazas: [...(prev.trazas ?? []).filter(i => i !== a), ...(valor === 'traza' ? [a] : [])] })); }}><option value="">No declarado</option><option value="presente">Presente</option><option value="traza">Posibles trazas</option></select></label>)}</div></TabsContent>
+        <TabsContent value="alergenos" className="space-y-3">
+          <p className="text-sm text-muted-foreground">«Sin declarar» no significa que el alérgeno esté ausente. La ausencia solo puede marcarse como <strong>ausencia documentada</strong> indicando la fuente (ficha técnica o declaración del proveedor).</p>
+          <div className="grid gap-2 sm:grid-cols-2">{GRUPOS_ALERGENOS.map(g => {
+            const estado = estadoGrupo(g.codigo);
+            const declaracion = form.declaracionesAlergenos?.find(d => d.grupo === g.codigo);
+            return <div key={g.codigo} className="space-y-2 rounded-xl border p-3">
+              <div className="flex items-center gap-2">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-900"><AlergenoIcono grupo={g.codigo} className="h-5 w-5" /></span>
+                <div className="min-w-0"><p className="text-sm font-medium">{g.nombre}</p><p className="truncate text-xs text-muted-foreground">{g.detalle}</p></div>
+              </div>
+              <label className="block space-y-1 text-sm font-medium">Estado<select className={SELECT} value={estado} onChange={e => fijarGrupo(g.codigo, (e.target.value || '') as DeclaracionAlergeno['estado'] | '')}><option value="">Sin declarar</option><option value="ingrediente">Presente como ingrediente</option><option value="trazas">Posibles trazas</option><option value="ausencia_documentada">Ausencia documentada</option></select></label>
+              {estado === 'ausencia_documentada' && <label className="block space-y-1 text-sm font-medium">Fuente documental *<Input className="rounded-xl" value={declaracion?.fuente ?? ''} onChange={e => setForm(prev => ({ ...prev, declaracionesAlergenos: (prev.declaracionesAlergenos ?? []).map(d => d.grupo === g.codigo ? { ...d, fuente: e.target.value } : d) }))} placeholder="Ej.: Ficha técnica del proveedor, rev. 2026-01" /></label>}
+            </div>;
+          })}</div>
+        </TabsContent>
         <TabsContent value="adjuntos" className="space-y-4">
           {([['fichaTecnica','Ficha técnica'],['fotografia','Fotografía']] as const).map(([k,label]) => <div key={k} className="space-y-2 rounded-xl border p-3"><label className="block space-y-1 text-sm font-medium">{label} · hasta 5 MB<Input className="rounded-xl" type="file" disabled={ocupado} accept={k === 'fotografia' ? 'image/jpeg,image/png,image/webp' : undefined} onChange={e => { void adjuntar(k,e.target.files?.[0]); e.target.value = ''; }} /></label>{form[k] && <div className="flex items-center gap-2 text-sm"><span className="min-w-0 flex-1 truncate">{form[k]?.nombre}</span><Button variant="ghost" type="button" size="icon" aria-label={`Descargar ${label}`} onClick={() => { try { descargar(form[k]!); } catch { setError('No se pudo abrir el archivo guardado.'); } }}><Download className="size-4" /></Button><Button variant="ghost" type="button" size="icon" aria-label={`Quitar ${label}`} onClick={() => set(k,undefined)}><X className="size-4" /></Button></div>}</div>)}
           {foto && tipoFoto && <img src={`data:image/${tipoFoto};base64,${foto}`} alt="Fotografía de la materia prima" className="max-h-40 rounded-xl border object-contain" />}

@@ -1,7 +1,9 @@
 import { getDB } from '../db/connection';
-import type { AuditLog, Elaboracion, EstadoSanitarioLote, IngredienteElaboracion, Lote, Movimiento, ProductoTerminado, SubtipoMovimiento } from '../db/schema';
+import type { AuditLog, Elaboracion, EstadoSanitarioLote, IngredienteElaboracion, Lote, MateriaPrima, Movimiento, ProductoTerminado, SubtipoMovimiento } from '../db/schema';
 import { diaCalendario, diasHasta } from '@/lib/fechasLote';
 import { ambitoInventario } from '@/lib/services/empresaHelper';
+import { mapaDesdeDeclaraciones, combinarMapas } from '@/lib/services/alergenoService';
+import { GRUPOS_ALERGENOS } from '@/lib/alergenos';
 import { ubicacionValida } from '@/lib/ubicacionLote';
 
 export interface ConsumoRequest {
@@ -375,10 +377,23 @@ export class StockService {
           restante = redondear(restante - cantidad);
         }
       }
+      // Herencia de alérgenos: el producto hereda ingrediente/trazas de sus materias primas.
+      // La ausencia solo se hereda si TODOS los ingredientes la declaran documentalmente.
+      const materiasIngrediente = new Map<string, MateriaPrima>();
+      for (const ing of ingredientes) {
+        if (!materiasIngrediente.has(ing.materiaPrimaId)) {
+          const mp = await tx.objectStore('materiasPrimas').get(ing.materiaPrimaId);
+          if (mp) materiasIngrediente.set(ing.materiaPrimaId, mp);
+        }
+      }
+      const mapaHeredado = combinarMapas([...materiasIngrediente.values()].map(mp => mapaDesdeDeclaraciones(mp.declaracionesAlergenos, mp)));
+      const declaracionesHeredadas = GRUPOS_ALERGENOS.filter(g => mapaHeredado[g.codigo] === 'ingrediente' || mapaHeredado[g.codigo] === 'trazas')
+        .map(g => ({ grupo: g.codigo, estado: mapaHeredado[g.codigo] as 'ingrediente' | 'trazas', fuente: 'Herencia de elaboración', fecha: ahora.slice(0, 10), responsable: r.responsable.trim() }));
       const producto: ProductoTerminado = { id: productoId, empresaId: r.empresaId, establecimientoId: r.establecimientoId,
         nombre: r.nombreProducto.trim(), numeroLote: r.numeroLoteProducto.trim(), unidad: r.unidadProducto.trim(),
         cantidadInicial: r.cantidadProducida, cantidadActual: r.cantidadProducida,
         fechaElaboracion: ahora.slice(0, 10), fechaCaducidad: r.fechaCaducidadProducto, elaboracionId,
+        declaracionesAlergenos: declaracionesHeredadas.length ? declaracionesHeredadas : undefined,
         estado: 'disponible', observaciones: r.observaciones?.trim() || undefined, createdAt: ahora, updatedAt: ahora };
       const elaboracion: Elaboracion = { id: elaboracionId, empresaId: r.empresaId, establecimientoId: r.establecimientoId,
         productoTerminadoId: productoId, numeroLoteProducto: r.numeroLoteProducto.trim(), fecha: ahora,

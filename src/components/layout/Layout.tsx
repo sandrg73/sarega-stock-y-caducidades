@@ -19,7 +19,8 @@ import {
   ChevronLeft,
   ClipboardCheck,
   ArrowRightLeft,
-  Link2
+  Link2,
+  ShieldAlert
 } from '@/components/ui/icons';
 
 interface NavItem {
@@ -37,6 +38,7 @@ const navItems: NavItem[] = [
   { path: '/lotes', label: 'Lotes', icon: <Box className="h-5 w-5" /> },
   { path: '/movimientos', label: 'Movimientos de almacén', icon: <ArrowRightLeft className="h-5 w-5" /> },
   { path: '/trazabilidad', label: 'Trazabilidad sanitaria', icon: <Link2 className="h-5 w-5" /> },
+  { path: '/alergenos', label: 'Control de alérgenos', icon: <ShieldAlert className="h-5 w-5" /> },
   { path: '/alertas', label: 'Alertas', icon: <AlertTriangle className="h-5 w-5" /> },
   { path: '/empresas', label: 'Empresas y establecimientos', icon: <Building2 className="h-5 w-5" /> },
   { path: '/seguridad', label: 'Copias de respaldo', icon: <Database className="h-5 w-5" /> },

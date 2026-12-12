@@ -3,6 +3,7 @@ import { materiasPrimasRepository, proveedoresRepository } from '@/db/repositori
 import type { MateriaPrima, Proveedor } from '@/db/schema';
 import { normalizarNutricion } from '@/lib/nutricion';
 import { getCurrentEmpresaId } from './empresaHelper';
+import { normalizarDeclaraciones, sincronizarLegado } from './alergenoService';
 
 export type DatosMateriaPrima = Omit<MateriaPrima, 'id' | 'empresaId' | 'codigo' | 'createdAt' | 'updatedAt' | 'deletedAt'> & { proveedoresIds?: string[] };
 
@@ -61,6 +62,10 @@ export class MateriaPrimaService {
     if ([campos.vidaUtilDias, campos.vidaUtilTrasAperturaDias].some(n => n !== undefined && !Number.isInteger(n))) throw new Error('Indica la vida útil en días enteros.');
     if (campos.stockMaximo !== undefined && (campos.stockMinimo ?? 0) > campos.stockMaximo) throw new Error('El stock máximo no puede ser inferior al mínimo.');
     if (campos.alergenos?.some(a => campos.trazas?.includes(a))) throw new Error('Un alérgeno presente como ingrediente no puede figurar también como traza.');
+    if (campos.declaracionesAlergenos) {
+      campos.declaracionesAlergenos = normalizarDeclaraciones(campos.declaracionesAlergenos);
+      Object.assign(campos, sincronizarLegado(campos.declaracionesAlergenos));
+    }
 
     const empresaId = await this.getEmpresaId();
     const db = await getDB();

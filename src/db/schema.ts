@@ -79,11 +79,42 @@ export interface Proveedor extends BaseEntity {
   adjuntos?: AdjuntoProveedor[];
   homologacion?: HomologacionProveedor;
   incidencias?: IncidenciaProveedor[];
+  declaracionesAlergenos?: DeclaracionAlergeno[]; // declaración del proveedor (ficha técnica / declaración de alérgenos)
 }
 
 export interface ArchivoMateriaPrima {
   nombre: string;
   datos: string;
+}
+
+/** Los 14 grupos de alérgenos de declaración obligatoria (Reglamento (UE) 1169/2011, Anexo II). */
+export type GrupoAlergeno =
+  | 'gluten'
+  | 'crustaceos'
+  | 'huevos'
+  | 'pescado'
+  | 'cacahuetes'
+  | 'soja'
+  | 'leche'
+  | 'frutos_cascara'
+  | 'apio'
+  | 'mostaza'
+  | 'sesamo'
+  | 'sulfitos'
+  | 'altramuces'
+  | 'moluscos';
+
+/** Estado de declaración de un grupo de alérgenos. `sin_declarar` nunca equivale a ausencia. */
+export type EstadoAlergeno = 'ingrediente' | 'trazas' | 'ausencia_documentada' | 'sin_declarar';
+
+/** Declaración documental de un grupo de alérgenos (fuente, fecha y responsable). */
+export interface DeclaracionAlergeno {
+  grupo: GrupoAlergeno;
+  estado: Exclude<EstadoAlergeno, 'sin_declarar'>;
+  fuente?: string; // documento/ficha técnica que lo respalda
+  fecha?: string; // ISO date de la declaración
+  responsable?: string;
+  notas?: string;
 }
 
 export interface MateriaPrima extends BaseEntity {
@@ -104,8 +135,9 @@ export interface MateriaPrima extends BaseEntity {
   tipoFecha?: 'caducidad' | 'consumo_preferente';
   vidaUtilDias?: number;
   vidaUtilTrasAperturaDias?: number;
-  alergenos?: string[];
-  trazas?: string[];
+  alergenos?: string[]; // legado: nombres de grupo presentes como ingrediente
+  trazas?: string[]; // legado: nombres de grupo con posibles trazas
+  declaracionesAlergenos?: DeclaracionAlergeno[]; // declaración vigente (ingrediente/trazas/ausencia documentada)
   nutricion?: ValoracionNutricional;
   fichaTecnica?: ArchivoMateriaPrima;
   fotografia?: ArchivoMateriaPrima;
@@ -208,6 +240,7 @@ export interface ProductoTerminado extends BaseEntity {
   fechaCaducidad?: string; // ISO date
   elaboracionId?: string; // elaboración que lo generó
   cliente?: string; // destino habitual / último cliente conocido
+  declaracionesAlergenos?: DeclaracionAlergeno[]; // alérgenos heredados de la elaboración (ingredientes/trazas)
   estado: 'disponible' | 'vendido' | 'retirado';
   observaciones?: string;
 }

@@ -5,6 +5,7 @@ export * from './loteService';
 export * from './entradaService';
 export * from './movimientoService';
 export * from './trazabilidadService';
+export * from './alergenoService';
 export * from './dashboardService';
 export * from './alertaService';
 export * from './initializeData';
