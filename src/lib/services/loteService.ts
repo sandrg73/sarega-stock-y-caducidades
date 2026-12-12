@@ -1,6 +1,6 @@
 import { getDB } from '@/db/connection';
 import { lotesRepository, materiasPrimasRepository, proveedoresRepository } from '@/db/repositories';
-import type { Lote } from '@/db/schema';
+import type { EstadoSanitarioLote, Lote } from '@/db/schema';
 import { diaCalendario, diasHasta } from '@/lib/fechasLote';
 import { loteUtilizable, stockService } from '@/services/stockService';
 import type { EntradaRequest } from '@/services/stockService';
@@ -8,7 +8,13 @@ import { ambitoInventario } from './empresaHelper';
 import { conUbicacionVisible, ubicacionValida } from '@/lib/ubicacionLote';
 
 type AltaLote = Omit<EntradaRequest, 'empresaId'>;
-export type EdicionLote = Pick<Lote, 'numeroLote' | 'ubicacion' | 'almacenId' | 'zonaId' | 'observaciones' | 'temperatura'>;
+export type EdicionLote = Pick<Lote, 'numeroLote' | 'ubicacion' | 'almacenId' | 'zonaId' | 'observaciones' | 'temperatura'> & { estadoSanitario?: EstadoSanitarioLote; motivoEstadoSanitario?: string; responsable?: string };
+
+export const ESTADO_SANITARIO_LABEL: Record<EstadoSanitarioLote, string> = {
+  apto: 'Apto',
+  bloqueado: 'Bloqueado',
+  retirado: 'Retirado',
+};
 
 export class LoteService {
   private async ambito() {
@@ -25,7 +31,27 @@ export class LoteService {
     ]);
     const porNombre = <T extends { nombre: string }>(lista: T[]) => [...lista].sort((a,b) => a.nombre.localeCompare(b.nombre, 'es'));
     const sedes = new Map(establecimientos.map(s => [s.id, s]));
-    return { lotes: lotes.filter(l => !l.deletedAt && incluye(l)).map(l => conUbicacionVisible(l, sedes.get(l.establecimientoId))), materias: porNombre(materias), proveedores: porNombre(proveedores), establecimientos };
+    const visibles = lotes.filter(l => !l.deletedAt && incluye(l));
+    // Relleno perezoso de contadores para lotes creados antes de esta versión
+    const sinContadores = visibles.filter(l => l.cantidadConsumida === undefined || l.cantidadRetirada === undefined);
+    if (sinContadores.length) {
+      const db = await getDB();
+      const todos = await db.getAllFromIndex('movimientos', 'by-empresa', empresaId);
+      const porLote = new Map<string, { consumida: number; retirada: number }>();
+      for (const m of todos) {
+        if (m.deletedAt) continue;
+        const acc = porLote.get(m.loteId) ?? { consumida: 0, retirada: 0 };
+        if (m.tipo === 'salida') acc.consumida += Math.abs(m.cantidad);
+        if (m.tipo === 'merma') acc.retirada += Math.abs(m.cantidad);
+        porLote.set(m.loteId, acc);
+      }
+      for (const l of sinContadores) {
+        const acc = porLote.get(l.id);
+        if (l.cantidadConsumida === undefined) l.cantidadConsumida = acc?.consumida ?? 0;
+        if (l.cantidadRetirada === undefined) l.cantidadRetirada = acc?.retirada ?? 0;
+      }
+    }
+    return { lotes: visibles.map(l => conUbicacionVisible(l, sedes.get(l.establecimientoId))), materias: porNombre(materias), proveedores: porNombre(proveedores), establecimientos };
   }
 
   async create(data: AltaLote) {
@@ -70,6 +96,12 @@ export class LoteService {
     const lote: Lote = { ...anterior, ubicacion, almacenId, zonaId, observaciones, temperatura, numeroLote: data.numeroLote.trim(), updatedAt: ahora };
     const cambios = Object.fromEntries((['numeroLote','ubicacion','almacenId','zonaId','observaciones','temperatura'] as const).filter(k => lote[k] !== anterior[k]).map(k => [k, { anterior: anterior[k], posterior: lote[k] }]));
     await Promise.all([store.put(lote), tx.objectStore('auditLog').add({ id: crypto.randomUUID(), empresaId, establecimientoId: lote.establecimientoId, entidad: 'lote', entidadId: id, accion: 'update', cambios, createdAt: ahora, updatedAt: ahora }), tx.done]);
+    // Cambio de estado sanitario: se registra como movimiento en el histórico
+    const sanitarioActual = anterior.estadoSanitario ?? 'apto';
+    if (data.estadoSanitario && data.estadoSanitario !== sanitarioActual) {
+      if (!data.motivoEstadoSanitario?.trim()) throw new Error('Indica el motivo del cambio de estado sanitario.');
+      await stockService.cambiarEstadoSanitario(empresaId, anterior.establecimientoId, id, data.estadoSanitario, data.motivoEstadoSanitario, data.responsable?.trim() || undefined);
+    }
     return lote;
   }
 
@@ -87,6 +119,8 @@ export class LoteService {
 }
 
 export function estadoLote(lote: Lote) {
+  if ((lote.estadoSanitario ?? 'apto') === 'retirado') return { texto: 'Retirado', color: 'bg-red-100 text-red-800' };
+  if ((lote.estadoSanitario ?? 'apto') === 'bloqueado') return { texto: 'Bloqueado', color: 'bg-muted text-muted-foreground' };
   if (lote.cantidadActual === 0) return { texto: lote.estado === 'merma' ? 'Retirado' : 'Agotado', color: 'bg-muted text-muted-foreground' };
   const dias = diasHasta(lote.fechaCaducidad);
   if (!Number.isFinite(diaCalendario(lote.fechaCaducidad))) return { texto: 'Fecha no válida', color: 'bg-red-100 text-red-800' };

@@ -1,5 +1,5 @@
 import { getDB } from '../db/connection';
-import type { AuditLog, Lote, Movimiento } from '../db/schema';
+import type { AuditLog, EstadoSanitarioLote, Lote, Movimiento } from '../db/schema';
 import { diaCalendario, diasHasta } from '@/lib/fechasLote';
 import { ambitoInventario } from '@/lib/services/empresaHelper';
 import { ubicacionValida } from '@/lib/ubicacionLote';
@@ -21,7 +21,7 @@ export interface EntradaResult { lote: Lote; movimiento: Movimiento }
 const redondear = (n: number) => Number(n.toFixed(9));
 function cantidadValida(n: number) { return Number.isFinite(n) && Math.abs(n) <= 1e6 && redondear(n) === n; }
 export function loteUtilizable(lote: Lote) {
-  return !lote.deletedAt && (lote.estado === 'disponible' || String(lote.estado) === 'alerta') && lote.cantidadActual > 0 && diasHasta(lote.fechaCaducidad) >= 0;
+  return !lote.deletedAt && (lote.estado === 'disponible' || String(lote.estado) === 'alerta') && lote.cantidadActual > 0 && diasHasta(lote.fechaCaducidad) >= 0 && (lote.estadoSanitario ?? 'apto') === 'apto';
 }
 
 function movimientoDe(lote: Lote, anterior: number, tipo: Movimiento['tipo'], datos: Pick<ConsumoRequest, 'motivo' | 'usuarioId' | 'referencia' | 'documentoId'>): Movimiento {
@@ -69,8 +69,9 @@ export class StockService {
       const lote: Lote = { id: crypto.randomUUID(), empresaId: r.empresaId, establecimientoId: r.establecimientoId,
         materiaPrimaId: producto.id, proveedorId: proveedor?.id, numeroLote: r.numeroLote.trim(), tipoFecha,
         fechaEntrada: r.fechaEntrada, fechaCaducidad: r.fechaCaducidad, cantidadInicial: r.cantidad, cantidadActual: r.cantidad,
+        cantidadConsumida: 0, cantidadRetirada: 0,
         unidad: producto.unidad, almacenId: r.almacenId, zonaId: r.zonaId, ubicacion: r.ubicacion, temperatura: r.temperatura, observaciones: r.observaciones, costeUnitario: r.costeUnitario,
-        documentoEntradaId: r.documentoEntradaId, estado: diasHasta(r.fechaCaducidad) < 0 && tipoFecha === 'caducidad' ? 'caducado' : r.estado ?? 'disponible', createdAt: ahora, updatedAt: ahora };
+        documentoEntradaId: r.documentoEntradaId, estado: diasHasta(r.fechaCaducidad) < 0 && tipoFecha === 'caducidad' ? 'caducado' : r.estado ?? 'disponible', estadoSanitario: 'apto', createdAt: ahora, updatedAt: ahora };
       const movimiento = movimientoDe(lote, 0, 'entrada', { motivo: r.motivo || 'Alta de lote', referencia: r.referencia, usuarioId: r.usuarioId, documentoId: r.documentoEntradaId });
       await Promise.all([tx.objectStore('lotes').add(lote), tx.objectStore('movimientos').add(movimiento), tx.objectStore('auditLog').add(auditoria(lote, movimiento))]);
       return { lote, movimiento };
@@ -103,7 +104,7 @@ export class StockService {
         if (restante <= 0) break;
         const cantidad = Math.min(restante, anterior.cantidadActual);
         const cantidadActual = redondear(anterior.cantidadActual - cantidad);
-        const lote: Lote = { ...anterior, cantidadActual, estado: cantidadActual === 0 ? 'consumido' : 'disponible', updatedAt: new Date().toISOString() };
+        const lote: Lote = { ...anterior, cantidadActual, cantidadConsumida: redondear((anterior.cantidadConsumida ?? 0) + cantidad), estado: cantidadActual === 0 ? 'consumido' : 'disponible', updatedAt: new Date().toISOString() };
         const mov = movimientoDe(lote, anterior.cantidadActual, 'salida', { motivo: r.motivo || 'Consumo', usuarioId: r.usuarioId, referencia: r.referencia, documentoId: r.documentoId });
         await Promise.all([store.put(lote), tx.objectStore('movimientos').add(mov), tx.objectStore('auditLog').add(auditoria(lote, mov))]);
         restante = redondear(restante - cantidad);
@@ -128,7 +129,11 @@ export class StockService {
       if (cantidadActual < 0) throw new Error('La retirada supera la cantidad registrada.');
       if (cantidadActual === anterior.cantidadActual) throw new Error('La cantidad no ha cambiado.');
       if (cantidadActual > anterior.cantidadActual && !loteUtilizable(anterior)) throw new Error('No se puede aumentar el stock de un lote bloqueado, vencido o agotado.');
-      const lote: Lote = { ...anterior, cantidadActual, updatedAt: new Date().toISOString(), estado: cantidadActual === 0 ? tipo === 'merma' ? 'merma' : 'consumido' : anterior.estado };
+      const delta = redondear(cantidadActual - anterior.cantidadActual);
+      const lote: Lote = { ...anterior, cantidadActual, updatedAt: new Date().toISOString(),
+        cantidadRetirada: tipo === 'merma' ? redondear((anterior.cantidadRetirada ?? 0) + cantidad) : anterior.cantidadRetirada,
+        cantidadConsumida: tipo === 'ajuste' && delta < 0 ? redondear(Math.max(0, (anterior.cantidadConsumida ?? 0) + delta)) : anterior.cantidadConsumida,
+        estado: cantidadActual === 0 ? tipo === 'merma' ? 'merma' : 'consumido' : anterior.estado };
       const movimiento = movimientoDe(lote, anterior.cantidadActual, tipo, { motivo: motivo.trim(), usuarioId });
       await Promise.all([store.put(lote), tx.objectStore('movimientos').add(movimiento), tx.objectStore('auditLog').add(auditoria(lote, movimiento))]);
       return { lote, movimiento };
@@ -142,6 +147,33 @@ export class StockService {
   }
   registrarAjuste(empresaId: string, establecimientoId: string, id: string, cantidad: number, motivo: string, usuarioId?: string) {
     return this.cambiar(empresaId, establecimientoId, id, cantidad, motivo, 'ajuste', usuarioId);
+  }
+
+  /** Cambia el estado sanitario de un lote (apto/bloqueado/retirado) registrando el motivo en el histórico. */
+  async cambiarEstadoSanitario(empresaId: string, establecimientoId: string, id: string, nuevoEstado: EstadoSanitarioLote, motivo: string, usuarioId?: string): Promise<Lote> {
+    if (!motivo.trim()) throw new Error('Indica el motivo del cambio de estado sanitario.');
+    await comprobarAmbito(empresaId, establecimientoId);
+    const db = await getDB();
+    const tx = db.transaction(['lotes', 'movimientos', 'auditLog'] as const, 'readwrite');
+    const store = tx.objectStore('lotes');
+    const tarea = (async () => {
+      const anterior = await store.get(id);
+      if (!anterior || anterior.deletedAt || anterior.empresaId !== empresaId || anterior.establecimientoId !== establecimientoId) throw new Error('No se encontró el lote en este establecimiento.');
+      const estadoAnterior = anterior.estadoSanitario ?? 'apto';
+      if (estadoAnterior === nuevoEstado) throw new Error('El lote ya está en ese estado sanitario.');
+      const ahora = new Date().toISOString();
+      const lote: Lote = { ...anterior, estadoSanitario: nuevoEstado, updatedAt: ahora,
+        estado: nuevoEstado === 'retirado' ? 'merma' : nuevoEstado === 'bloqueado' ? 'reservado' : anterior.estado === 'reservado' || anterior.estado === 'merma' ? 'disponible' : anterior.estado };
+      const movimiento: Movimiento = { id: crypto.randomUUID(), empresaId, establecimientoId, materiaPrimaId: lote.materiaPrimaId, loteId: lote.id,
+        tipo: 'ajuste', cantidad: 0, cantidadAnterior: anterior.cantidadActual, cantidadPosterior: lote.cantidadActual, unidad: lote.unidad,
+        motivo: `Estado sanitario: ${estadoAnterior} → ${nuevoEstado}. ${motivo.trim()}`, usuarioId, createdAt: ahora, updatedAt: ahora };
+      const auditoria: AuditLog = { id: crypto.randomUUID(), empresaId, establecimientoId, entidad: 'lote', entidadId: lote.id, accion: 'update', usuarioId,
+        createdAt: ahora, updatedAt: ahora, cambios: { estadoSanitario: { anterior: estadoAnterior, posterior: nuevoEstado }, motivo: { anterior: null, posterior: motivo.trim() } } };
+      await Promise.all([store.put(lote), tx.objectStore('movimientos').add(movimiento), tx.objectStore('auditLog').add(auditoria)]);
+      return lote;
+    })();
+    const [resultado] = await Promise.all([tarea, tx.done]);
+    return resultado;
   }
   async getStockPorLote(materiaPrimaId: string, establecimientoId?: string) {
     const { empresa, incluye } = await ambitoInventario();

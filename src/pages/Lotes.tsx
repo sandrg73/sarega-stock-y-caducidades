@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { LoteFicha } from '@/components/LoteFicha';
 import type { ModoLote } from '@/components/LoteFicha';
 import { exportToCSV } from '@/lib/services/csvExport';
-import { estadoLote, loteService } from '@/lib/services/loteService';
+import { ESTADO_SANITARIO_LABEL, estadoLote, loteService } from '@/lib/services/loteService';
 import { loteUtilizable } from '@/services/stockService';
 import { useToast } from '@/components/ui/use-toast';
 import { useFichaEnlazada } from '@/hooks/useFichaEnlazada';
@@ -61,7 +61,7 @@ export default function Lotes() {
     catch (e) { toast({ title: 'No se pudo archivar', description: e instanceof Error ? e.message : undefined, variant: 'destructive' }); }
   }
   function exportar() {
-    exportToCSV(visibles.map(f => ({ Identificador: f.lote.id, Lote: textoCSV(f.lote.numeroLote), Producto: textoCSV(f.producto), Proveedor: textoCSV(f.proveedor), Establecimiento: textoCSV(f.centro), Ubicación: textoCSV(f.lote.ubicacionVisible), Entrada: f.lote.fechaEntrada, Vencimiento: f.lote.fechaCaducidad, 'Tipo de fecha': tipoFecha(f.lote), Inicial: f.lote.cantidadInicial, Existencia: f.lote.cantidadActual, Disponible: f.disponible, Unidad: textoCSV(f.lote.unidad), Estado: f.estado.texto, Observaciones: textoCSV(f.lote.observaciones ?? '') })), 'lotes');
+    exportToCSV(visibles.map(f => ({ Identificador: f.lote.id, Lote: textoCSV(f.lote.numeroLote), Producto: textoCSV(f.producto), Proveedor: textoCSV(f.proveedor), Establecimiento: textoCSV(f.centro), Ubicación: textoCSV(f.lote.ubicacionVisible), Entrada: f.lote.fechaEntrada, Vencimiento: f.lote.fechaCaducidad, 'Tipo de fecha': tipoFecha(f.lote), Inicial: f.lote.cantidadInicial, Existencia: f.lote.cantidadActual, Disponible: f.disponible, Consumida: f.lote.cantidadConsumida ?? 0, Retirada: f.lote.cantidadRetirada ?? 0, Unidad: textoCSV(f.lote.unidad), 'Estado sanitario': ESTADO_SANITARIO_LABEL[f.lote.estadoSanitario ?? 'apto'], Estado: f.estado.texto, Observaciones: textoCSV(f.lote.observaciones ?? '') })), 'lotes');
   }
 
   return <div className="space-y-5">
@@ -83,8 +83,8 @@ export default function Lotes() {
           <TableCell className="min-w-36"><button type="button" className="text-left font-semibold hover:text-primary hover:underline" onClick={() => setDialogo({ modo: 'ficha', lote: f.lote })}>{f.lote.numeroLote}</button><p className="text-xs text-muted-foreground">{f.producto}</p></TableCell>
           <TableCell className="min-w-36"><p>{f.proveedor}</p><p className="text-xs text-muted-foreground">{f.centro}{f.lote.ubicacionVisible && ` · ${f.lote.ubicacionVisible}`}</p></TableCell>
           <TableCell className="whitespace-nowrap"><p>{fecha(f.lote.fechaCaducidad)} <span className="text-xs text-muted-foreground">{tipoFecha(f.lote)}</span></p><p className="text-xs text-muted-foreground">Entrada: {fecha(f.lote.fechaEntrada)}</p></TableCell>
-          <TableCell className="whitespace-nowrap tabular-nums"><p className="font-semibold">{numero.format(f.disponible)} {f.lote.unidad} disponibles</p><p className="text-xs text-muted-foreground">{numero.format(f.lote.cantidadActual)} en almacén · {numero.format(f.lote.cantidadInicial)} iniciales</p></TableCell>
-          <TableCell><span className={`inline-block whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${f.estado.color}`}>{f.estado.texto}</span></TableCell>
+          <TableCell className="whitespace-nowrap tabular-nums"><p className="font-semibold">{numero.format(f.disponible)} {f.lote.unidad} disponibles</p><p className="text-xs text-muted-foreground">{numero.format(f.lote.cantidadActual)} en almacén · {numero.format(f.lote.cantidadInicial)} iniciales · {numero.format(f.lote.cantidadConsumida ?? 0)} consumidas · {numero.format(f.lote.cantidadRetirada ?? 0)} retiradas</p></TableCell>
+          <TableCell><span className={`inline-block whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${f.estado.color}`}>{f.estado.texto}</span><p className="mt-1 text-xs text-muted-foreground">Sanitario: {ESTADO_SANITARIO_LABEL[f.lote.estadoSanitario ?? 'apto']}</p></TableCell>
           <TableCell><div className="flex gap-1"><Button variant="ghost" size="icon" aria-label={`Ficha e historial del lote ${f.lote.numeroLote}`} onClick={() => setDialogo({ modo: 'ficha', lote: f.lote })}><History className="size-4" /></Button><Button variant="ghost" size="icon" aria-label={`Registrar movimiento del lote ${f.lote.numeroLote}`} onClick={() => setDialogo({ modo: 'movimiento', lote: f.lote })}><SlidersHorizontal className="size-4" /></Button>{f.lote.cantidadActual === 0 && <Button variant="ghost" size="icon" aria-label={`Archivar lote ${f.lote.numeroLote}`} onClick={() => void archivar(f.lote)}><Archive className="size-4" /></Button>}</div></TableCell>
         </TableRow>)}</TableBody>
       </Table>}

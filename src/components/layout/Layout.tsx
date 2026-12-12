@@ -16,7 +16,8 @@ import {
   Database,
   Menu,
   X,
-  ChevronLeft
+  ChevronLeft,
+  ClipboardCheck
 } from '@/components/ui/icons';
 
 interface NavItem {
@@ -30,6 +31,7 @@ const navItems: NavItem[] = [
   { path: '/', label: 'Panel', icon: <LayoutDashboard className="h-5 w-5" /> },
   { path: '/proveedores', label: 'Proveedores', icon: <Truck className="h-5 w-5" /> },
   { path: '/materias-primas', label: 'Materias Primas', icon: <Package className="h-5 w-5" /> },
+  { path: '/entradas', label: 'Entradas de mercancías', icon: <ClipboardCheck className="h-5 w-5" /> },
   { path: '/lotes', label: 'Lotes', icon: <Box className="h-5 w-5" /> },
   { path: '/alertas', label: 'Alertas', icon: <AlertTriangle className="h-5 w-5" /> },
   { path: '/empresas', label: 'Empresas y establecimientos', icon: <Building2 className="h-5 w-5" /> },

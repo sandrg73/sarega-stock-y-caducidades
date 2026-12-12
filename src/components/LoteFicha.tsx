@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { Establecimiento, Lote, Movimiento } from '@/db/schema';
+import type { EstadoSanitarioLote, Establecimiento, Lote, Movimiento } from '@/db/schema';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { loteService } from '@/lib/services/loteService';
+import { ESTADO_SANITARIO_LABEL, loteService } from '@/lib/services/loteService';
 import { crearUbicacion } from '@/lib/services/organizacionService';
 import { hoyCalendario } from '@/lib/fechasLote';
 
@@ -39,6 +39,8 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar, onUbicaci
   const [estado, setEstado] = useState<'disponible' | 'reservado'>('disponible');
   const [accion, setAccion] = useState<'salida' | 'merma' | 'ajuste'>('salida');
   const [estrategia, setEstrategia] = useState<'FEFO' | 'FIFO' | 'lote'>('FEFO');
+  const [estadoSanitario, setEstadoSanitario] = useState<EstadoSanitarioLote>(lote?.estadoSanitario ?? 'apto');
+  const [motivoSanitario, setMotivoSanitario] = useState('');
   const [motivo, setMotivo] = useState('');
   const [responsable, setResponsable] = useState('');
   const [historial, setHistorial] = useState<Movimiento[]>();
@@ -88,7 +90,9 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar, onUbicaci
           fechaCaducidad: vencimiento, tipoFecha, cantidad: Number(cantidad), costeUnitario: coste === '' ? undefined : Number(coste), estado, usuarioId: responsable.trim() });
         onGuardar('Lote y entrada registrados');
       } else if (lote && modo === 'ficha') {
-        await loteService.update(lote.id, campos);
+        const sanitarioCambia = estadoSanitario !== (lote.estadoSanitario ?? 'apto');
+        if (sanitarioCambia && !motivoSanitario.trim()) throw new Error('Indica el motivo del cambio de estado sanitario.');
+        await loteService.update(lote.id, { ...campos, estadoSanitario, motivoEstadoSanitario: sanitarioCambia ? motivoSanitario.trim() : undefined, responsable: responsable.trim() || undefined });
         onGuardar('Ficha de lote actualizada');
       } else if (lote) {
         await loteService.movimiento(lote, accion, Number(cantidad), motivo, responsable, estrategia);
@@ -120,6 +124,11 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar, onUbicaci
       {modo !== 'movimiento' && <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-sm font-medium">Número de lote del proveedor<Input className="rounded-xl" required value={numeroLote} onChange={e => setNumeroLote(e.target.value)} /></label>
         <label className="space-y-1 text-sm font-medium">Temperatura (°C)<Input className="rounded-xl" type="number" step="any" value={temperatura} onChange={e => setTemperatura(e.target.value)} /></label>
+        {modo === 'ficha' && <>
+          <label className="space-y-1 text-sm font-medium">Estado sanitario<select className={selector} value={estadoSanitario} onChange={e => setEstadoSanitario(e.target.value as EstadoSanitarioLote)}>{(Object.keys(ESTADO_SANITARIO_LABEL) as EstadoSanitarioLote[]).map(k => <option key={k} value={k}>{ESTADO_SANITARIO_LABEL[k]}</option>)}</select></label>
+          {estadoSanitario !== (lote?.estadoSanitario ?? 'apto') && <label className="space-y-1 text-sm font-medium">Motivo del cambio sanitario<Input className="rounded-xl" required value={motivoSanitario} onChange={e => setMotivoSanitario(e.target.value)} placeholder="Ej.: envase deteriorado en revisión" /></label>}
+          <label className="space-y-1 text-sm font-medium">Responsable del cambio<Input className="rounded-xl" value={responsable} onChange={e => setResponsable(e.target.value)} placeholder="Nombre de quien registra el cambio" /></label>
+        </>}
         <fieldset className="grid gap-3 rounded-xl border bg-muted/25 p-3 sm:col-span-2 sm:grid-cols-2">
           <legend className="px-1 text-sm font-semibold">Ubicación {sede && `· ${sede.nombre}`}</legend>
           <label className="space-y-1 text-sm font-medium">Almacén<select className={selector} value={almacenId} disabled={!sede || (!almacenes.length && !almacenId) || !!editorUbicacion} onChange={e => { setAlmacenId(e.target.value); setZonaId(''); setAvisoUbicacion(''); }}>
@@ -159,10 +168,11 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar, onUbicaci
         <label className="space-y-1 text-sm font-medium">Responsable<Input className="rounded-xl" required value={responsable} onChange={e => setResponsable(e.target.value)} /></label>
         <label className="space-y-1 text-sm font-medium sm:col-span-2">Motivo<Textarea className="rounded-xl" required value={motivo} onChange={e => setMotivo(e.target.value)} /></label>
         <p className="text-sm text-muted-foreground sm:col-span-2">{accion === 'salida' && estrategia !== 'lote' ? 'Se usan solo lotes aptos del mismo producto y establecimiento. Si no alcanza el stock, no se registra ningún consumo.' : `Existencia registrada de este lote: ${formato.format(lote?.cantidadActual ?? 0)} ${lote?.unidad ?? ''}.`}</p>
+        {accion !== 'ajuste' && cantidad && Number(cantidad) > (lote?.cantidadActual ?? 0) && <p role="alert" className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive sm:col-span-2">La cantidad supera la existencia registrada ({formato.format(lote?.cantidadActual ?? 0)} {lote?.unidad}). No se permiten existencias negativas.</p>}
       </div>}
       {modo === 'ficha' && lote && <section className="space-y-3 rounded-xl border bg-muted/30 p-3">
         <p className="break-all text-xs text-muted-foreground">Identificador interno: {lote.id}</p>
-        <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">{[['Inicial', formato.format(lote.cantidadInicial)], ['Existencia física', formato.format(lote.cantidadActual)], ['Consumo registrado', historial?.length ? total('salida') : '—'], ['Retirada registrada', historial?.length ? total('merma') : '—']].map(([label, valor]) => <div key={label}><p className="text-muted-foreground">{label}</p><p className="font-semibold">{valor} {valor !== '—' && lote.unidad}</p></div>)}</div>
+        <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">{[['Inicial', formato.format(lote.cantidadInicial)], ['Existencia física', formato.format(lote.cantidadActual)], ['Consumo registrado', formato.format(lote.cantidadConsumida ?? (historial?.length ? Number(total('salida').replace(/\./g, '').replace(',', '.')) : 0))], ['Retirada registrada', formato.format(lote.cantidadRetirada ?? (historial?.length ? Number(total('merma').replace(/\./g, '').replace(',', '.')) : 0))]].map(([label, valor]) => <div key={label}><p className="text-muted-foreground">{label}</p><p className="font-semibold">{valor} {lote.unidad}</p></div>)}</div>
         <h3 className="font-semibold">Historial de movimientos</h3>
         {errorHistorial ? <p role="alert" className="text-sm text-destructive">No se pudo cargar el historial.</p> : !historial ? <p className="text-sm">Cargando…</p> : !historial.length ? <p className="text-sm text-muted-foreground">No hay movimientos registrados para este lote. Las cantidades históricas no se deducen.</p> : <ul className="divide-y rounded-xl border bg-background">{historial.map(m => <li className="px-3 py-2 text-sm" key={m.id}><div className="flex flex-wrap justify-between gap-2"><strong>{({ entrada:'Entrada', salida:'Consumo', merma:'Retirada / merma', ajuste:'Ajuste', transferencia:'Transferencia', devolucion:'Devolución' })[m.tipo]} · {m.cantidad > 0 ? '+' : ''}{formato.format(m.cantidad)} {m.unidad}</strong><time className="text-muted-foreground">{new Date(m.createdAt).toLocaleString('es-ES')}</time></div><p className="break-words text-muted-foreground">{m.motivo}{m.usuarioId && ` · ${m.usuarioId}`} · {formato.format(m.cantidadAnterior)} → {formato.format(m.cantidadPosterior)}</p></li>)}</ul>}
       </section>}

@@ -117,6 +117,8 @@ export interface MateriaPrima extends BaseEntity {
   activa: boolean;
 }
 
+export type EstadoSanitarioLote = 'apto' | 'bloqueado' | 'retirado';
+
 export interface Lote extends BaseEntity {
   empresaId: string;
   establecimientoId: string;
@@ -128,6 +130,8 @@ export interface Lote extends BaseEntity {
   tipoFecha?: MateriaPrima['tipoFecha'];
   cantidadInicial: number;
   cantidadActual: number;
+  cantidadConsumida?: number; // acumulado de salidas (consumo)
+  cantidadRetirada?: number; // acumulado de mermas/retiradas
   unidad: string; // redundante para consultas rápidas
   almacenId?: string;
   zonaId?: string;
@@ -135,6 +139,7 @@ export interface Lote extends BaseEntity {
   temperatura?: number; // °C
   observaciones?: string;
   estado: 'disponible' | 'reservado' | 'consumido' | 'caducado' | 'merma';
+  estadoSanitario?: EstadoSanitarioLote; // apto = utilizable; bloqueado/retirado = no consumible
   costeUnitario?: number;
   documentoEntradaId?: string; // trazabilidad
 }
@@ -331,7 +336,7 @@ export interface SaregaDBSchema extends DBSchema {
 export type SaregaDB = IDBPDatabase<SaregaDBSchema>;
 
 /** Versión actual del esquema */
-export const DB_VERSION = 3;
+export const DB_VERSION = 4;
 export const DB_NAME = 'sarega-stock-caducidades';
 
 /** Generador de IDs deterministas (para migración idempotente) */

@@ -12,6 +12,8 @@ import { useToast } from '@/components/ui/use-toast';
 import { entradaService } from '@/lib/services/entradaService';
 import { proveedorService } from '@/lib/services/proveedorService';
 import { materiaPrimaService } from '@/lib/services/materiaPrimaService';
+import { establecimientosRepository } from '@/db/repositories';
+import { ambitoInventario } from '@/lib/services/empresaHelper';
 import { exportToCSV } from '@/lib/services/csvExport';
 import type { Entrada, EstadoEntrada, EstadoEnvase } from '@/db/schema';
 
@@ -37,6 +39,7 @@ export default function Entradas() {
   const [entradas, setEntradas] = useState<Entrada[]>([]);
   const [proveedores, setProveedores] = useState<{ id: string; nombre: string }[]>([]);
   const [materias, setMaterias] = useState<{ id: string; nombre: string; unidad: string }[]>([]);
+  const [establecimientos, setEstablecimientos] = useState<{ id: string; nombre: string }[]>([]);
   const [busqueda, setBusqueda] = useState('');
   const [filtroEstado, setFiltroEstado] = useState<EstadoEntrada | ''>('');
   const [filtroProveedor, setFiltroProveedor] = useState<string>('');
@@ -51,14 +54,16 @@ export default function Entradas() {
     setCargando(true);
     setError('');
     try {
-      const [lista, provs, mat] = await Promise.all([
+      const [lista, provs, mat, ambito] = await Promise.all([
         entradaService.getAll(),
         proveedorService.getAll().then(ps => ps.filter(p => !p.deletedAt && p.activo).map(p => ({ id: p.id, nombre: p.razonSocial || p.nombre }))),
         materiaPrimaService.getAll().then(ms => ms.filter(m => !m.deletedAt && m.activa).map(m => ({ id: m.id, nombre: m.nombre, unidad: m.unidad }))),
+        ambitoInventario(),
       ]);
       setEntradas(lista);
       setProveedores(provs);
       setMaterias(mat);
+      setEstablecimientos(ambito.establecimientos.map(e => ({ id: e.id, nombre: e.nombre })));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No se pudieron cargar las entradas.');
     } finally { setCargando(false); }
@@ -295,27 +300,27 @@ export default function Entradas() {
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input className="rounded-xl pl-9" aria-label="Buscar entradas" placeholder="Buscar por lote, factura, producto o proveedor…" value={busqueda} onChange={e => setBusqueda(e.target.value)} />
             </div>
-            <Select value={filtroEstado} onValueChange={setFiltroEstado} className="sm:w-48">
+            <Select value={filtroEstado || 'todos'} onValueChange={v => setFiltroEstado(v === 'todos' ? '' : v as EstadoEntrada)} className="sm:w-48">
               <SelectTrigger aria-label="Filtrar por resultado" className="rounded-xl"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="">Todos los estados</SelectItem>
+                <SelectItem value="todos">Todos los estados</SelectItem>
                 <SelectItem value="pendiente">Pendiente de control</SelectItem>
                 <SelectItem value="aprobado">Aceptado</SelectItem>
                 <SelectItem value="rechazado">Rechazado</SelectItem>
                 <SelectItem value="bloqueado">Bloqueado</SelectItem>
               </SelectContent>
             </Select>
-            <Select value={filtroProveedor} onValueChange={setFiltroProveedor} className="sm:w-48">
+            <Select value={filtroProveedor || 'todos'} onValueChange={v => setFiltroProveedor(v === 'todos' ? '' : v)} className="sm:w-48">
               <SelectTrigger aria-label="Filtrar por proveedor" className="rounded-xl"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="">Todos los proveedores</SelectItem>
+                <SelectItem value="todos">Todos los proveedores</SelectItem>
                 {proveedores.map(p => <SelectItem key={p.id} value={p.id}>{p.nombre}</SelectItem>)}
               </SelectContent>
             </Select>
-            <Select value={filtroMateria} onValueChange={setFiltroMateria} className="sm:w-48">
+            <Select value={filtroMateria || 'todos'} onValueChange={v => setFiltroMateria(v === 'todos' ? '' : v)} className="sm:w-48">
               <SelectTrigger aria-label="Filtrar por producto" className="rounded-xl"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="">Todos los productos</SelectItem>
+                <SelectItem value="todos">Todos los productos</SelectItem>
                 {materias.map(m => <SelectItem key={m.id} value={m.id}>{m.nombre}</SelectItem>)}
               </SelectContent>
             </Select>
@@ -402,29 +407,30 @@ export default function Entradas() {
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1">
                 <Label className="text-sm font-medium">Establecimiento *</Label>
-                <Select className="rounded-xl" value={form.establecimientoId} onValueChange={campo('establecimientoId')}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                <Select value={form.establecimientoId || 'sin-seleccionar'} onValueChange={v => setForm(prev => ({ ...prev, establecimientoId: v === 'sin-seleccionar' ? '' : v }))}>
+                  <SelectTrigger className="rounded-xl"><SelectValue placeholder="Seleccionar establecimiento" /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="">Seleccionar establecimiento</SelectItem>
+                    <SelectItem value="sin-seleccionar">Seleccionar establecimiento</SelectItem>
+                    {establecimientos.map(e => <SelectItem key={e.id} value={e.id}>{e.nombre}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </div>
               <div className="space-y-1">
                 <Label className="text-sm font-medium">Proveedor *</Label>
-                <Select className="rounded-xl" value={form.proveedorId} onValueChange={campo('proveedorId')}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                <Select value={form.proveedorId || 'sin-seleccionar'} onValueChange={v => setForm(prev => ({ ...prev, proveedorId: v === 'sin-seleccionar' ? '' : v }))}>
+                  <SelectTrigger className="rounded-xl"><SelectValue placeholder="Seleccionar proveedor" /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="">Seleccionar proveedor</SelectItem>
+                    <SelectItem value="sin-seleccionar">Seleccionar proveedor</SelectItem>
                     {proveedores.map(p => <SelectItem key={p.id} value={p.id}>{p.nombre}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </div>
               <div className="space-y-1">
                 <Label className="text-sm font-medium">Producto / Materia prima *</Label>
-                <Select className="rounded-xl" value={form.materiaPrimaId} onValueChange={campo('materiaPrimaId')}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                <Select value={form.materiaPrimaId || 'sin-seleccionar'} onValueChange={v => setForm(prev => ({ ...prev, materiaPrimaId: v === 'sin-seleccionar' ? '' : v, unidad: materias.find(m => m.id === v)?.unidad ?? prev.unidad }))}>
+                  <SelectTrigger className="rounded-xl"><SelectValue placeholder="Seleccionar producto" /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="">Seleccionar producto</SelectItem>
+                    <SelectItem value="sin-seleccionar">Seleccionar producto</SelectItem>
                     {materias.map(m => <SelectItem key={m.id} value={m.id}>{m.nombre}</SelectItem>)}
                   </SelectContent>
                 </Select>
@@ -459,10 +465,10 @@ export default function Entradas() {
               </div>
               <div className="space-y-1">
                 <Label className="text-sm font-medium">Tipo de fecha</Label>
-                <Select className="rounded-xl" value={form.tipoFecha} onValueChange={campo('tipoFecha')}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                <Select value={form.tipoFecha || 'sin-declarar'} onValueChange={v => setForm(prev => ({ ...prev, tipoFecha: v === 'sin-declarar' ? '' : v }))}>
+                  <SelectTrigger className="rounded-xl"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="">Sin declarar</SelectItem>
+                    <SelectItem value="sin-declarar">Sin declarar</SelectItem>
                     <SelectItem value="caducidad">Caducidad</SelectItem>
                     <SelectItem value="consumo_preferente">Consumo preferente</SelectItem>
                   </SelectContent>
@@ -489,8 +495,8 @@ export default function Entradas() {
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1">
                 <Label className="text-sm font-medium">Estado del envase *</Label>
-                <Select className="rounded-xl" value={form.estadoEnvase} onValueChange={campo('estadoEnvase')}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                <Select value={form.estadoEnvase} onValueChange={v => setForm(prev => ({ ...prev, estadoEnvase: v }))}>
+                  <SelectTrigger className="rounded-xl"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {Object.entries(ENVASE_LABEL).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}
                   </SelectContent>
