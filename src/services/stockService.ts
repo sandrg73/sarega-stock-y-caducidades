@@ -242,8 +242,8 @@ export class StockService {
       await Promise.all([store.put(lote), tx.objectStore('movimientos').add(movimiento), tx.objectStore('auditLog').add(auditoria)]);
       return lote;
     })();
-    const [resultado] = await Promise.all([tarea, tx.done]);
-    return resultado;
+    const [loteActualizado] = await Promise.all([tarea, tx.done]);
+    return loteActualizado;
   }
 
   async getStockPorLote(materiaPrimaId: string, establecimientoId?: string) {
