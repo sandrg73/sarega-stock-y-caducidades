@@ -174,13 +174,42 @@ export interface Documento extends BaseEntity {
 export interface AuditLog extends BaseEntity {
   empresaId: string;
   establecimientoId?: string;
-  entidad: string; // 'lote', 'materiaPrima', 'movimiento', etc.
+  entidad: string; // 'lote', 'materiaPrima', 'movimiento', 'entrada', etc.
   entidadId: string;
   accion: 'create' | 'update' | 'delete' | 'restore';
   cambios?: Record<string, { anterior: unknown; posterior: unknown }>;
   usuarioId?: string;
   ip?: string;
   userAgent?: string;
+}
+
+export type EstadoEntrada = 'pendiente' | 'aprobado' | 'rechazado' | 'bloqueado';
+export type EstadoEnvase = 'ok' | 'deteriorado' | 'abierto' | 'otro';
+
+export interface Entrada extends BaseEntity {
+  empresaId: string;
+  establecimientoId: string;
+  proveedorId: string;
+  materiaPrimaId: string;
+  numeroFacturaAlbaran: string;
+  numeroLoteFabricante: string;
+  loteInterno: string;
+  fechaEntrada: string; // ISO con hora
+  fechaElaboracion?: string;
+  fechaCaducidad: string;
+  tipoFecha?: 'caducidad' | 'consumo_preferente';
+  cantidadRecibida: number;
+  unidad: string;
+  precioUnitario?: number;
+  temperaturaRecepcion?: number;
+  estadoEnvase: EstadoEnvase;
+  condicionesTransporte: string;
+  resultadoControl: EstadoEntrada;
+  responsableRecepcion: string;
+  incidencias: string;
+  medidasCorrectoras: string;
+  adjuntos: ArchivoMateriaPrima[];
+  loteId?: string; // trazabilidad al lote creado al aceptar
 }
 
 export interface Configuracion extends BaseEntity {
@@ -284,13 +313,25 @@ export interface SaregaDBSchema extends DBSchema {
     value: AlertaConfig;
     indexes: { 'by-empresa': string; 'by-tipo': string };
   };
+  entradas: {
+    key: string;
+    value: Entrada;
+    indexes: {
+      'by-empresa': string;
+      'by-establecimiento': string;
+      'by-materiaPrima': string;
+      'by-proveedor': string;
+      'by-resultado': string;
+      'by-fechaEntrada': string;
+    };
+  };
 }
 
 /** Tipo de base de datos tipado */
 export type SaregaDB = IDBPDatabase<SaregaDBSchema>;
 
 /** Versión actual del esquema */
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 export const DB_NAME = 'sarega-stock-caducidades';
 
 /** Generador de IDs deterministas (para migración idempotente) */

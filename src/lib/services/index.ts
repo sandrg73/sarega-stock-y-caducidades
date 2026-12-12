@@ -2,6 +2,7 @@
 export * from './proveedorService';
 export * from './materiaPrimaService';
 export * from './loteService';
+export * from './entradaService';
 export * from './dashboardService';
 export * from './alertaService';
 export * from './initializeData';

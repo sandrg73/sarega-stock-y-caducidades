@@ -130,6 +130,14 @@ const STORE_INDEXES = {
     'by-empresa-clave': ['empresaId', 'clave'],
   },
   alertasConfig: { 'by-empresa': 'empresaId', 'by-tipo': 'tipo' },
+  entradas: {
+    'by-empresa': 'empresaId',
+    'by-establecimiento': 'establecimientoId',
+    'by-materiaPrima': 'materiaPrimaId',
+    'by-proveedor': 'proveedorId',
+    'by-resultado': 'resultadoControl',
+    'by-fechaEntrada': 'fechaEntrada',
+  },
 } satisfies {
   [Store in StoreNames<SaregaDBSchema>]: Record<keyof SaregaDBSchema[Store]['indexes'], string | string[]>;
 };
@@ -183,6 +191,7 @@ export async function getDBStats(): Promise<Record<string, number>> {
     'auditLog',
     'configuracion',
     'alertasConfig',
+    'entradas',
   ];
 
   const stats: Record<string, number> = {};

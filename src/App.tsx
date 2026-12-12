@@ -8,6 +8,7 @@ import Proveedores from "@/pages/Proveedores";
 import MateriasPrimas from "@/pages/MateriasPrimas";
 import Lotes from "@/pages/Lotes";
 import Alertas from "@/pages/Alertas";
+import Entradas from "@/pages/Entradas";
 import MigrationPage from "@/pages/MigrationPage";
 import Seguridad from "@/pages/Seguridad";
 import Empresas from "@/pages/Empresas";
@@ -25,6 +26,7 @@ const App = () => (
             <Route path="/" element={<Dashboard />} />
             <Route path="/proveedores" element={<Proveedores />} />
             <Route path="/materias-primas" element={<MateriasPrimas />} />
+            <Route path="/entradas" element={<Entradas />} />
             <Route path="/lotes" element={<Lotes />} />
             <Route path="/alertas" element={<Alertas />} />
             <Route path="/seguridad" element={<Seguridad />} />

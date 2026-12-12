@@ -8,5 +8,6 @@ export { documentosRepository } from './documentos';
 export { auditLogRepository } from './auditLog';
 export { configuracionRepository } from './configuracion';
 export { alertasConfigRepository } from './alertasConfig';
+export { entradasRepository } from './entradas';
 
 export type { LoteEstado } from './lotes';
