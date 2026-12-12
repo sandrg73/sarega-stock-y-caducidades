@@ -1,14 +1,19 @@
 import { getDB } from '@/db/connection';
 import { lotesRepository, materiasPrimasRepository, proveedoresRepository } from '@/db/repositories';
 import type { EstadoSanitarioLote, Lote } from '@/db/schema';
-import { diaCalendario, diasHasta } from '@/lib/fechasLote';
+import { diaCalendario, diasHasta, hoyCalendario } from '@/lib/fechasLote';
 import { loteUtilizable, stockService } from '@/services/stockService';
+import { CONFIG_SEMAFORO_DEFECTO, evaluarCaducidad, motivoCaducidadTexto } from '@/lib/semaforoCaducidades';
+import type { ConfigSemaforo } from '@/lib/semaforoCaducidades';
 import type { EntradaRequest } from '@/services/stockService';
 import { ambitoInventario } from './empresaHelper';
 import { conUbicacionVisible, ubicacionValida } from '@/lib/ubicacionLote';
 
 type AltaLote = Omit<EntradaRequest, 'empresaId'>;
-export type EdicionLote = Pick<Lote, 'numeroLote' | 'ubicacion' | 'almacenId' | 'zonaId' | 'observaciones' | 'temperatura'> & { estadoSanitario?: EstadoSanitarioLote; motivoEstadoSanitario?: string; responsable?: string };
+export type EdicionLote = Pick<Lote, 'numeroLote' | 'ubicacion' | 'almacenId' | 'zonaId' | 'observaciones' | 'temperatura' | 'fechaApertura' | 'fechaLimiteTrasApertura'> & {
+  estadoSanitario?: EstadoSanitarioLote; motivoEstadoSanitario?: string; responsable?: string;
+  evaluacionConsumoPreferente?: { resultado: 'autorizado' | 'no_autorizado'; motivo: string; responsable: string };
+};
 
 export const ESTADO_SANITARIO_LABEL: Record<EstadoSanitarioLote, string> = {
   apto: 'Apto',
@@ -91,16 +96,31 @@ export class LoteService {
     if (!sede?.activo || sede.deletedAt || sede.empresaId !== empresaId || !ubicacionValida(data, sede.almacenes ?? [])) {
       throw new Error('Selecciona una ubicación válida para el establecimiento del lote.');
     }
+    // Validación de fechas de apertura (días de calendario)
+    const apertura = data.fechaApertura ? diaCalendario(data.fechaApertura) : undefined;
+    const limiteApertura = data.fechaLimiteTrasApertura ? diaCalendario(data.fechaLimiteTrasApertura) : undefined;
+    const entradaDia = diaCalendario(anterior.fechaEntrada);
+    const vencimientoDia = diaCalendario(anterior.fechaCaducidad);
+    if (apertura !== undefined && (!Number.isFinite(apertura) || apertura < entradaDia)) throw new Error('La fecha de apertura no es válida o es anterior a la entrada.');
+    if (limiteApertura !== undefined && (!Number.isFinite(limiteApertura) || (apertura !== undefined && limiteApertura < apertura) || limiteApertura > vencimientoDia)) throw new Error('La fecha límite tras apertura debe estar entre la apertura y el vencimiento.');
+    if (data.fechaLimiteTrasApertura && !data.fechaApertura && !anterior.fechaApertura) throw new Error('Indica primero la fecha de apertura del envase.');
+
     const ahora = new Date().toISOString();
-    const { ubicacion, almacenId, zonaId, observaciones, temperatura } = data;
-    const lote: Lote = { ...anterior, ubicacion, almacenId, zonaId, observaciones, temperatura, numeroLote: data.numeroLote.trim(), updatedAt: ahora };
-    const cambios = Object.fromEntries((['numeroLote','ubicacion','almacenId','zonaId','observaciones','temperatura'] as const).filter(k => lote[k] !== anterior[k]).map(k => [k, { anterior: anterior[k], posterior: lote[k] }]));
+    const { ubicacion, almacenId, zonaId, observaciones, temperatura, fechaApertura, fechaLimiteTrasApertura } = data;
+    const lote: Lote = { ...anterior, ubicacion, almacenId, zonaId, observaciones, temperatura, fechaApertura, fechaLimiteTrasApertura, numeroLote: data.numeroLote.trim(), updatedAt: ahora };
+    const cambios = Object.fromEntries((['numeroLote','ubicacion','almacenId','zonaId','observaciones','temperatura','fechaApertura','fechaLimiteTrasApertura'] as const).filter(k => lote[k] !== anterior[k]).map(k => [k, { anterior: anterior[k], posterior: lote[k] }]));
     await Promise.all([store.put(lote), tx.objectStore('auditLog').add({ id: crypto.randomUUID(), empresaId, establecimientoId: lote.establecimientoId, entidad: 'lote', entidadId: id, accion: 'update', cambios, createdAt: ahora, updatedAt: ahora }), tx.done]);
     // Cambio de estado sanitario: se registra como movimiento en el histórico
     const sanitarioActual = anterior.estadoSanitario ?? 'apto';
     if (data.estadoSanitario && data.estadoSanitario !== sanitarioActual) {
       if (!data.motivoEstadoSanitario?.trim()) throw new Error('Indica el motivo del cambio de estado sanitario.');
       await stockService.cambiarEstadoSanitario(empresaId, anterior.establecimientoId, id, data.estadoSanitario, data.motivoEstadoSanitario, data.responsable?.trim() || undefined);
+    }
+    // Evaluación documentada de consumo preferente superado
+    if (data.evaluacionConsumoPreferente) {
+      const ev = data.evaluacionConsumoPreferente;
+      if (!ev.motivo.trim() || !ev.responsable.trim()) throw new Error('Indica el motivo y el responsable de la evaluación de consumo preferente.');
+      await stockService.evaluarConsumoPreferente(empresaId, anterior.establecimientoId, id, ev.resultado, ev.motivo, ev.responsable);
     }
     return lote;
   }
@@ -118,17 +138,37 @@ export class LoteService {
   }
 }
 
-export function estadoLote(lote: Lote) {
-  if ((lote.estadoSanitario ?? 'apto') === 'retirado') return { texto: 'Retirado', color: 'bg-red-100 text-red-800' };
-  if ((lote.estadoSanitario ?? 'apto') === 'bloqueado') return { texto: 'Bloqueado', color: 'bg-muted text-muted-foreground' };
-  if (lote.cantidadActual === 0) return { texto: lote.estado === 'merma' ? 'Retirado' : 'Agotado', color: 'bg-muted text-muted-foreground' };
-  const dias = diasHasta(lote.fechaCaducidad);
-  if (!Number.isFinite(diaCalendario(lote.fechaCaducidad))) return { texto: 'Fecha no válida', color: 'bg-red-100 text-red-800' };
-  if (lote.estado === 'caducado' || dias < 0) return { texto: lote.tipoFecha === 'consumo_preferente' && lote.estado !== 'caducado' ? 'Consumo preferente superado' : 'Caducado', color: 'bg-red-100 text-red-800' };
-  if (!loteUtilizable(lote)) return { texto: 'Bloqueado', color: 'bg-muted text-muted-foreground' };
-  if (dias <= 2) return { texto: 'Urgente', color: 'bg-red-100 text-red-800' };
-  if (dias <= 5) return { texto: 'Próximo a vencer', color: 'bg-orange-100 text-orange-900' };
-  if (dias <= 7) return { texto: 'Seguimiento', color: 'bg-yellow-100 text-yellow-900' };
-  return { texto: 'Disponible', color: 'bg-emerald-100 text-emerald-800' };
+export function estadoLote(lote: Lote, config: ConfigSemaforo = CONFIG_SEMAFORO_DEFECTO) {
+  const ev = evaluarCaducidad(lote, config);
+  const texto = motivoCaducidadTexto(ev);
+  const color = ev.nivel === 'rojo' ? 'bg-red-100 text-red-800'
+    : ev.nivel === 'naranja' ? 'bg-orange-100 text-orange-900'
+    : ev.nivel === 'amarillo' ? 'bg-yellow-100 text-yellow-900'
+    : ev.nivel === 'verde' ? 'bg-emerald-100 text-emerald-800'
+    : 'bg-muted text-muted-foreground';
+  return { texto, color, nivel: ev.nivel, evaluacion: ev };
 }
+
+/** Marca automáticamente la apertura de un envase con su límite de utilización. */
+export async function registrarAperturaLote(lote: Lote, fechaApertura: string, fechaLimiteTrasApertura?: string) {
+  const { empresa, incluye } = await ambitoInventario();
+  if (!empresa) throw new Error('Crea o selecciona una empresa en Empresas y establecimientos.');
+  const empresaId = empresa.id;
+  if (!incluye(lote)) throw new Error('No se encontró el lote en el ámbito actual.');
+  const apertura = diaCalendario(fechaApertura);
+  const limite = fechaLimiteTrasApertura ? diaCalendario(fechaLimiteTrasApertura) : undefined;
+  if (!Number.isFinite(apertura) || apertura < diaCalendario(lote.fechaEntrada)) throw new Error('La fecha de apertura no es válida o es anterior a la entrada.');
+  if (limite !== undefined && (!Number.isFinite(limite) || limite < apertura || limite > diaCalendario(lote.fechaCaducidad))) throw new Error('La fecha límite tras apertura debe estar entre la apertura y el vencimiento.');
+  const db = await getDB();
+  const tx = db.transaction(['lotes', 'auditLog'] as const, 'readwrite');
+  const store = tx.objectStore('lotes');
+  const anterior = await store.get(lote.id);
+  if (!anterior || anterior.deletedAt || anterior.empresaId !== empresaId) throw new Error('No se encontró el lote en el ámbito actual.');
+  const ahora = new Date().toISOString();
+  const actualizado: Lote = { ...anterior, fechaApertura, fechaLimiteTrasApertura, updatedAt: ahora };
+  await Promise.all([store.put(actualizado), tx.objectStore('auditLog').add({ id: crypto.randomUUID(), empresaId, establecimientoId: anterior.establecimientoId, entidad: 'lote', entidadId: lote.id, accion: 'update', cambios: { fechaApertura: { anterior: anterior.fechaApertura ?? null, posterior: fechaApertura }, fechaLimiteTrasApertura: { anterior: anterior.fechaLimiteTrasApertura ?? null, posterior: fechaLimiteTrasApertura ?? null } }, createdAt: ahora, updatedAt: ahora }), tx.done]);
+  return actualizado;
+}
+
+export { hoyCalendario, diasHasta };
 export const loteService = new LoteService();

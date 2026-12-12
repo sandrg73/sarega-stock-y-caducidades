@@ -10,6 +10,9 @@ import type { ModoLote } from '@/components/LoteFicha';
 import { exportToCSV } from '@/lib/services/csvExport';
 import { ESTADO_SANITARIO_LABEL, estadoLote, loteService } from '@/lib/services/loteService';
 import { loteUtilizable } from '@/services/stockService';
+import { SEMAFORO_PUNTO, obtenerConfigSemaforo } from '@/lib/semaforoCaducidades';
+import type { ConfigSemaforo } from '@/lib/semaforoCaducidades';
+import { diasHasta } from '@/lib/fechasLote';
 import { useToast } from '@/components/ui/use-toast';
 import { useFichaEnlazada } from '@/hooks/useFichaEnlazada';
 import type { Lote } from '@/db/schema';
@@ -31,10 +34,16 @@ export default function Lotes() {
   const [estado, setEstado] = useState('');
   const [orden, setOrden] = useState('vencimiento');
   const [dialogo, setDialogo] = useState<{ modo: ModoLote; lote?: Lote }>();
+  const [configSemaforo, setConfigSemaforo] = useState<ConfigSemaforo>();
   const { toast } = useToast();
   const cargar = useCallback(async () => {
     setCargando(true); setError('');
-    try { setCatalogo(await loteService.catalogo()); }
+    try {
+      const cat = await loteService.catalogo();
+      setCatalogo(cat);
+      const empresaId = cat.lotes[0]?.empresaId ?? cat.materias[0]?.empresaId;
+      if (empresaId) setConfigSemaforo(await obtenerConfigSemaforo(empresaId));
+    }
     catch (e) { setError(e instanceof Error ? e.message : 'No se pudieron cargar los lotes.'); }
     finally { setCargando(false); }
   }, []);
@@ -48,8 +57,8 @@ export default function Lotes() {
     const materias = new Map(catalogo.materias.map(m => [m.id, m.nombre]));
     const proveedores = new Map(catalogo.proveedores.map(p => [p.id, p.nombre]));
     const establecimientos = new Map(catalogo.establecimientos.map(e => [e.id, e.nombre]));
-    return catalogo.lotes.map(lote => ({ lote, producto: materias.get(lote.materiaPrimaId) ?? 'Producto no disponible', proveedor: proveedores.get(lote.proveedorId ?? '') ?? 'Sin proveedor', centro: establecimientos.get(lote.establecimientoId) ?? 'Sin establecimiento', estado: estadoLote(lote), disponible: loteUtilizable(lote) ? lote.cantidadActual : 0 }));
-  }, [catalogo]);
+    return catalogo.lotes.map(lote => ({ lote, producto: materias.get(lote.materiaPrimaId) ?? 'Producto no disponible', proveedor: proveedores.get(lote.proveedorId ?? '') ?? 'Sin proveedor', centro: establecimientos.get(lote.establecimientoId) ?? 'Sin establecimiento', estado: estadoLote(lote, configSemaforo), disponible: loteUtilizable(lote) ? lote.cantidadActual : 0 }));
+  }, [catalogo, configSemaforo]);
   const filtro = normalizar(busqueda.trim());
   const visibles = filas.filter(f => (!establecimiento || f.lote.establecimientoId === establecimiento) && (!estado || f.estado.texto === estado) && normalizar([f.lote.numeroLote, f.lote.id, f.producto, f.proveedor, f.centro, f.lote.ubicacionVisible].join(' ')).includes(filtro))
     .sort((a,b) => orden === 'producto' ? a.producto.localeCompare(b.producto, 'es') : orden === 'entrada' ? b.lote.fechaEntrada.localeCompare(a.lote.fechaEntrada) : a.lote.fechaCaducidad.localeCompare(b.lote.fechaCaducidad));
@@ -61,7 +70,7 @@ export default function Lotes() {
     catch (e) { toast({ title: 'No se pudo archivar', description: e instanceof Error ? e.message : undefined, variant: 'destructive' }); }
   }
   function exportar() {
-    exportToCSV(visibles.map(f => ({ Identificador: f.lote.id, Lote: textoCSV(f.lote.numeroLote), Producto: textoCSV(f.producto), Proveedor: textoCSV(f.proveedor), Establecimiento: textoCSV(f.centro), Ubicación: textoCSV(f.lote.ubicacionVisible), Entrada: f.lote.fechaEntrada, Vencimiento: f.lote.fechaCaducidad, 'Tipo de fecha': tipoFecha(f.lote), Inicial: f.lote.cantidadInicial, Existencia: f.lote.cantidadActual, Disponible: f.disponible, Consumida: f.lote.cantidadConsumida ?? 0, Retirada: f.lote.cantidadRetirada ?? 0, Unidad: textoCSV(f.lote.unidad), 'Estado sanitario': ESTADO_SANITARIO_LABEL[f.lote.estadoSanitario ?? 'apto'], Estado: f.estado.texto, Observaciones: textoCSV(f.lote.observaciones ?? '') })), 'lotes');
+    exportToCSV(visibles.map(f => ({ Identificador: f.lote.id, Lote: textoCSV(f.lote.numeroLote), Producto: textoCSV(f.producto), Proveedor: textoCSV(f.proveedor), Establecimiento: textoCSV(f.centro), Ubicación: textoCSV(f.lote.ubicacionVisible), Entrada: f.lote.fechaEntrada, Vencimiento: f.lote.fechaCaducidad, 'Tipo de fecha': tipoFecha(f.lote), Apertura: f.lote.fechaApertura ?? '', 'Límite tras apertura': f.lote.fechaLimiteTrasApertura ?? '', 'Días restantes': diasHasta(f.lote.fechaCaducidad), 'Días tras apertura': f.lote.fechaLimiteTrasApertura ? diasHasta(f.lote.fechaLimiteTrasApertura) : '', Inicial: f.lote.cantidadInicial, Existencia: f.lote.cantidadActual, Disponible: f.disponible, Consumida: f.lote.cantidadConsumida ?? 0, Retirada: f.lote.cantidadRetirada ?? 0, Unidad: textoCSV(f.lote.unidad), 'Estado sanitario': ESTADO_SANITARIO_LABEL[f.lote.estadoSanitario ?? 'apto'], Semáforo: f.estado.nivel, Estado: f.estado.texto, 'Evaluación consumo preferente': f.lote.evaluacionConsumoPreferente ? `${f.lote.evaluacionConsumoPreferente.resultado} · ${f.lote.evaluacionConsumoPreferente.responsable} · ${f.lote.evaluacionConsumoPreferente.motivo}` : '', Observaciones: textoCSV(f.lote.observaciones ?? '') })), 'lotes');
   }
 
   return <div className="space-y-5">
@@ -82,9 +91,9 @@ export default function Lotes() {
         <TableBody>{visibles.map(f => <TableRow key={f.lote.id}>
           <TableCell className="min-w-36"><button type="button" className="text-left font-semibold hover:text-primary hover:underline" onClick={() => setDialogo({ modo: 'ficha', lote: f.lote })}>{f.lote.numeroLote}</button><p className="text-xs text-muted-foreground">{f.producto}</p></TableCell>
           <TableCell className="min-w-36"><p>{f.proveedor}</p><p className="text-xs text-muted-foreground">{f.centro}{f.lote.ubicacionVisible && ` · ${f.lote.ubicacionVisible}`}</p></TableCell>
-          <TableCell className="whitespace-nowrap"><p>{fecha(f.lote.fechaCaducidad)} <span className="text-xs text-muted-foreground">{tipoFecha(f.lote)}</span></p><p className="text-xs text-muted-foreground">Entrada: {fecha(f.lote.fechaEntrada)}</p></TableCell>
+          <TableCell className="whitespace-nowrap"><p>{fecha(f.lote.fechaCaducidad)} <span className="text-xs text-muted-foreground">{tipoFecha(f.lote)}</span></p><p className="text-xs text-muted-foreground">Entrada: {fecha(f.lote.fechaEntrada)}</p>{f.lote.fechaApertura && <p className="text-xs text-muted-foreground">Apertura: {fecha(f.lote.fechaApertura)}{f.lote.fechaLimiteTrasApertura && ` · Límite: ${fecha(f.lote.fechaLimiteTrasApertura)}`}</p>}</TableCell>
           <TableCell className="whitespace-nowrap tabular-nums"><p className="font-semibold">{numero.format(f.disponible)} {f.lote.unidad} disponibles</p><p className="text-xs text-muted-foreground">{numero.format(f.lote.cantidadActual)} en almacén · {numero.format(f.lote.cantidadInicial)} iniciales · {numero.format(f.lote.cantidadConsumida ?? 0)} consumidas · {numero.format(f.lote.cantidadRetirada ?? 0)} retiradas</p></TableCell>
-          <TableCell><span className={`inline-block whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${f.estado.color}`}>{f.estado.texto}</span><p className="mt-1 text-xs text-muted-foreground">Sanitario: {ESTADO_SANITARIO_LABEL[f.lote.estadoSanitario ?? 'apto']}</p></TableCell>
+          <TableCell><span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${f.estado.color}`}><span className={`h-2 w-2 rounded-full ${SEMAFORO_PUNTO[f.estado.nivel]}`} aria-hidden="true" />{f.estado.texto}</span><p className="mt-1 text-xs text-muted-foreground">Sanitario: {ESTADO_SANITARIO_LABEL[f.lote.estadoSanitario ?? 'apto']}</p></TableCell>
           <TableCell><div className="flex gap-1"><Button variant="ghost" size="icon" aria-label={`Ficha e historial del lote ${f.lote.numeroLote}`} onClick={() => setDialogo({ modo: 'ficha', lote: f.lote })}><History className="size-4" /></Button><Button variant="ghost" size="icon" aria-label={`Registrar movimiento del lote ${f.lote.numeroLote}`} onClick={() => setDialogo({ modo: 'movimiento', lote: f.lote })}><SlidersHorizontal className="size-4" /></Button>{f.lote.cantidadActual === 0 && <Button variant="ghost" size="icon" aria-label={`Archivar lote ${f.lote.numeroLote}`} onClick={() => void archivar(f.lote)}><Archive className="size-4" /></Button>}</div></TableCell>
         </TableRow>)}</TableBody>
       </Table>}

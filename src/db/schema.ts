@@ -126,8 +126,16 @@ export interface Lote extends BaseEntity {
   proveedorId?: string;
   numeroLote: string; // número de lote del proveedor
   fechaEntrada: string; // ISO date
-  fechaCaducidad: string; // ISO date
+  fechaCaducidad: string; // ISO date (caducidad o consumo preferente según tipoFecha)
   tipoFecha?: MateriaPrima['tipoFecha'];
+  fechaApertura?: string; // ISO date en que se abrió el envase
+  fechaLimiteTrasApertura?: string; // ISO date límite de utilización tras la apertura
+  evaluacionConsumoPreferente?: {
+    fecha: string; // ISO date de la evaluación
+    responsable: string;
+    resultado: 'autorizado' | 'no_autorizado';
+    motivo: string;
+  };
   cantidadInicial: number;
   cantidadActual: number;
   cantidadConsumida?: number; // acumulado de salidas (consumo)
@@ -360,6 +368,7 @@ export const CONFIG_KEYS = {
   EMPRESA_DEFAULT: 'empresa_default',
   ESTABLECIMIENTO_DEFAULT: 'establecimiento_default',
   DIAS_ALERTA_GLOBAL: 'dias_alerta_global',
+  SEMAFORO_CADUCIDADES: 'semaforo_caducidades',
   TEMA: 'tema',
   IDIOMA: 'idioma',
   BACKUP_AUTO: 'backup_automatico',

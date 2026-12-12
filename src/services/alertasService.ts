@@ -4,6 +4,7 @@ import { alertasConfigRepository } from '../db/repositories/alertasConfig';
 import { auditLogRepository } from '../db/repositories/auditLog';
 import { movimientosRepository } from '../db/repositories/movimientos';
 import { Lote, MateriaPrima, AlertaConfig, nowISO } from '../db/schema';
+import { diasHasta } from '@/lib/fechasLote';
 
 export interface AlertaStockBajo {
   tipo: 'stock_bajo';
@@ -136,9 +137,7 @@ export class AlertasService {
       const mp = await materiasPrimasRepository.findById(lote.materiaPrimaId);
       if (!mp) continue;
 
-      const diasRestantes = Math.ceil(
-        (new Date(lote.fechaCaducidad).getTime() - Date.now()) / (1000 * 60 * 60 * 24)
-      );
+      const diasRestantes = diasHasta(lote.fechaCaducidad);
 
       alertas.push({
         tipo: 'caducidad_proxima',
@@ -171,9 +170,7 @@ export class AlertasService {
       const mp = await materiasPrimasRepository.findById(lote.materiaPrimaId);
       if (!mp) continue;
 
-      const diasCaducado = Math.ceil(
-        (Date.now() - new Date(lote.fechaCaducidad).getTime()) / (1000 * 60 * 60 * 24)
-      );
+      const diasCaducado = Math.abs(diasHasta(lote.fechaCaducidad));
 
       alertas.push({
         tipo: 'caducado',

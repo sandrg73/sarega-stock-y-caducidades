@@ -7,7 +7,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ESTADO_SANITARIO_LABEL, loteService } from '@/lib/services/loteService';
 import { crearUbicacion } from '@/lib/services/organizacionService';
-import { hoyCalendario } from '@/lib/fechasLote';
+import { diasHasta, hoyCalendario } from '@/lib/fechasLote';
+import { motivoNoUtilizable } from '@/services/stockService';
 
 type Catalogo = Awaited<ReturnType<typeof loteService.catalogo>>;
 export type ModoLote = 'alta' | 'ficha' | 'movimiento';
@@ -41,6 +42,12 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar, onUbicaci
   const [estrategia, setEstrategia] = useState<'FEFO' | 'FIFO' | 'lote'>('FEFO');
   const [estadoSanitario, setEstadoSanitario] = useState<EstadoSanitarioLote>(lote?.estadoSanitario ?? 'apto');
   const [motivoSanitario, setMotivoSanitario] = useState('');
+  const [fechaApertura, setFechaApertura] = useState(lote?.fechaApertura ?? '');
+  const [fechaLimiteApertura, setFechaLimiteApertura] = useState(lote?.fechaLimiteTrasApertura ?? '');
+  const [evaluarPreferente, setEvaluarPreferente] = useState(false);
+  const [resultadoEvaluacion, setResultadoEvaluacion] = useState<'autorizado' | 'no_autorizado'>('autorizado');
+  const [motivoEvaluacion, setMotivoEvaluacion] = useState('');
+  const [responsableEvaluacion, setResponsableEvaluacion] = useState('');
   const [motivo, setMotivo] = useState('');
   const [responsable, setResponsable] = useState('');
   const [historial, setHistorial] = useState<Movimiento[]>();
@@ -87,12 +94,15 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar, onUbicaci
       if (modo === 'alta') {
         if (!producto || !proveedorId) throw new Error('Selecciona el producto y el proveedor.');
         await loteService.create({ ...campos, establecimientoId, materiaPrimaId: producto.id, proveedorId, unidad: producto.unidad, fechaEntrada,
-          fechaCaducidad: vencimiento, tipoFecha, cantidad: Number(cantidad), costeUnitario: coste === '' ? undefined : Number(coste), estado, usuarioId: responsable.trim() });
+          fechaCaducidad: vencimiento, tipoFecha, cantidad: Number(cantidad), costeUnitario: coste === '' ? undefined : Number(coste), estado, usuarioId: responsable.trim(),
+          fechaApertura: fechaApertura || undefined, fechaLimiteTrasApertura: fechaLimiteApertura || undefined });
         onGuardar('Lote y entrada registrados');
       } else if (lote && modo === 'ficha') {
         const sanitarioCambia = estadoSanitario !== (lote.estadoSanitario ?? 'apto');
         if (sanitarioCambia && !motivoSanitario.trim()) throw new Error('Indica el motivo del cambio de estado sanitario.');
-        await loteService.update(lote.id, { ...campos, estadoSanitario, motivoEstadoSanitario: sanitarioCambia ? motivoSanitario.trim() : undefined, responsable: responsable.trim() || undefined });
+        if (evaluarPreferente && (!motivoEvaluacion.trim() || !responsableEvaluacion.trim())) throw new Error('Indica el motivo y el responsable de la evaluación de consumo preferente.');
+        await loteService.update(lote.id, { ...campos, fechaApertura: fechaApertura || undefined, fechaLimiteTrasApertura: fechaLimiteApertura || undefined, estadoSanitario, motivoEstadoSanitario: sanitarioCambia ? motivoSanitario.trim() : undefined, responsable: responsable.trim() || undefined,
+          evaluacionConsumoPreferente: evaluarPreferente ? { resultado: resultadoEvaluacion, motivo: motivoEvaluacion.trim(), responsable: responsableEvaluacion.trim() } : undefined });
         onGuardar('Ficha de lote actualizada');
       } else if (lote) {
         await loteService.movimiento(lote, accion, Number(cantidad), motivo, responsable, estrategia);
@@ -117,6 +127,8 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar, onUbicaci
         <label className="space-y-1 text-sm font-medium">Fecha de entrada<Input className="rounded-xl" type="date" required value={fechaEntrada} onChange={e => setFechaEntrada(e.target.value)} /></label>
         <label className="space-y-1 text-sm font-medium">Tipo de vencimiento<select className={selector} value={tipoFecha} onChange={e => setTipoFecha(e.target.value === 'consumo_preferente' ? 'consumo_preferente' : 'caducidad')}><option value="caducidad">Caducidad</option><option value="consumo_preferente">Consumo preferente</option></select></label>
         <label className="space-y-1 text-sm font-medium">Fecha de vencimiento<Input className="rounded-xl" type="date" required min={fechaEntrada} value={vencimiento} onChange={e => setVencimiento(e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-medium">Fecha de apertura (si ya está abierto)<Input className="rounded-xl" type="date" min={fechaEntrada} max={vencimiento || undefined} value={fechaApertura} onChange={e => setFechaApertura(e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-medium">Límite de utilización tras apertura<Input className="rounded-xl" type="date" min={fechaApertura || fechaEntrada} max={vencimiento || undefined} value={fechaLimiteApertura} onChange={e => setFechaLimiteApertura(e.target.value)} /></label>
         <label className="space-y-1 text-sm font-medium">Estado inicial<select className={selector} value={estado} onChange={e => setEstado(e.target.value === 'reservado' ? 'reservado' : 'disponible')}><option value="disponible">Disponible</option><option value="reservado">Bloqueado</option></select></label>
         <label className="space-y-1 text-sm font-medium">Coste unitario (€)<Input className="rounded-xl" type="number" min="0" step="any" value={coste} onChange={e => setCoste(e.target.value)} /></label>
         <label className="space-y-1 text-sm font-medium">Responsable<Input className="rounded-xl" required value={responsable} onChange={e => setResponsable(e.target.value)} /></label>
@@ -128,6 +140,9 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar, onUbicaci
           <label className="space-y-1 text-sm font-medium">Estado sanitario<select className={selector} value={estadoSanitario} onChange={e => setEstadoSanitario(e.target.value as EstadoSanitarioLote)}>{(Object.keys(ESTADO_SANITARIO_LABEL) as EstadoSanitarioLote[]).map(k => <option key={k} value={k}>{ESTADO_SANITARIO_LABEL[k]}</option>)}</select></label>
           {estadoSanitario !== (lote?.estadoSanitario ?? 'apto') && <label className="space-y-1 text-sm font-medium">Motivo del cambio sanitario<Input className="rounded-xl" required value={motivoSanitario} onChange={e => setMotivoSanitario(e.target.value)} placeholder="Ej.: envase deteriorado en revisión" /></label>}
           <label className="space-y-1 text-sm font-medium">Responsable del cambio<Input className="rounded-xl" value={responsable} onChange={e => setResponsable(e.target.value)} placeholder="Nombre de quien registra el cambio" /></label>
+          <label className="space-y-1 text-sm font-medium">Fecha de apertura del envase<Input className="rounded-xl" type="date" min={lote?.fechaEntrada} max={lote?.fechaCaducidad} value={fechaApertura} onChange={e => setFechaApertura(e.target.value)} /></label>
+          <label className="space-y-1 text-sm font-medium">Límite de utilización tras apertura<Input className="rounded-xl" type="date" min={fechaApertura || lote?.fechaEntrada} max={lote?.fechaCaducidad} value={fechaLimiteApertura} onChange={e => setFechaLimiteApertura(e.target.value)} /></label>
+          {fechaLimiteApertura && <p className="text-sm text-muted-foreground sm:col-span-2">Días restantes tras apertura: {diasHasta(fechaLimiteApertura) < 0 ? `superado hace ${Math.abs(diasHasta(fechaLimiteApertura))} días (bloqueado)` : `${diasHasta(fechaLimiteApertura)} días`}</p>}
         </>}
         <fieldset className="grid gap-3 rounded-xl border bg-muted/25 p-3 sm:col-span-2 sm:grid-cols-2">
           <legend className="px-1 text-sm font-semibold">Ubicación {sede && `· ${sede.nombre}`}</legend>
@@ -170,6 +185,18 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar, onUbicaci
         <p className="text-sm text-muted-foreground sm:col-span-2">{accion === 'salida' && estrategia !== 'lote' ? 'Se usan solo lotes aptos del mismo producto y establecimiento. Si no alcanza el stock, no se registra ningún consumo.' : `Existencia registrada de este lote: ${formato.format(lote?.cantidadActual ?? 0)} ${lote?.unidad ?? ''}.`}</p>
         {accion !== 'ajuste' && cantidad && Number(cantidad) > (lote?.cantidadActual ?? 0) && <p role="alert" className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive sm:col-span-2">La cantidad supera la existencia registrada ({formato.format(lote?.cantidadActual ?? 0)} {lote?.unidad}). No se permiten existencias negativas.</p>}
       </div>}
+      {modo === 'ficha' && lote && lote.tipoFecha === 'consumo_preferente' && diasHasta(lote.fechaCaducidad) < 0 && <section className="space-y-3 rounded-xl border border-yellow-300 bg-yellow-50 p-3">
+        <h3 className="font-semibold text-yellow-900">Consumo preferente superado</h3>
+        <p className="text-sm text-yellow-800">La fecha de consumo preferente ({lote.fechaCaducidad.split('-').reverse().join('/')}) ya se superó. El lote no es utilizable hasta registrar una evaluación documentada que autorice su utilización.</p>
+        {lote.evaluacionConsumoPreferente && <p className="text-sm text-yellow-800">Última evaluación: {lote.evaluacionConsumoPreferente.resultado === 'autorizado' ? 'autorizado' : 'no autorizado'} · {lote.evaluacionConsumoPreferente.fecha.split('-').reverse().join('/')} · {lote.evaluacionConsumoPreferente.responsable} — {lote.evaluacionConsumoPreferente.motivo}</p>}
+        <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={evaluarPreferente} onChange={e => setEvaluarPreferente(e.target.checked)} /> Registrar nueva evaluación documentada</label>
+        {evaluarPreferente && <div className="grid gap-3 sm:grid-cols-2">
+          <label className="space-y-1 text-sm font-medium">Resultado<select className={selector} value={resultadoEvaluacion} onChange={e => setResultadoEvaluacion(e.target.value === 'no_autorizado' ? 'no_autorizado' : 'autorizado')}><option value="autorizado">Autorizar utilización</option><option value="no_autorizado">No autorizar (bloquear)</option></select></label>
+          <label className="space-y-1 text-sm font-medium">Responsable de la evaluación<Input className="rounded-xl" required value={responsableEvaluacion} onChange={e => setResponsableEvaluacion(e.target.value)} placeholder="Nombre de quien evalúa" /></label>
+          <label className="space-y-1 text-sm font-medium sm:col-span-2">Motivo de la evaluación<Textarea className="rounded-xl" required value={motivoEvaluacion} onChange={e => setMotivoEvaluacion(e.target.value)} placeholder="Ej.: envase íntegro, conservación correcta, sin alteraciones organolépticas" /></label>
+        </div>}
+      </section>}
+      {modo === 'ficha' && lote && motivoNoUtilizable(lote) && <p role="alert" className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive">{motivoNoUtilizable(lote)}</p>}
       {modo === 'ficha' && lote && <section className="space-y-3 rounded-xl border bg-muted/30 p-3">
         <p className="break-all text-xs text-muted-foreground">Identificador interno: {lote.id}</p>
         <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">{[['Inicial', formato.format(lote.cantidadInicial)], ['Existencia física', formato.format(lote.cantidadActual)], ['Consumo registrado', formato.format(lote.cantidadConsumida ?? (historial?.length ? Number(total('salida').replace(/\./g, '').replace(',', '.')) : 0))], ['Retirada registrada', formato.format(lote.cantidadRetirada ?? (historial?.length ? Number(total('merma').replace(/\./g, '').replace(',', '.')) : 0))]].map(([label, valor]) => <div key={label}><p className="text-muted-foreground">{label}</p><p className="font-semibold">{valor} {lote.unidad}</p></div>)}</div>

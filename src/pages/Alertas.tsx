@@ -3,79 +3,129 @@
 import { useState, useEffect, useMemo } from 'react';
 import { format, parseISO } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { 
-  Card, 
-  CardContent, 
-  CardHeader, 
-  CardTitle 
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle
 } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Progress } from '@/components/ui/progress';
+import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/use-toast';
 import {
-  AlertTriangle, CheckCircle, AlertCircle, Clock, Download, Filter, ChevronUp, ChevronDown,
-  Box, Calendar, Package, Truck, MoreHorizontal, Eye, RotateCcw, RefreshCw,
-  TrendingUp, TrendingDown, Minus, Plus, Info
+  AlertTriangle, CheckCircle, AlertCircle, Clock, Download, RefreshCw,
+  Box, Calendar, Package, Truck, Plus, Info, Settings2, ClipboardCheck
 } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
-import { 
-  alertaService, 
-  exportToCSV, 
-  DIAS_ALERTA_AMARILLO,
-  DIAS_ALERTA_ROJO,
-  ALERTA_COLORES
-} from '@/lib/services';
+import { alertaService, exportToCSV } from '@/lib/services';
 import type { AlertaDeLote as AlertaLote, TabAlerta as TabType } from '@/lib/services/alertaService';
-import type { AlertaNivel } from '@/lib/types';
+import { CONFIG_SEMAFORO_DEFECTO, SEMAFORO_LABEL, motivoCaducidadTexto } from '@/lib/semaforoCaducidades';
+import type { ConfigSemaforo, NivelSemaforo } from '@/lib/semaforoCaducidades';
 
 const TABS: { id: TabType; label: string; icon: React.ReactNode; color: string }[] = [
   { id: 'all', label: 'Todas', icon: <AlertTriangle className="h-4 w-4" />, color: 'text-primary' },
-  { id: 'rojo', label: 'Urgente', icon: <AlertCircle className="h-4 w-4" />, color: 'text-red-500' },
-  { id: 'amarillo', label: 'Próximo', icon: <AlertTriangle className="h-4 w-4" />, color: 'text-yellow-500' },
-  { id: 'verde', label: 'Normal', icon: <CheckCircle className="h-4 w-4" />, color: 'text-green-500' },
-  { id: 'caducados', label: 'Caducados', icon: <Clock className="h-4 w-4" />, color: 'text-gray-500' },
+  { id: 'rojo', label: 'Rojo', icon: <AlertCircle className="h-4 w-4" />, color: 'text-red-500' },
+  { id: 'naranja', label: 'Naranja', icon: <Clock className="h-4 w-4" />, color: 'text-orange-500' },
+  { id: 'amarillo', label: 'Amarillo', icon: <Clock className="h-4 w-4" />, color: 'text-yellow-500' },
+  { id: 'verde', label: 'Verde', icon: <CheckCircle className="h-4 w-4" />, color: 'text-green-500' },
+  { id: 'gris', label: 'Gris', icon: <Box className="h-4 w-4" />, color: 'text-gray-500' },
+  { id: 'caducados', label: 'Caducados', icon: <AlertCircle className="h-4 w-4" />, color: 'text-red-700' },
 ];
+
+const NIVEL_BADGE: Record<NivelSemaforo, string> = {
+  rojo: 'bg-red-100 text-red-700',
+  naranja: 'bg-orange-100 text-orange-700',
+  amarillo: 'bg-yellow-100 text-yellow-700',
+  verde: 'bg-green-100 text-green-700',
+  gris: 'bg-gray-100 text-gray-700',
+};
+
+const NIVEL_TEXTO: Record<NivelSemaforo, string> = {
+  rojo: 'bg-red-600',
+  naranja: 'text-orange-600',
+  amarillo: 'text-yellow-600',
+  verde: 'text-green-600',
+  gris: 'text-gray-500',
+};
+
+const NIVEL_FONDO: Record<NivelSemaforo, string> = {
+  rojo: 'bg-red-50 border-red-200',
+  naranja: 'bg-orange-50 border-orange-200',
+  amarillo: 'bg-yellow-50 border-yellow-200',
+  verde: 'bg-green-50 border-green-200',
+  gris: 'bg-gray-50 border-gray-200',
+};
+
+const NIVEL_ICONO_BG: Record<NivelSemaforo, string> = {
+  rojo: 'bg-red-100 text-red-600',
+  naranja: 'bg-orange-100 text-orange-600',
+  amarillo: 'bg-yellow-100 text-yellow-600',
+  verde: 'bg-green-100 text-green-600',
+  gris: 'bg-gray-100 text-gray-500',
+};
 
 export default function Alertas() {
   const [alertasLotes, setAlertasLotes] = useState<AlertaLote[]>([]);
   const [activeTab, setActiveTab] = useState<TabType>('all');
   const [sortConfig, setSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' }>({ key: 'fechaCaducidad', direction: 'asc' });
   const [loading, setLoading] = useState(true);
+  const [config, setConfig] = useState<ConfigSemaforo>(CONFIG_SEMAFORO_DEFECTO);
+  const [mostrarConfig, setMostrarConfig] = useState(false);
+  const [guardandoConfig, setGuardandoConfig] = useState(false);
   const { toast } = useToast();
 
-  // Load data
   useEffect(() => {
     loadData();
   }, []);
 
   const loadData = async () => {
     try {
-      const data = await alertaService.getAllAlertas();
+      const [data, cfg] = await Promise.all([alertaService.getAllAlertas(), alertaService.getConfigSemaforo()]);
       setAlertasLotes(data);
+      setConfig(cfg);
     } catch (error) {
-      toast({ 
-        title: 'Error', 
+      toast({
+        title: 'Error',
         description: 'No se pudieron cargar las alertas.',
-        variant: 'destructive' 
+        variant: 'destructive'
       });
     } finally {
       setLoading(false);
     }
   };
 
-  // Filter by tab
+  const guardarConfig = async () => {
+    setGuardandoConfig(true);
+    try {
+      const guardada = await alertaService.guardarConfigSemaforo(config);
+      setConfig(guardada);
+      setMostrarConfig(false);
+      toast({ title: 'Configuración guardada', description: 'Los días de anticipación del semáforo se han actualizado.' });
+      await loadData();
+    } catch (e) {
+      toast({ title: 'No se pudo guardar', description: e instanceof Error ? e.message : undefined, variant: 'destructive' });
+    } finally {
+      setGuardandoConfig(false);
+    }
+  };
+
   const filteredAlertas = useMemo(() => {
     switch (activeTab) {
       case 'rojo':
-        return alertasLotes.filter(a => a.nivelAlerta === 'rojo' && a.estado !== 'caducado' && a.diasRestantes >= 0);
+        return alertasLotes.filter(a => a.nivelAlerta === 'rojo' && !a.evaluacion.caducidadSuperada && !a.evaluacion.limiteAperturaSuperado && !a.evaluacion.consumoPreferentePendienteEvaluacion);
+      case 'naranja':
+        return alertasLotes.filter(a => a.nivelAlerta === 'naranja');
       case 'amarillo':
         return alertasLotes.filter(a => a.nivelAlerta === 'amarillo');
       case 'verde':
         return alertasLotes.filter(a => a.nivelAlerta === 'verde');
+      case 'gris':
+        return alertasLotes.filter(a => a.nivelAlerta === 'gris');
       case 'caducados':
-        return alertasLotes.filter(a => a.estado === 'caducado' || a.diasRestantes < 0);
+        return alertasLotes.filter(a => a.evaluacion.caducidadSuperada || a.evaluacion.limiteAperturaSuperado || a.evaluacion.consumoPreferentePendienteEvaluacion);
       default:
         return alertasLotes;
     }
@@ -94,21 +144,15 @@ export default function Alertas() {
     });
   }, [filteredAlertas, sortConfig]);
 
-  const handleSort = (key: string) => {
-    setSortConfig(prev => ({
-      key,
-      direction: prev.key === key && prev.direction === 'asc' ? 'desc' : 'asc'
-    }));
-  };
-
-  // Count for tabs
   const tabCounts = useMemo(() => {
     return {
       all: alertasLotes.length,
-      rojo: alertasLotes.filter(a => a.nivelAlerta === 'rojo' && a.estado !== 'caducado' && a.diasRestantes >= 0).length,
+      rojo: alertasLotes.filter(a => a.nivelAlerta === 'rojo' && !a.evaluacion.caducidadSuperada && !a.evaluacion.limiteAperturaSuperado && !a.evaluacion.consumoPreferentePendienteEvaluacion).length,
+      naranja: alertasLotes.filter(a => a.nivelAlerta === 'naranja').length,
       amarillo: alertasLotes.filter(a => a.nivelAlerta === 'amarillo').length,
       verde: alertasLotes.filter(a => a.nivelAlerta === 'verde').length,
-      caducados: alertasLotes.filter(a => a.estado === 'caducado' || a.diasRestantes < 0).length,
+      gris: alertasLotes.filter(a => a.nivelAlerta === 'gris').length,
+      caducados: alertasLotes.filter(a => a.evaluacion.caducidadSuperada || a.evaluacion.limiteAperturaSuperado || a.evaluacion.consumoPreferentePendienteEvaluacion).length,
     };
   }, [alertasLotes]);
 
@@ -119,8 +163,14 @@ export default function Alertas() {
       Proveedor: a.proveedorNombre,
       Entrada: format(parseISO(a.fechaEntrada), 'dd/MM/yyyy', { locale: es }),
       Caducidad: format(parseISO(a.fechaCaducidad), 'dd/MM/yyyy', { locale: es }),
+      'Tipo de fecha': a.tipoFecha === 'consumo_preferente' ? 'Consumo preferente' : 'Caducidad',
+      Apertura: a.fechaApertura ? format(parseISO(a.fechaApertura), 'dd/MM/yyyy', { locale: es }) : '',
+      'Límite tras apertura': a.fechaLimiteTrasApertura ? format(parseISO(a.fechaLimiteTrasApertura), 'dd/MM/yyyy', { locale: es }) : '',
       'Días Restantes': a.diasRestantes < 0 ? `Vencido hace ${Math.abs(a.diasRestantes)} días` : a.diasRestantes === 0 ? 'Hoy' : `${a.diasRestantes} días`,
-      'Nivel Alerta': a.nivelAlerta.toUpperCase(),
+      'Días tras apertura': a.diasTrasApertura === undefined ? '' : a.diasTrasApertura < 0 ? `Superado hace ${Math.abs(a.diasTrasApertura)} días` : `${a.diasTrasApertura} días`,
+      'Nivel Semáforo': SEMAFORO_LABEL[a.nivelAlerta],
+      Motivo: motivoCaducidadTexto(a.evaluacion),
+      'Evaluación consumo preferente': a.evaluacionConsumoPreferente ? `${a.evaluacionConsumoPreferente.resultado} · ${a.evaluacionConsumoPreferente.responsable} · ${a.evaluacionConsumoPreferente.motivo}` : '',
       Estado: a.estado,
       Cantidad: `${a.cantidad} ${a.unidad || ''}`,
       Ubicación: /^\s*[=+@-]|^[\t\n\r]/.test(a.ubicacionVisible) ? `'${a.ubicacionVisible}` : a.ubicacionVisible,
@@ -130,81 +180,52 @@ export default function Alertas() {
     toast({ title: 'Exportado', description: 'CSV descargado correctamente.' });
   };
 
-  // Render alert card
   const renderAlertaCard = (alerta: AlertaLote) => {
-    const styles = ALERTA_COLORES[alerta.nivelAlerta];
-    const isCaducado = alerta.estado === 'caducado' || alerta.diasRestantes < 0;
+    const ev = alerta.evaluacion;
+    const nivel = alerta.nivelAlerta;
     const diasAbs = Math.abs(alerta.diasRestantes);
-    
+    const esPreferentePendiente = ev.consumoPreferentePendienteEvaluacion;
+
     return (
-      <Card 
-        key={alerta.id} 
-        className={cn(
-          'hover:shadow-md transition-shadow',
-          styles.border,
-          isCaducado && 'bg-red-50 border-red-200',
-          alerta.nivelAlerta === 'amarillo' && 'bg-yellow-50 border-yellow-200',
-          alerta.nivelAlerta === 'rojo' && !isCaducado && 'bg-red-50 border-red-200',
-          alerta.nivelAlerta === 'verde' && 'bg-green-50 border-green-200'
-        )}
+      <Card
+        key={alerta.id}
+        className={cn('hover:shadow-md transition-shadow', NIVEL_FONDO[nivel])}
       >
         <CardContent className="p-4">
           <div className="flex items-start gap-4">
-            {/* Alert indicator */}
             <div className={cn(
               'flex-shrink-0 w-12 h-12 rounded-xl flex items-center justify-center',
-              styles.bg, styles.text
+              NIVEL_ICONO_BG[nivel]
             )}>
-              {isCaducado ? (
+              {nivel === 'rojo' ? (
                 <AlertCircle className="h-6 w-6" />
-              ) : alerta.nivelAlerta === 'rojo' ? (
-                <AlertTriangle className="h-6 w-6" />
-              ) : alerta.nivelAlerta === 'amarillo' ? (
+              ) : nivel === 'naranja' || nivel === 'amarillo' ? (
                 <Clock className="h-6 w-6" />
-              ) : (
+              ) : nivel === 'verde' ? (
                 <CheckCircle className="h-6 w-6" />
+              ) : (
+                <Box className="h-6 w-6" />
               )}
             </div>
-            
-            {/* Main info */}
+
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="font-semibold text-foreground truncate">{alerta.materiaPrimaNombre}</h3>
-                <Badge className={cn(
-                  'gap-1 font-medium',
-                  isCaducado && 'bg-red-100 text-red-700',
-                  alerta.nivelAlerta === 'rojo' && !isCaducado && 'bg-red-100 text-red-700',
-                  alerta.nivelAlerta === 'amarillo' && 'bg-yellow-100 text-yellow-700',
-                  alerta.nivelAlerta === 'verde' && 'bg-green-100 text-green-700'
-                )}>
-                  {isCaducado ? (
-                    <>
-                      <AlertCircle className="h-3 w-3" />
-                      CADUCADO
-                    </>
-                  ) : alerta.nivelAlerta === 'rojo' ? (
-                    <>
-                      <AlertTriangle className="h-3 w-3" />
-                      URGENTE
-                    </>
-                  ) : alerta.nivelAlerta === 'amarillo' ? (
-                    <>
-                      <Clock className="h-3 w-3" />
-                      PRÓXIMO
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle className="h-3 w-3" />
-                      NORMAL
-                    </>
-                  )}
+                <Badge className={cn('gap-1 font-medium', NIVEL_BADGE[nivel])}>
+                  {motivoCaducidadTexto(ev).toUpperCase()}
                 </Badge>
                 <Badge variant="secondary" className="gap-1">
                   <Box className="h-3 w-3" />
                   {alerta.numeroLote}
                 </Badge>
+                {alerta.tipoFecha === 'consumo_preferente' && (
+                  <Badge variant="outline" className="gap-1">
+                    <ClipboardCheck className="h-3 w-3" />
+                    Consumo preferente
+                  </Badge>
+                )}
               </div>
-              
+
               <div className="mt-2 flex flex-wrap gap-4 text-sm text-muted-foreground">
                 <span className="flex items-center gap-1">
                   <Truck className="h-3.5 w-3.5" />
@@ -212,8 +233,15 @@ export default function Alertas() {
                 </span>
                 <span className="flex items-center gap-1">
                   <Calendar className="h-3.5 w-3.5" />
-                  Caduca: {format(parseISO(alerta.fechaCaducidad), 'dd/MM/yyyy', { locale: es })}
+                  {alerta.tipoFecha === 'consumo_preferente' ? 'Consumo preferente' : 'Caduca'}: {format(parseISO(alerta.fechaCaducidad), 'dd/MM/yyyy', { locale: es })}
                 </span>
+                {alerta.fechaApertura && (
+                  <span className="flex items-center gap-1">
+                    <Calendar className="h-3.5 w-3.5" />
+                    Apertura: {format(parseISO(alerta.fechaApertura), 'dd/MM/yyyy', { locale: es })}
+                    {alerta.fechaLimiteTrasApertura && ` · Límite: ${format(parseISO(alerta.fechaLimiteTrasApertura), 'dd/MM/yyyy', { locale: es })}`}
+                  </span>
+                )}
                 <span className="flex items-center gap-1">
                   <Package className="h-3.5 w-3.5" />
                   {alerta.cantidad} {alerta.unidad || ''}
@@ -225,21 +253,31 @@ export default function Alertas() {
                   </span>
                 )}
               </div>
-              
+
+              {esPreferentePendiente && (
+                <p className="mt-2 rounded-lg bg-yellow-100 p-2 text-sm text-yellow-900">
+                  Consumo preferente superado: se requiere una evaluación documentada antes de autorizar su utilización. Regístrala en la ficha del lote.
+                </p>
+              )}
+              {ev.caducidadSuperada && (
+                <p className="mt-2 rounded-lg bg-red-100 p-2 text-sm text-red-800">
+                  Producto caducado: su utilización está bloqueada automáticamente. Retíralo del almacén.
+                </p>
+              )}
+              {ev.limiteAperturaSuperado && (
+                <p className="mt-2 rounded-lg bg-red-100 p-2 text-sm text-red-800">
+                  Límite de utilización tras apertura superado: su utilización está bloqueada automáticamente.
+                </p>
+              )}
+
               {alerta.notas && (
                 <p className="mt-2 text-sm text-muted-foreground italic">{alerta.notas}</p>
               )}
             </div>
-            
-            {/* Days remaining / progress */}
+
             <div className="flex-shrink-0 w-48 text-right">
-              <div className={cn('text-2xl font-bold', 
-                isCaducado && 'text-red-600',
-                alerta.nivelAlerta === 'rojo' && !isCaducado && 'text-red-600',
-                alerta.nivelAlerta === 'amarillo' && 'text-yellow-600',
-                alerta.nivelAlerta === 'verde' && 'text-green-600'
-              )}>
-                {isCaducado ? (
+              <div className={cn('text-2xl font-bold', NIVEL_TEXTO[nivel])}>
+                {alerta.diasRestantes < 0 ? (
                   <>
                     +{diasAbs}d
                     <span className="block text-xs font-normal mt-1">vencido</span>
@@ -247,7 +285,7 @@ export default function Alertas() {
                 ) : alerta.diasRestantes === 0 ? (
                   <>
                     HOY
-                    <span className="block text-xs font-normal mt-1">caduca</span>
+                    <span className="block text-xs font-normal mt-1">vence</span>
                   </>
                 ) : (
                   <>
@@ -256,16 +294,22 @@ export default function Alertas() {
                   </>
                 )}
               </div>
-              
-              {/* Progress bar for visual urgency */}
-              {!isCaducado && alerta.diasRestantes <= 30 && (
+
+              {alerta.diasTrasApertura !== undefined && (
+                <p className={cn('mt-1 text-xs', alerta.diasTrasApertura < 0 ? 'text-red-600 font-medium' : 'text-muted-foreground')}>
+                  Tras apertura: {alerta.diasTrasApertura < 0 ? `superado hace ${Math.abs(alerta.diasTrasApertura)}d` : `${alerta.diasTrasApertura}d`}
+                </p>
+              )}
+
+              {!ev.caducidadSuperada && alerta.diasRestantes >= 0 && alerta.diasRestantes <= 30 && (
                 <div className="mt-2">
-                  <Progress 
-                    value={Math.max(0, Math.min(100, 100 - (alerta.diasRestantes / 30) * 100))} 
-                    className={cn('h-1.5', 
-                      alerta.nivelAlerta === 'rojo' && 'bg-red-500',
-                      alerta.nivelAlerta === 'amarillo' && 'bg-yellow-500',
-                      alerta.nivelAlerta === 'verde' && 'bg-green-500'
+                  <Progress
+                    value={Math.max(0, Math.min(100, 100 - (alerta.diasRestantes / 30) * 100))}
+                    className={cn('h-1.5',
+                      nivel === 'rojo' && 'bg-red-500',
+                      nivel === 'naranja' && 'bg-orange-500',
+                      nivel === 'amarillo' && 'bg-yellow-500',
+                      nivel === 'verde' && 'bg-green-500'
                     )}
                   />
                 </div>
@@ -290,7 +334,6 @@ export default function Alertas() {
     );
   }
 
-  // Check if no alerts
   if (alertasLotes.length === 0) {
     return (
       <div className="space-y-6">
@@ -301,7 +344,7 @@ export default function Alertas() {
               SAREGA STOCKS Y CADUCIDADES
             </h1>
             <p className="text-muted-foreground mt-1">
-              Semáforo de control de caducidades
+              Semáforo inteligente de control de caducidades
             </p>
           </div>
         </div>
@@ -327,7 +370,6 @@ export default function Alertas() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
@@ -335,10 +377,13 @@ export default function Alertas() {
             SAREGA STOCKS Y CADUCIDADES
           </h1>
           <p className="text-muted-foreground mt-1">
-            Semáforo de control: 🔴 Urgente (&lt;{DIAS_ALERTA_ROJO}d) · 🟡 Próximo ({DIAS_ALERTA_ROJO}-{DIAS_ALERTA_AMARILLO}d) · 🟢 Normal (&gt;{DIAS_ALERTA_AMARILLO}d)
+            Semáforo de control: 🔴 Urgente (≤{config.diasRojo}d) · 🟠 Próximo a vencer (≤{config.diasNaranja}d) · 🟡 Seguimiento (≤{config.diasAmarillo}d) · 🟢 Dentro de plazo · ⚪ Agotado/retirado
           </p>
         </div>
         <div className="flex gap-2">
+          <Button variant="outline" onClick={() => setMostrarConfig(v => !v)}>
+            <Settings2 className="h-4 w-4 mr-2" /> Anticipación
+          </Button>
           <Button variant="outline" onClick={loadData}>
             <RefreshCw className="h-4 w-4 mr-2" /> Actualizar
           </Button>
@@ -348,8 +393,41 @@ export default function Alertas() {
         </div>
       </div>
 
-      {/* Summary Cards */}
-      <div className="grid gap-4 md:grid-cols-5">
+      {mostrarConfig && (
+        <Card className="border-primary/30">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Settings2 className="h-5 w-5" />
+              Días de anticipación del semáforo
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <label className="space-y-1 text-sm font-medium">
+                <span className="flex items-center gap-2"><span className="h-3 w-3 rounded-full bg-red-500" /> Rojo · urgente (días)</span>
+                <Input className="rounded-xl" type="number" min="0" step="1" value={config.diasRojo} onChange={e => setConfig(c => ({ ...c, diasRojo: Number(e.target.value) }))} />
+              </label>
+              <label className="space-y-1 text-sm font-medium">
+                <span className="flex items-center gap-2"><span className="h-3 w-3 rounded-full bg-orange-500" /> Naranja · próximo a vencer (días)</span>
+                <Input className="rounded-xl" type="number" min="0" step="1" value={config.diasNaranja} onChange={e => setConfig(c => ({ ...c, diasNaranja: Number(e.target.value) }))} />
+              </label>
+              <label className="space-y-1 text-sm font-medium">
+                <span className="flex items-center gap-2"><span className="h-3 w-3 rounded-full bg-yellow-500" /> Amarillo · seguimiento (días)</span>
+                <Input className="rounded-xl" type="number" min="0" step="1" value={config.diasAmarillo} onChange={e => setConfig(c => ({ ...c, diasAmarillo: Number(e.target.value) }))} />
+              </label>
+            </div>
+            <p className="mt-3 text-sm text-muted-foreground">
+              Los umbrales se aplican a los días de calendario restantes hasta la fecha de vencimiento y hasta el límite tras apertura (el más restrictivo manda). La configuración se guarda por empresa.
+            </p>
+            <div className="mt-4 flex gap-2">
+              <Button onClick={guardarConfig} disabled={guardandoConfig}>{guardandoConfig ? 'Guardando…' : 'Guardar configuración'}</Button>
+              <Button variant="ghost" onClick={() => setMostrarConfig(false)}>Cancelar</Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      <div className="grid gap-4 md:grid-cols-4 lg:grid-cols-7">
         {TABS.map(tab => (
           <Card key={tab.id} className={cn(
             'cursor-pointer transition-all hover:shadow-md',
@@ -361,11 +439,13 @@ export default function Alertas() {
                   <p className="text-sm text-muted-foreground">{tab.label}</p>
                   <p className="text-3xl font-bold text-foreground">{tabCounts[tab.id]}</p>
                 </div>
-                <div className={cn('p-3 rounded-xl', 
+                <div className={cn('p-3 rounded-xl',
                   tab.id === 'rojo' && 'bg-red-100',
+                  tab.id === 'naranja' && 'bg-orange-100',
                   tab.id === 'amarillo' && 'bg-yellow-100',
                   tab.id === 'verde' && 'bg-green-100',
-                  tab.id === 'caducados' && 'bg-gray-100',
+                  tab.id === 'gris' && 'bg-gray-100',
+                  tab.id === 'caducados' && 'bg-red-100',
                   tab.id === 'all' && 'bg-primary/10'
                 )}>
                   <span className={cn('text-2xl', tab.color)}>{tab.icon}</span>
@@ -376,30 +456,32 @@ export default function Alertas() {
         ))}
       </div>
 
-      {/* Tabs */}
       <Tabs value={activeTab} onValueChange={value => { const tab = TABS.find(t => t.id === value); if (tab) setActiveTab(tab.id); }} className="w-full">
-        <TabsList className="grid w-full grid-cols-5">
+        <TabsList className="grid w-full grid-cols-7">
           {TABS.map(tab => (
-            <TabsTrigger 
-              key={tab.id} 
-              value={tab.id} 
-              className={cn(
-                'gap-1 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground',
+            <TabsTrigger
+              key={tab.id}
+              value={tab.id}
+              className={cn('gap-1 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground',
                 tab.id === 'rojo' && 'text-red-600',
+                tab.id === 'naranja' && 'text-orange-600',
                 tab.id === 'amarillo' && 'text-yellow-600',
                 tab.id === 'verde' && 'text-green-600',
-                tab.id === 'caducados' && 'text-gray-600'
+                tab.id === 'gris' && 'text-gray-600',
+                tab.id === 'caducados' && 'text-red-700'
               )}
             >
               {tab.icon}
-              <span>{tab.label}</span>
-              <Badge 
-                variant="secondary" 
-                className={cn('ml-auto', 
+              <span className="hidden sm:inline">{tab.label}</span>
+              <Badge
+                variant="secondary"
+                className={cn('ml-auto',
                   tab.id === 'rojo' && 'bg-red-100 text-red-700',
+                  tab.id === 'naranja' && 'bg-orange-100 text-orange-700',
                   tab.id === 'amarillo' && 'bg-yellow-100 text-yellow-700',
                   tab.id === 'verde' && 'bg-green-100 text-green-700',
-                  tab.id === 'caducados' && 'bg-gray-100 text-gray-700'
+                  tab.id === 'gris' && 'bg-gray-100 text-gray-700',
+                  tab.id === 'caducados' && 'bg-red-100 text-red-700'
                 )}
               >
                 {tabCounts[tab.id]}
@@ -408,7 +490,6 @@ export default function Alertas() {
           ))}
         </TabsList>
 
-        {/* Tab Content */}
         {TABS.map(tab => (
           <TabsContent key={tab.id} value={tab.id} className="mt-4">
             {sortedAlertas.length === 0 ? (
@@ -420,7 +501,7 @@ export default function Alertas() {
                       {tab.id === 'all' ? 'No hay lotes registrados' : `No hay alertas ${tab.label.toLowerCase()}`}
                     </h3>
                     <p className="text-muted-foreground">
-                      {tab.id === 'all' 
+                      {tab.id === 'all'
                         ? 'Empieza añadiendo tus primeros lotes en la sección Lotes'
                         : '¡Excelente! Todo está en orden en esta categoría.'}
                     </p>
@@ -443,7 +524,6 @@ export default function Alertas() {
         ))}
       </Tabs>
 
-      {/* Legend */}
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
@@ -452,36 +532,46 @@ export default function Alertas() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="grid gap-3 sm:grid-cols-4">
-            <div className={cn('p-3 rounded-lg flex items-center gap-3', ALERTA_COLORES.rojo.bg, ALERTA_COLORES.rojo.border)}>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="p-3 rounded-lg flex items-center gap-3 bg-red-50 border border-red-200">
               <div className="w-4 h-4 rounded-full bg-red-500" />
               <div>
-                <p className="font-medium text-red-700">🔴 Urgente / Caducado</p>
-                <p className="text-sm text-red-600">Menos de {DIAS_ALERTA_ROJO} días o ya caducado. Acción inmediata requerida.</p>
+                <p className="font-medium text-red-700">🔴 Rojo · urgente</p>
+                <p className="text-sm text-red-600">Caducado, límite tras apertura superado, consumo preferente pendiente de evaluación o ≤{config.diasRojo} días. Actuación inmediata.</p>
               </div>
             </div>
-            <div className={cn('p-3 rounded-lg flex items-center gap-3', ALERTA_COLORES.amarillo.bg, ALERTA_COLORES.amarillo.border)}>
+            <div className="p-3 rounded-lg flex items-center gap-3 bg-orange-50 border border-orange-200">
+              <div className="w-4 h-4 rounded-full bg-orange-500" />
+              <div>
+                <p className="font-medium text-orange-700">🟠 Naranja · próximo a vencer</p>
+                <p className="text-sm text-orange-600">≤{config.diasNaranja} días restantes. Priorizar su consumo.</p>
+              </div>
+            </div>
+            <div className="p-3 rounded-lg flex items-center gap-3 bg-yellow-50 border border-yellow-200">
               <div className="w-4 h-4 rounded-full bg-yellow-500" />
               <div>
-                <p className="font-medium text-yellow-700">🟡 Próximo a caducar</p>
-                <p className="text-sm text-yellow-600">Entre {DIAS_ALERTA_ROJO} y {DIAS_ALERTA_AMARILLO} días. Planificar consumo.</p>
+                <p className="font-medium text-yellow-700">🟡 Amarillo · seguimiento</p>
+                <p className="text-sm text-yellow-600">≤{config.diasAmarillo} días restantes. Vigilar y planificar.</p>
               </div>
             </div>
-            <div className={cn('p-3 rounded-lg flex items-center gap-3', ALERTA_COLORES.verde.bg, ALERTA_COLORES.verde.border)}>
+            <div className="p-3 rounded-lg flex items-center gap-3 bg-green-50 border border-green-200">
               <div className="w-4 h-4 rounded-full bg-green-500" />
               <div>
-                <p className="font-medium text-green-700">🟢 Normal</p>
-                <p className="text-sm text-green-600">Más de {DIAS_ALERTA_AMARILLO} días. Sin riesgo inmediato.</p>
+                <p className="font-medium text-green-700">🟢 Verde · dentro de plazo</p>
+                <p className="text-sm text-green-600">Más de {config.diasAmarillo} días. Sin riesgo inmediato.</p>
               </div>
             </div>
             <div className="p-3 rounded-lg flex items-center gap-3 bg-gray-100 border border-gray-200">
               <div className="w-4 h-4 rounded-full bg-gray-400" />
               <div>
-                <p className="font-medium text-gray-700">⚫ Caducado</p>
-                <p className="text-sm text-gray-600">Fecha de caducidad pasada. Retirar y desechar.</p>
+                <p className="font-medium text-gray-700">⚪ Gris · agotado/retirado</p>
+                <p className="text-sm text-gray-600">Sin existencias, retirado o inactivo.</p>
               </div>
             </div>
           </div>
+          <p className="mt-4 text-sm text-muted-foreground">
+            Los días restantes se calculan por fechas de calendario, sin horas ni zonas horarias. La fecha de caducidad superada bloquea automáticamente la utilización; el consumo preferente superado exige una evaluación documentada en la ficha del lote antes de autorizar su uso.
+          </p>
         </CardContent>
       </Card>
     </div>

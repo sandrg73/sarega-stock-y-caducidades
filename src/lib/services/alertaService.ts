@@ -1,16 +1,18 @@
 import { lotesRepository, materiasPrimasRepository, proveedoresRepository } from '@/db/repositories';
-import { diasHasta } from '@/lib/fechasLote';
 import type { Establecimiento, Lote } from '@/db/schema';
 import { conUbicacionVisible } from '@/lib/ubicacionLote';
 import { ambitoInventario } from './empresaHelper';
-import type { AlertaNivel } from '../types';
-import { DIAS_ALERTA_AMARILLO, DIAS_ALERTA_ROJO } from '../types';
+import { evaluarCaducidad, guardarConfigSemaforo, obtenerConfigSemaforo } from '@/lib/semaforoCaducidades';
+import type { ConfigSemaforo, EvaluacionCaducidad, NivelSemaforo } from '@/lib/semaforoCaducidades';
 
-export type TabAlerta = 'all' | 'rojo' | 'amarillo' | 'verde' | 'caducados';
+export type TabAlerta = 'all' | 'rojo' | 'naranja' | 'amarillo' | 'verde' | 'gris' | 'caducados';
 type TabType = TabAlerta;
+
 export interface AlertaDeLote extends Lote {
   diasRestantes: number;
-  nivelAlerta: AlertaNivel;
+  diasTrasApertura?: number;
+  nivelAlerta: NivelSemaforo;
+  evaluacion: EvaluacionCaducidad;
   materiaPrimaNombre: string;
   proveedorNombre: string;
   cantidad: number;
@@ -21,44 +23,49 @@ export interface AlertaDeLote extends Lote {
 type AlertaLote = AlertaDeLote;
 
 export class AlertaService {
-  private calculateDiasRestantes(fechaCaducidad: string): number {
-    return diasHasta(fechaCaducidad);
-  }
-
-  private getAlertaNivel(dias: number, estado: Lote['estado']): AlertaNivel {
-    if (estado === 'caducado' || dias < 0) return 'rojo';
-    if (dias <= DIAS_ALERTA_ROJO) return 'rojo';
-    if (dias <= DIAS_ALERTA_AMARILLO) return 'amarillo';
-    return 'verde';
-  }
-
-  private async enrichLote(lote: Lote, sede?: Establecimiento): Promise<AlertaLote> {
+  private async enrichLote(lote: Lote, config: ConfigSemaforo, sede?: Establecimiento): Promise<AlertaLote> {
     const [materia, proveedor] = await Promise.all([
       materiasPrimasRepository.findById(lote.materiaPrimaId),
       lote.proveedorId ? proveedoresRepository.findById(lote.proveedorId) : undefined,
     ]);
 
-    const diasRestantes = this.calculateDiasRestantes(lote.fechaCaducidad);
-    const nivelAlerta = this.getAlertaNivel(diasRestantes, lote.estado);
+    const evaluacion = evaluarCaducidad(lote, config);
 
     return {
       ...conUbicacionVisible(lote, sede),
       cantidad: lote.cantidadActual,
       notas: lote.observaciones,
-      diasRestantes,
-      nivelAlerta,
+      diasRestantes: evaluacion.diasRestantes,
+      diasTrasApertura: evaluacion.diasTrasApertura,
+      nivelAlerta: evaluacion.nivel,
+      evaluacion,
       materiaPrimaNombre: materia?.empresaId === lote.empresaId && !materia.deletedAt ? materia.nombre : 'Desconocida',
       proveedorNombre: proveedor?.empresaId === lote.empresaId && !proveedor.deletedAt ? proveedor.nombre : 'Desconocido',
     };
   }
 
+  async getConfigSemaforo(): Promise<ConfigSemaforo> {
+    const { empresa } = await ambitoInventario();
+    if (!empresa) return { diasRojo: 2, diasNaranja: 5, diasAmarillo: 7 };
+    return obtenerConfigSemaforo(empresa.id);
+  }
+
+  async guardarConfigSemaforo(config: ConfigSemaforo): Promise<ConfigSemaforo> {
+    const { empresa } = await ambitoInventario();
+    if (!empresa) throw new Error('Crea o selecciona una empresa para guardar la configuración.');
+    return guardarConfigSemaforo(empresa.id, config);
+  }
+
   async getAllAlertas(): Promise<AlertaLote[]> {
     const { empresa, incluye, establecimientos } = await ambitoInventario();
     if (!empresa) return [];
-    const lotes = await lotesRepository.findByEmpresa(empresa.id);
+    const [lotes, config] = await Promise.all([
+      lotesRepository.findByEmpresa(empresa.id),
+      obtenerConfigSemaforo(empresa.id),
+    ]);
     const activeLotes = lotes.filter(l => !l.deletedAt && incluye(l));
     const sedes = new Map(establecimientos.map(s => [s.id, s]));
-    const enriched = await Promise.all(activeLotes.map(l => this.enrichLote(l, sedes.get(l.establecimientoId))));
+    const enriched = await Promise.all(activeLotes.map(l => this.enrichLote(l, config, sedes.get(l.establecimientoId))));
     return enriched.sort((a, b) => a.diasRestantes - b.diasRestantes);
   }
 
@@ -67,13 +74,17 @@ export class AlertaService {
 
     switch (tab) {
       case 'rojo':
-        return all.filter(a => a.nivelAlerta === 'rojo' && a.estado !== 'caducado' && a.diasRestantes >= 0);
+        return all.filter(a => a.nivelAlerta === 'rojo' && !a.evaluacion.caducidadSuperada && !a.evaluacion.limiteAperturaSuperado && !a.evaluacion.consumoPreferentePendienteEvaluacion);
+      case 'naranja':
+        return all.filter(a => a.nivelAlerta === 'naranja');
       case 'amarillo':
         return all.filter(a => a.nivelAlerta === 'amarillo');
       case 'verde':
         return all.filter(a => a.nivelAlerta === 'verde');
+      case 'gris':
+        return all.filter(a => a.nivelAlerta === 'gris');
       case 'caducados':
-        return all.filter(a => a.estado === 'caducado' || a.diasRestantes < 0);
+        return all.filter(a => a.evaluacion.caducidadSuperada || a.evaluacion.limiteAperturaSuperado || a.evaluacion.consumoPreferentePendienteEvaluacion);
       default:
         return all;
     }
@@ -83,10 +94,12 @@ export class AlertaService {
     const all = await this.getAllAlertas();
     return {
       all: all.length,
-      rojo: all.filter(a => a.nivelAlerta === 'rojo' && a.estado !== 'caducado' && a.diasRestantes >= 0).length,
+      rojo: all.filter(a => a.nivelAlerta === 'rojo' && !a.evaluacion.caducidadSuperada && !a.evaluacion.limiteAperturaSuperado && !a.evaluacion.consumoPreferentePendienteEvaluacion).length,
+      naranja: all.filter(a => a.nivelAlerta === 'naranja').length,
       amarillo: all.filter(a => a.nivelAlerta === 'amarillo').length,
       verde: all.filter(a => a.nivelAlerta === 'verde').length,
-      caducados: all.filter(a => a.estado === 'caducado' || a.diasRestantes < 0).length,
+      gris: all.filter(a => a.nivelAlerta === 'gris').length,
+      caducados: all.filter(a => a.evaluacion.caducidadSuperada || a.evaluacion.limiteAperturaSuperado || a.evaluacion.consumoPreferentePendienteEvaluacion).length,
     };
   }
 

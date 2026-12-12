@@ -3,6 +3,7 @@ import type { Lote, Movimiento } from '@/db/schema';
 import { configuracionRepository } from '@/db/repositories';
 import { diasHasta, hoyCalendario } from '@/lib/fechasLote';
 import { loteUtilizable } from '@/services/stockService';
+import { evaluarCaducidad, obtenerConfigSemaforo } from '@/lib/semaforoCaducidades';
 import { ambitoInventario } from './empresaHelper';
 
 export const CLAVE_ULTIMA_COPIA = 'ultima_copia_completa';
@@ -27,8 +28,8 @@ export class DashboardService {
     ]);
     const lotes = registrosLotes.filter(incluye);
     const movimientos = registrosMovimientos.filter(incluye);
-    const diasConfigurados = await configuracionRepository.getDiasAlertaGlobal();
-    const horizonte = Number.isInteger(diasConfigurados) && diasConfigurados >= 0 ? diasConfigurados : 7;
+    const configSemaforo = await obtenerConfigSemaforo(empresaId);
+    const horizonte = configSemaforo.diasAmarillo;
     const proveedoresActivos = proveedores.filter(p => p.activo && !p.deletedAt).sort((a,b) => a.nombre.localeCompare(b.nombre, 'es'));
     const catalogo = materias.filter(m => !m.deletedAt).sort((a,b) => a.nombre.localeCompare(b.nombre,'es'));
     const unidadesProducto = new Map(catalogo.map(m => [m.id, m.unidad]));
@@ -36,15 +37,18 @@ export class DashboardService {
     const disponibles = fisicos.filter(loteUtilizable);
     const caducados: Lote[] = [], preferente: Lote[] = [], proximos: Lote[] = [], alertas: Lote[] = [];
     for (const lote of fisicos) {
-      const dias = diasHasta(lote.fechaCaducidad);
-      if (lote.estado === 'caducado' || dias < 0) {
-        if (lote.tipoFecha === 'consumo_preferente' && lote.estado !== 'caducado') preferente.push(lote);
-        else caducados.push(lote);
+      const ev = evaluarCaducidad(lote, configSemaforo);
+      if (ev.caducidadSuperada || lote.estado === 'caducado') {
+        caducados.push(lote);
         alertas.push(lote);
-      } else if (dias <= horizonte) {
+      } else if (ev.consumoPreferentePendienteEvaluacion) {
+        preferente.push(lote);
+        alertas.push(lote);
+      } else if (ev.limiteAperturaSuperado) {
+        caducados.push(lote);
+        alertas.push(lote);
+      } else if (ev.nivel === 'rojo' || ev.nivel === 'naranja' || ev.nivel === 'amarillo') {
         if (lote.tipoFecha !== 'consumo_preferente') proximos.push(lote);
-        alertas.push(lote);
-      } else if (!Number.isFinite(dias)) {
         alertas.push(lote);
       }
     }
