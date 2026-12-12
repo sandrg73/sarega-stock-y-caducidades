@@ -1,6 +1,7 @@
 import { getDB } from '@/db/connection';
 import type { Almacen, Empresa, Establecimiento } from '@/db/schema';
 import { ubicacionValida } from '@/lib/ubicacionLote';
+import { ambitoInventario } from './empresaHelper';
 
 export type DatosEmpresa = Pick<Empresa, 'razonSocial' | 'nombreComercial' | 'cif' | 'direccion' | 'registroSanitario' | 'responsable' | 'telefono' | 'email' | 'logo'>;
 export type DatosSede = Pick<Establecimiento, 'nombre' | 'direccion' | 'registroSanitario' | 'responsable' | 'telefono' | 'email' | 'almacenes'>;
@@ -58,4 +59,27 @@ export async function guardarSede(empresaId: string, datos: DatosSede, id?: stri
   const sede: Establecimiento = { ...anterior, ...datos, nombre, almacenes, empresaId, id: anterior?.id ?? crypto.randomUUID(), activo: anterior?.activo ?? true, createdAt: anterior?.createdAt ?? ahora, updatedAt: ahora };
   await Promise.all([store.put(sede), tx.done]);
   return sede;
+}
+
+export async function crearUbicacion(sede: Pick<Establecimiento, 'id' | 'empresaId'>, nombre: string, almacenId?: string) {
+  const { incluye } = await ambitoInventario();
+  if (!incluye({ empresaId: sede.empresaId, establecimientoId: sede.id })) throw new Error('El establecimiento no pertenece al ámbito actual.');
+  const nuevo = { id: crypto.randomUUID(), nombre: nombre.trim() };
+  if (!nuevo.nombre) throw new Error('Escribe un nombre antes de crear la ubicación.');
+  const db = await getDB();
+  const tx = db.transaction('establecimientos', 'readwrite');
+  const actual = await tx.store.get(sede.id);
+  if (!actual?.activo || actual.deletedAt || actual.empresaId !== sede.empresaId) throw new Error('El establecimiento ya no está disponible.');
+  const almacenes = actual.almacenes ?? [];
+  const almacen = almacenes.find(a => a.id === almacenId);
+  if (almacenId && !almacen) throw new Error('El almacén ya no está disponible.');
+  const existentes = almacen ? almacen.zonas : almacenes;
+  if (existentes.some(item => item.nombre.trim().toLocaleLowerCase('es') === nuevo.nombre.toLocaleLowerCase('es'))) {
+    throw new Error(almacen ? 'Ya existe una zona con ese nombre en este almacén.' : 'Ya existe un almacén con ese nombre en este establecimiento.');
+  }
+  const actualizado = { ...actual, updatedAt: new Date().toISOString(), almacenes: almacen
+    ? almacenes.map(a => a.id === almacen.id ? { ...a, zonas: [...a.zonas, nuevo] } : a)
+    : [...almacenes, { ...nuevo, zonas: [] }] };
+  await Promise.all([tx.store.put(actualizado), tx.done]);
+  return { sede: actualizado, id: nuevo.id };
 }

@@ -91,6 +91,10 @@ export default function Lotes() {
       {!cargando && !error && <p className="border-t px-4 py-3 text-xs text-muted-foreground">{visibles.length} de {filas.length} lotes</p>}
     </CardContent></Card>
     {enlace.noEncontrado && <p role="status" className="rounded-xl border bg-card p-4 text-sm">El lote enlazado no está disponible en este catálogo.</p>}
-    <Dialog open={!!vista} onOpenChange={open => { if (!open) cerrarFicha(); }}>{vista && catalogo && <LoteFicha key={`${vista.modo}-${vista.lote?.id ?? 'nuevo'}`} {...vista} catalogo={catalogo} onCerrar={cerrarFicha} onGuardar={mensaje => { toast({ title: mensaje }); cerrarFicha(); void cargar(); }} />}</Dialog>
+    <Dialog open={!!vista} onOpenChange={open => { if (!open) cerrarFicha(); }}>
+      {vista && catalogo && <LoteFicha key={`${vista.modo}-${vista.lote?.id ?? 'nuevo'}`} {...vista} catalogo={catalogo} onCerrar={cerrarFicha}
+        onUbicacionCreada={sede => setCatalogo(actual => actual && { ...actual, establecimientos: actual.establecimientos.map(s => s.id === sede.id && s.empresaId === sede.empresaId ? sede : s) })}
+        onGuardar={mensaje => { toast({ title: mensaje }); cerrarFicha(); void cargar(); }} />}
+    </Dialog>
   </div>;
 }

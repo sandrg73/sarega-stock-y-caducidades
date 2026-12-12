@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { Lote, Movimiento } from '@/db/schema';
+import type { Establecimiento, Lote, Movimiento } from '@/db/schema';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { loteService } from '@/lib/services/loteService';
+import { crearUbicacion } from '@/lib/services/organizacionService';
 import { hoyCalendario } from '@/lib/fechasLote';
 
 type Catalogo = Awaited<ReturnType<typeof loteService.catalogo>>;
@@ -13,7 +14,7 @@ export type ModoLote = 'alta' | 'ficha' | 'movimiento';
 const selector = 'h-10 w-full rounded-xl border border-input bg-background px-3 text-sm';
 const formato = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 9 });
 
-export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar }: { modo: ModoLote; lote?: Lote; catalogo: Catalogo; onCerrar: () => void; onGuardar: (mensaje: string) => void }) {
+export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar, onUbicacionCreada }: { modo: ModoLote; lote?: Lote; catalogo: Catalogo; onCerrar: () => void; onGuardar: (mensaje: string) => void; onUbicacionCreada: (sede: Establecimiento) => void }) {
   const productos = catalogo.materias.filter(m => m.activa && !m.deletedAt);
   const establecimientos = catalogo.establecimientos.filter(e => e.activo && !e.deletedAt);
   const proveedores = catalogo.proveedores.filter(p => p.activo && !p.deletedAt);
@@ -44,6 +45,29 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar }: { modo:
   const [errorHistorial, setErrorHistorial] = useState(false);
   const [error, setError] = useState('');
   const [guardando, setGuardando] = useState(false);
+  const [editorUbicacion, setEditorUbicacion] = useState<'almacen' | 'zona'>();
+  const [nombreUbicacion, setNombreUbicacion] = useState('');
+  const [errorUbicacion, setErrorUbicacion] = useState('');
+  const [creandoUbicacion, setCreandoUbicacion] = useState(false);
+  const [avisoUbicacion, setAvisoUbicacion] = useState('');
+
+  function abrirUbicacion(tipo: 'almacen' | 'zona') {
+    setNombreUbicacion(''); setErrorUbicacion(''); setAvisoUbicacion(''); setEditorUbicacion(tipo);
+  }
+
+  async function guardarUbicacion() {
+    if (!sede || !editorUbicacion || creandoUbicacion || !nombreUbicacion.trim() || (editorUbicacion === 'zona' && !almacen)) return;
+    setCreandoUbicacion(true); setErrorUbicacion('');
+    try {
+      const resultado = await crearUbicacion(sede, nombreUbicacion, editorUbicacion === 'zona' ? almacen?.id : undefined);
+      onUbicacionCreada(resultado.sede);
+      if (editorUbicacion === 'almacen') { setAlmacenId(resultado.id); setZonaId(''); }
+      else setZonaId(resultado.id);
+      setAvisoUbicacion(`${editorUbicacion === 'almacen' ? 'Almacén creado y seleccionado' : 'Zona creada y seleccionada'}. Guarda el lote para asignarle esta ubicación.`);
+      setEditorUbicacion(undefined);
+    } catch (e) { setErrorUbicacion(e instanceof Error ? e.message : 'No se pudo crear la ubicación.'); }
+    finally { setCreandoUbicacion(false); }
+  }
 
   useEffect(() => {
     if (modo !== 'ficha' || !lote) return;
@@ -54,7 +78,7 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar }: { modo:
 
   async function guardar(e: FormEvent) {
     e.preventDefault();
-    if (guardando) return;
+    if (guardando || editorUbicacion) return;
     setGuardando(true); setError('');
     try {
       const campos = { numeroLote, almacenId: almacenId || undefined, zonaId: zonaId || undefined, ubicacion: ubicacion.trim(), observaciones: observaciones.trim(), temperatura: temperatura === '' ? undefined : Number(temperatura) };
@@ -84,7 +108,7 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar }: { modo:
       {modo === 'alta' && <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-sm font-medium">Producto<select className={selector} required value={productoId} onChange={e => { const p = productos.find(m => m.id === e.target.value); setProductoId(e.target.value); setProveedorId(proveedores.some(pr => pr.id === p?.proveedorPreferidoId) ? p?.proveedorPreferidoId ?? '' : ''); setTipoFecha(p?.tipoFecha ?? 'caducidad'); }}><option value="">Seleccionar producto</option>{productos.map(m => <option value={m.id} key={m.id}>{m.nombre}</option>)}</select></label>
         <label className="space-y-1 text-sm font-medium">Proveedor<select className={selector} required value={proveedorId} onChange={e => setProveedorId(e.target.value)}><option value="">Seleccionar proveedor</option>{proveedores.map(p => <option value={p.id} key={p.id}>{p.nombre}</option>)}</select></label>
-        <label className="space-y-1 text-sm font-medium">Establecimiento<select className={selector} required value={establecimientoId} onChange={e => { setEstablecimientoId(e.target.value); setAlmacenId(''); setZonaId(''); }}><option value="">Seleccionar establecimiento</option>{establecimientos.map(p => <option value={p.id} key={p.id}>{p.nombre}</option>)}</select></label>
+        <label className="space-y-1 text-sm font-medium">Establecimiento<select className={selector} required disabled={!!editorUbicacion} value={establecimientoId} onChange={e => { setEstablecimientoId(e.target.value); setAlmacenId(''); setZonaId(''); setAvisoUbicacion(''); }}><option value="">Seleccionar establecimiento</option>{establecimientos.map(p => <option value={p.id} key={p.id}>{p.nombre}</option>)}</select></label>
         <label className="space-y-1 text-sm font-medium">Cantidad inicial {producto && `(${producto.unidad})`}<Input className="rounded-xl" type="number" step="any" min="0" required value={cantidad} onChange={e => setCantidad(e.target.value)} /></label>
         <label className="space-y-1 text-sm font-medium">Fecha de entrada<Input className="rounded-xl" type="date" required value={fechaEntrada} onChange={e => setFechaEntrada(e.target.value)} /></label>
         <label className="space-y-1 text-sm font-medium">Tipo de vencimiento<select className={selector} value={tipoFecha} onChange={e => setTipoFecha(e.target.value === 'consumo_preferente' ? 'consumo_preferente' : 'caducidad')}><option value="caducidad">Caducidad</option><option value="consumo_preferente">Consumo preferente</option></select></label>
@@ -98,16 +122,32 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar }: { modo:
         <label className="space-y-1 text-sm font-medium">Temperatura (°C)<Input className="rounded-xl" type="number" step="any" value={temperatura} onChange={e => setTemperatura(e.target.value)} /></label>
         <fieldset className="grid gap-3 rounded-xl border bg-muted/25 p-3 sm:col-span-2 sm:grid-cols-2">
           <legend className="px-1 text-sm font-semibold">Ubicación {sede && `· ${sede.nombre}`}</legend>
-          <label className="space-y-1 text-sm font-medium">Almacén<select className={selector} value={almacenId} disabled={!sede} onChange={e => { setAlmacenId(e.target.value); setZonaId(''); }}>
-            <option value="">{!sede ? 'Selecciona un establecimiento' : almacenes.length ? 'Sin almacén asignado' : 'No hay almacenes configurados'}</option>
+          <label className="space-y-1 text-sm font-medium">Almacén<select className={selector} value={almacenId} disabled={!sede || (!almacenes.length && !almacenId) || !!editorUbicacion} onChange={e => { setAlmacenId(e.target.value); setZonaId(''); setAvisoUbicacion(''); }}>
+            <option value="">{!sede ? 'Selecciona un establecimiento' : almacenes.length || almacenId ? 'Sin almacén asignado' : 'No hay almacenes configurados'}</option>
             {almacenId && !almacen && <option value={almacenId} disabled>Almacén no disponible</option>}
             {almacenes.map(a => <option key={a.id} value={a.id}>{a.nombre}</option>)}
           </select></label>
-          <label className="space-y-1 text-sm font-medium">Zona<select className={selector} value={zonaId} disabled={!almacen} onChange={e => setZonaId(e.target.value)}>
+          <label className="space-y-1 text-sm font-medium">Zona<select className={selector} value={zonaId} disabled={!almacen?.zonas.length && !zonaId || !!editorUbicacion} onChange={e => { setZonaId(e.target.value); setAvisoUbicacion(''); }}>
             <option value="">{!almacen ? 'Selecciona un almacén' : almacen.zonas.length ? 'Sin zona asignada' : 'No hay zonas configuradas'}</option>
             {zonaId && !almacen?.zonas.some(z => z.id === zonaId) && <option value={zonaId} disabled>Zona no disponible</option>}
             {almacen?.zonas.map(z => <option key={z.id} value={z.id}>{z.nombre}</option>)}
           </select></label>
+          {sede && !editorUbicacion && <div className="flex flex-wrap gap-2 sm:col-span-2">
+            {!almacenes.length && <p className="w-full text-sm text-muted-foreground">Este establecimiento aún no tiene almacenes. Crea uno para poder asignarle una zona.</p>}
+            <Button type="button" size="sm" variant="outline" className="rounded-xl" disabled={guardando} onClick={() => abrirUbicacion('almacen')}>Crear almacén</Button>
+            {almacen && <Button type="button" size="sm" variant="outline" className="rounded-xl" disabled={guardando} onClick={() => abrirUbicacion('zona')}>Crear zona</Button>}
+          </div>}
+          {editorUbicacion && <div className="space-y-2 rounded-xl border bg-background p-3 sm:col-span-2">
+            <label className="grid gap-1 text-sm font-medium">{editorUbicacion === 'almacen' ? 'Nombre del almacén' : 'Nombre de la zona'}
+              <Input autoFocus className="rounded-xl" value={nombreUbicacion} disabled={creandoUbicacion} onChange={e => setNombreUbicacion(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void guardarUbicacion(); } }} />
+            </label>
+            {errorUbicacion && <p role="alert" className="text-sm text-destructive">{errorUbicacion}</p>}
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" size="sm" className="rounded-xl" disabled={creandoUbicacion || !nombreUbicacion.trim()} onClick={() => void guardarUbicacion()}>{creandoUbicacion ? 'Creando…' : editorUbicacion === 'almacen' ? 'Guardar almacén' : 'Guardar zona'}</Button>
+              <Button type="button" size="sm" variant="ghost" className="rounded-xl" disabled={creandoUbicacion} onClick={() => setEditorUbicacion(undefined)}>Cancelar creación</Button>
+            </div>
+          </div>}
+          {avisoUbicacion && <p role="status" className="text-sm text-primary sm:col-span-2">{avisoUbicacion}</p>}
           <label className="space-y-1 text-sm font-medium sm:col-span-2">Detalle de ubicación (opcional)<Input className="rounded-xl" value={ubicacion} onChange={e => setUbicacion(e.target.value)} placeholder="Ej.: estante superior" /></label>
         </fieldset>
         <label className="space-y-1 text-sm font-medium sm:col-span-2">Observaciones<Textarea className="rounded-xl" value={observaciones} onChange={e => setObservaciones(e.target.value)} /></label>
@@ -127,7 +167,7 @@ export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar }: { modo:
         {errorHistorial ? <p role="alert" className="text-sm text-destructive">No se pudo cargar el historial.</p> : !historial ? <p className="text-sm">Cargando…</p> : !historial.length ? <p className="text-sm text-muted-foreground">No hay movimientos registrados para este lote. Las cantidades históricas no se deducen.</p> : <ul className="divide-y rounded-xl border bg-background">{historial.map(m => <li className="px-3 py-2 text-sm" key={m.id}><div className="flex flex-wrap justify-between gap-2"><strong>{({ entrada:'Entrada', salida:'Consumo', merma:'Retirada / merma', ajuste:'Ajuste', transferencia:'Transferencia', devolucion:'Devolución' })[m.tipo]} · {m.cantidad > 0 ? '+' : ''}{formato.format(m.cantidad)} {m.unidad}</strong><time className="text-muted-foreground">{new Date(m.createdAt).toLocaleString('es-ES')}</time></div><p className="break-words text-muted-foreground">{m.motivo}{m.usuarioId && ` · ${m.usuarioId}`} · {formato.format(m.cantidadAnterior)} → {formato.format(m.cantidadPosterior)}</p></li>)}</ul>}
       </section>}
       {error && <p role="alert" className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
-      <DialogFooter className="gap-2"><Button type="button" variant="outline" className="rounded-xl" onClick={onCerrar} disabled={guardando}>Cerrar</Button><Button className="rounded-xl" type="submit" disabled={guardando}>{guardando ? 'Guardando…' : modo === 'movimiento' ? 'Registrar movimiento' : 'Guardar lote'}</Button></DialogFooter>
+      <DialogFooter className="gap-2"><Button type="button" variant="outline" className="rounded-xl" onClick={onCerrar} disabled={guardando || creandoUbicacion}>Cerrar</Button><Button className="rounded-xl" type="submit" disabled={guardando || !!editorUbicacion}>{guardando ? 'Guardando…' : modo === 'movimiento' ? 'Registrar movimiento' : 'Guardar lote'}</Button></DialogFooter>
     </form>
   </DialogContent>;
 }

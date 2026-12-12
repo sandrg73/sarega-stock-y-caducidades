@@ -28,14 +28,14 @@ test.beforeEach(async ({ page }) => {
     for (const [id, empresaId, nombre, almacen, zona, numeroLote] of [
       ['norte', 'a', 'Norte', 'Cámara Norte', 'Estante Norte', 'LOTE-LEGADO'],
       ['sur', 'a', 'Sur', 'Cámara Sur', 'Estante Sur', 'LOTE-SUR'],
-      ['central', 'b', 'Central', 'Cámara Beta', 'Estante Beta', 'LOTE-BETA'],
+      ['central', 'b', 'Central', '', '', 'LOTE-BETA'],
     ]) {
       tx.objectStore('establecimientos').add({ ...base(id), empresaId, nombre, activo: true,
-        almacenes: [{ id: `almacen-${id}`, nombre: almacen, zonas: [{ id: `zona-${id}`, nombre: zona }] }] });
+        almacenes: almacen ? [{ id: `almacen-${id}`, nombre: almacen, zonas: [{ id: `zona-${id}`, nombre: zona }] }] : [] });
       tx.objectStore('lotes').add({ ...base(`lote-${id}`), empresaId, establecimientoId: id, materiaPrimaId: `materia-${empresaId}`,
         proveedorId: `proveedor-${empresaId}`, numeroLote, fechaEntrada: '2024-01-01', fechaCaducidad: '2024-02-01',
         cantidadInicial: 5, cantidadActual: 5, estado: 'caducado', unidad: 'kg',
-        ...(id === 'norte' ? { ubicacion: 'Pasillo antiguo' } : { almacenId: `almacen-${id}`, zonaId: `zona-${id}` }) });
+        ...(id === 'sur' ? { almacenId: `almacen-${id}`, zonaId: `zona-${id}` } : { ubicacion: 'Pasillo antiguo' }) });
     }
     try { await terminado; } finally { db.close(); }
   }, DB_NAME);
@@ -120,4 +120,28 @@ test('asigna, conserva y protege almacenes y zonas de los lotes', async ({ page 
   await page.getByRole('textbox', { name: 'Buscar lotes' }).fill('Estante renombrado');
   await expect(page.getByRole('row').filter({ hasText: loteNuevo })).toContainText('Cámara Norte / Estante renombrado');
   await expect(page.getByText('LOTE-SUR', { exact: true })).toHaveCount(0);
+});
+
+test('crea el primer almacén y zona sin salir de la ficha', async ({ page }) => {
+  await page.goto('/lotes');
+  await page.getByRole('region', { name: 'Ámbito de trabajo' }).getByLabel(/^Empresa/).selectOption('b');
+  await page.getByRole('button', { name: 'LOTE-BETA', exact: true }).click();
+  const ficha = page.getByRole('dialog');
+  const detalle = ficha.getByLabel(/^Detalle de ubicación/);
+  await expect(ficha.getByLabel(/^Almacén/)).toBeDisabled();
+  await expect(detalle).toHaveValue('Pasillo antiguo');
+  await detalle.fill('Conservar este detalle');
+  await ficha.getByRole('button', { name: 'Crear almacén' }).click();
+  await ficha.getByLabel('Nombre del almacén').fill('Almacén Principal');
+  await ficha.getByRole('button', { name: 'Guardar almacén' }).click();
+  await expect(ficha.getByRole('status')).toContainText('Almacén creado y seleccionado');
+  await ficha.getByRole('button', { name: 'Crear zona' }).click();
+  await ficha.getByLabel('Nombre de la zona').fill('Estantería A');
+  await ficha.getByRole('button', { name: 'Guardar zona' }).click();
+  await expect(ficha.getByRole('status')).toContainText('Zona creada y seleccionada');
+  await expect(detalle).toHaveValue('Conservar este detalle');
+  await ficha.getByRole('button', { name: 'Guardar lote' }).click();
+  await expect(ficha).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('row').filter({ hasText: 'LOTE-BETA' })).toContainText('Almacén Principal / Estantería A · Conservar este detalle');
 });
