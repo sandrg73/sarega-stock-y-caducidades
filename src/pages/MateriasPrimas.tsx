@@ -7,6 +7,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/components/ui/use-toast';
+import { useFichaEnlazada } from '@/hooks/useFichaEnlazada';
 import type { MateriaPrima, Proveedor } from '@/db/schema';
 import { exportToCSV } from '@/lib/services/csvExport';
 import { materiaPrimaService, suministra } from '@/lib/services/materiaPrimaService';
@@ -38,6 +39,9 @@ export default function MateriasPrimas() {
     finally { setCargando(false); }
   }, []);
   useEffect(() => { void cargar(); }, [cargar]);
+  const enlace = useFichaEnlazada('materia', materias, !cargando && !error);
+  const vista = ficha ?? enlace.registro;
+  const cerrarFicha = () => { setFicha(null); enlace.cerrar(); };
 
   const filas = useMemo(() => materias.map(m => {
     const asociados = proveedores.filter(p => suministra(p, m));
@@ -92,6 +96,7 @@ export default function MateriasPrimas() {
       {cargando ? <p role="status" className="p-6 text-sm text-muted-foreground">Cargando catálogo…</p> : error ? <div role="alert" className="space-y-2 p-6"><p className="text-sm text-destructive">{error}</p><Button variant="outline" onClick={cargar}>Reintentar</Button></div> : !visibles.length ? <div className="p-10 text-center"><p className="font-medium">{materias.length ? 'No hay resultados con estos filtros.' : 'Todavía no hay materias primas registradas.'}</p>{materias.length ? <Button variant="outline" className="mt-3 rounded-xl" onClick={() => {setBusqueda('');setCategoria('');setProveedor('');setTipoFecha('');}}>Limpiar filtros</Button> : <Button variant="outline" className="mt-3 rounded-xl" onClick={() => setFicha('nueva')}>Crear la primera</Button>}</div> : <Table><TableHeader className="bg-muted/40"><TableRow>{COLUMNAS.map(c => { const Icon = orden.campo === c ? orden.asc ? ArrowUp : ArrowDown : ArrowUpDown; return <TableHead key={c} aria-sort={orden.campo === c ? orden.asc ? 'ascending' : 'descending' : 'none'}><button type="button" className="inline-flex items-center gap-1 whitespace-nowrap hover:text-foreground" onClick={() => setOrden({ campo: c, asc: orden.campo !== c || !orden.asc })}>{c}<Icon className="size-3" aria-hidden="true" /></button></TableHead>; })}<TableHead>Acciones</TableHead></TableRow></TableHeader><TableBody>{visibles.map(({ m, datos }) => <TableRow key={m.id}>{COLUMNAS.map(c => <TableCell key={c} className={c === 'Denominación' ? 'min-w-40' : 'whitespace-nowrap'}>{c === 'Denominación' ? <button type="button" className="text-left font-semibold hover:text-primary hover:underline" onClick={() => setFicha(m)}>{m.nombre}</button> : datos[c] === '' || datos[c] == null ? '—' : c === 'Precio unitario' ? Number(datos[c]).toLocaleString('es-ES', { style: 'currency', currency: 'EUR', maximumFractionDigits: 4 }) : datos[c]}</TableCell>)}<TableCell><div className="flex gap-1"><Button variant="ghost" size="icon" aria-label={`Editar ${m.nombre}`} onClick={() => setFicha(m)}><Pencil className="size-4" /></Button><Button variant="ghost" size="icon" className="hover:text-destructive" aria-label={`Eliminar ${m.nombre}`} onClick={() => void eliminar(m)}><Trash2 className="size-4" /></Button></div></TableCell></TableRow>)}</TableBody></Table>}
       {!cargando && !error && <p className="border-t px-4 py-3 text-xs text-muted-foreground">{visibles.length} de {materias.length} materias primas</p>}
     </CardContent></Card>
-    <Dialog open={ficha !== null} onOpenChange={open => { if (!open) setFicha(null); }}>{ficha && <MateriaPrimaFicha key={ficha === 'nueva' ? 'nueva' : ficha.id} materia={ficha === 'nueva' ? null : ficha} proveedores={proveedores} onCerrar={() => setFicha(null)} onGuardar={() => { toast({ title: ficha === 'nueva' ? 'Materia prima creada' : 'Ficha actualizada' }); setFicha(null); void cargar(); }} />}</Dialog>
+    {enlace.noEncontrado && <p role="status" className="rounded-xl border bg-card p-4 text-sm">La materia prima enlazada no está disponible en este catálogo.</p>}
+    <Dialog open={!!vista} onOpenChange={open => { if (!open) cerrarFicha(); }}>{vista && <MateriaPrimaFicha key={vista === 'nueva' ? 'nueva' : vista.id} materia={vista === 'nueva' ? null : vista} proveedores={proveedores} onCerrar={cerrarFicha} onGuardar={() => { toast({ title: vista === 'nueva' ? 'Materia prima creada' : 'Ficha actualizada' }); cerrarFicha(); void cargar(); }} />}</Dialog>
   </div>;
 }

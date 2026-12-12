@@ -1,4 +1,4 @@
-import { lotesRepository, materiasPrimasRepository, proveedoresRepository } from '@/db/repositories';
+import { empresasRepository, lotesRepository, materiasPrimasRepository, proveedoresRepository } from '@/db/repositories';
 import { diasHasta } from '@/lib/fechasLote';
 import type { Lote } from '@/db/schema';
 import { getCurrentEmpresaId } from './empresaHelper';
@@ -20,7 +20,7 @@ type AlertaLote = AlertaDeLote;
 
 export class AlertaService {
   private async getEmpresaId(): Promise<string> {
-    const empresaId = await getCurrentEmpresaId();
+    const empresaId = await getCurrentEmpresaId() || (await empresasRepository.getDefault())?.id;
     if (!empresaId) {
       throw new Error('No hay empresa configurada. Configure una empresa primero.');
     }

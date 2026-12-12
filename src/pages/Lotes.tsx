@@ -11,6 +11,7 @@ import { exportToCSV } from '@/lib/services/csvExport';
 import { estadoLote, loteService } from '@/lib/services/loteService';
 import { loteUtilizable } from '@/services/stockService';
 import { useToast } from '@/components/ui/use-toast';
+import { useFichaEnlazada } from '@/hooks/useFichaEnlazada';
 import type { Lote } from '@/db/schema';
 
 type Catalogo = Awaited<ReturnType<typeof loteService.catalogo>>;
@@ -38,6 +39,9 @@ export default function Lotes() {
     finally { setCargando(false); }
   }, []);
   useEffect(() => { void cargar(); }, [cargar]);
+  const enlace = useFichaEnlazada('lote', catalogo?.lotes ?? [], !cargando && !error);
+  const vista = dialogo ?? (enlace.registro && { modo: 'ficha' as const, lote: enlace.registro });
+  const cerrarFicha = () => { setDialogo(undefined); enlace.cerrar(); };
 
   const filas = useMemo(() => {
     if (!catalogo) return [];
@@ -86,6 +90,7 @@ export default function Lotes() {
       </Table>}
       {!cargando && !error && <p className="border-t px-4 py-3 text-xs text-muted-foreground">{visibles.length} de {filas.length} lotes</p>}
     </CardContent></Card>
-    <Dialog open={!!dialogo} onOpenChange={open => { if (!open) setDialogo(undefined); }}>{dialogo && catalogo && <LoteFicha key={`${dialogo.modo}-${dialogo.lote?.id ?? 'nuevo'}`} {...dialogo} catalogo={catalogo} onCerrar={() => setDialogo(undefined)} onGuardar={mensaje => { toast({ title: mensaje }); setDialogo(undefined); void cargar(); }} />}</Dialog>
+    {enlace.noEncontrado && <p role="status" className="rounded-xl border bg-card p-4 text-sm">El lote enlazado no está disponible en este catálogo.</p>}
+    <Dialog open={!!vista} onOpenChange={open => { if (!open) cerrarFicha(); }}>{vista && catalogo && <LoteFicha key={`${vista.modo}-${vista.lote?.id ?? 'nuevo'}`} {...vista} catalogo={catalogo} onCerrar={cerrarFicha} onGuardar={mensaje => { toast({ title: mensaje }); cerrarFicha(); void cargar(); }} />}</Dialog>
   </div>;
 }

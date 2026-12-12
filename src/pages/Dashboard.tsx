@@ -1,404 +1,97 @@
-'use client';
-
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Activity, AlertTriangle, ArrowDownToLine, ArrowRight, ArrowUpRight, Box, CalendarClock, CircleDollarSign, ClipboardList, Clock, Database, Package, RefreshCw, Truck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Separator } from '@/components/ui/separator';
-import {
-  Truck,
-  Package,
-  Box,
-  AlertTriangle,
-  CheckCircle,
-  AlertCircle,
-  Clock,
-  ArrowUpRight,
-  RefreshCw,
-  BarChart2,
-  Plus,
-  Package2
-} from '@/components/ui/icons';
-import { cn } from '@/lib/utils';
-import { format } from 'date-fns';
-import { es } from 'date-fns/locale';
-import {
-  dashboardService,
-  initializeDummyData,
-  ALERTA_COLORES,
-  DIAS_ALERTA_AMARILLO,
-  DIAS_ALERTA_ROJO
-} from '@/lib/services';
-import type { DashboardStats } from '@/lib/services/dashboardService';
-import type { AlertaNivel } from '@/lib/types';
-import type { Lote, MateriaPrima } from '@/db/schema';
-import { diasHasta } from '@/lib/fechasLote';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { PanelGraficos } from '@/components/PanelGraficos';
+import { dashboardService, tieneCoste, type PanelDatos } from '@/lib/services/dashboardService';
+import { estadoLote } from '@/lib/services/loteService';
+import type { Lote, Movimiento } from '@/db/schema';
 
-function StatCard({
-  title, 
-  value, 
-  icon: Icon, 
-  color, 
-  trend,
-  href 
-}: { 
-  title: string; 
-  value: string | number; 
-  icon: React.ComponentType<{ className?: string }>;
-  color: string;
-  trend?: { value: number; label: string };
-  href?: string;
-}) {
-  return (
-    <Card className="hover:shadow-md transition-shadow cursor-pointer" onClick={() => { if (href) window.location.href = href; }}>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm font-medium text-muted-foreground flex items-center justify-between">
-          <span>{title}</span>
-          <Icon className={cn("h-5 w-5", color)} aria-hidden="true" />
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className="text-3xl font-bold text-foreground">{value}</div>
-        {trend && (
-          <div className="flex items-center gap-1 mt-2 text-sm">
-            <span className={cn(
-              'font-medium',
-              trend.value >= 0 ? 'text-green-600' : 'text-red-600'
-            )}>
-              {trend.value >= 0 ? '+' : ''}{trend.value}% 
-            </span>
-            <span className="text-muted-foreground">{trend.label}</span>
-          </div>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
+const numero = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 9 });
+const euros = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
+const fecha = (s?: string) => s && Number.isFinite(Date.parse(s)) ? new Date(s).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }) : 'Sin registrar';
+const dia = (s: string) => s.slice(0, 10).split('-').reverse().join('/');
+const enlaceLote = (id: string) => `/lotes?lote=${encodeURIComponent(id)}`;
+const enlaceMateria = (id: string) => `/materias-primas?materia=${encodeURIComponent(id)}`;
+type Fila = { id: string; titulo: string; descripcion: string; valor?: string; enlace?: string; movimiento?: Movimiento };
+const tipos: Record<Movimiento['tipo'], string> = { entrada: 'Entrada', salida: 'Consumo', ajuste: 'Ajuste', merma: 'Merma o retirada', devolucion: 'Devolución', transferencia: 'Transferencia' };
 
-function AlertBadge({ nivel, count }: { nivel: AlertaNivel; count: number }) {
-  const styles = ALERTA_COLORES[nivel];
-  const labels: Record<AlertaNivel, string> = {
-    verde: 'Normal (>7 días)',
-    amarillo: 'Próximo (2-7 días)',
-    rojo: 'Urgente (<2 días)',
+function indicadores(datos: PanelDatos) {
+  const productos = new Map(datos.catalogo.map(m => [m.id, m.nombre]));
+  const lotes = new Map(datos.lotes.map(l => [l.id, l]));
+  const nombre = (id: string) => productos.get(id) ?? 'Producto no disponible en el catálogo';
+  const filaLote = (l: Lote): Fila => ({ id: l.id, titulo: `${nombre(l.materiaPrimaId)} · ${l.numeroLote}`, descripcion: `${estadoLote(l).texto} · Fecha: ${dia(l.fechaCaducidad)}${l.ubicacion ? ` · ${l.ubicacion}` : ''}`, valor: `${numero.format(l.cantidadActual)} ${l.unidad}`, enlace: enlaceLote(l.id) });
+  const filaMovimiento = (m: Movimiento): Fila => {
+    const lote = lotes.get(m.loteId);
+    return { id: m.id, titulo: `${tipos[m.tipo]} · ${nombre(m.materiaPrimaId)}`, descripcion: [fecha(m.createdAt), lote?.numeroLote, m.motivo, m.usuarioId].filter(Boolean).join(' · '), valor: `${m.cantidad > 0 ? '+' : ''}${numero.format(m.cantidad)} ${m.unidad}`, enlace: lote && !lote.deletedAt ? enlaceLote(lote.id) : undefined, movimiento: m };
   };
-  
-  return (
-    <div className={cn(
-      'flex items-center gap-2 p-3 rounded-lg border',
-      styles.bg, styles.text, styles.border
-    )}>
-      <div className={cn('w-3 h-3 rounded-full', 
-        nivel === 'verde' && 'bg-green-500',
-        nivel === 'amarillo' && 'bg-yellow-500',
-        nivel === 'rojo' && 'bg-red-500'
-      )} />
-      <div className="flex-1 min-w-0">
-        <p className="font-medium truncate">{labels[nivel]}</p>
-        <p className="text-sm opacity-80">{count} lotes</p>
-      </div>
-      <Badge className={cn('font-semibold', 
-        nivel === 'verde' && 'bg-green-100 text-green-700',
-        nivel === 'amarillo' && 'bg-yellow-100 text-yellow-700',
-        nivel === 'rojo' && 'bg-red-100 text-red-700'
-      )}>
-        {count}
-      </Badge>
-    </div>
-  );
-}
-
-function RecentLotesTable({ lotes, materiasPrimas }: { lotes: Lote[]; materiasPrimas: MateriaPrima[] }) {
-  const getEstadoBadge = (estado: string) => {
-    const configs: Record<string, { bg: string; text: string; icon: typeof Clock }> = {
-      disponible: { bg: 'bg-green-100', text: 'text-green-700', icon: CheckCircle },
-      alerta: { bg: 'bg-yellow-100', text: 'text-yellow-700', icon: AlertTriangle },
-      caducado: { bg: 'bg-red-100', text: 'text-red-700', icon: AlertCircle },
-      consumido: { bg: 'bg-gray-100', text: 'text-gray-700', icon: Clock },
-    };
-    const config = configs[estado] ?? configs.consumido;
-    const Icon = config.icon;
-    return (
-      <Badge className={cn('gap-1', config.bg, config.text)}>
-        <Icon className="h-3 w-3" />
-        {estado.charAt(0).toUpperCase() + estado.slice(1)}
-      </Badge>
-    );
-  };
-
-  const getMateriaNombre = (id: string) => materiasPrimas.find(m => m.id === id)?.nombre || 'Desconocida';
-
-  const getDiasRestantes = diasHasta;
-
-  const getAlertaNivel = (dias: number): AlertaNivel => {
-    if (dias < 0) return 'rojo';
-    if (dias <= DIAS_ALERTA_ROJO) return 'rojo';
-    if (dias <= DIAS_ALERTA_AMARILLO) return 'amarillo';
-    return 'verde';
-  };
-
-  return (
-    <div className="rounded-lg border border-border overflow-hidden">
-      <table className="w-full">
-        <thead className="bg-muted/50">
-          <tr>
-            <th className="px-4 py-3 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider">Lote</th>
-            <th className="px-4 py-3 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider">Producto</th>
-            <th className="px-4 py-3 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider">Caducidad</th>
-            <th className="px-4 py-3 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider">Días</th>
-            <th className="px-4 py-3 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider">Estado</th>
-            <th className="px-4 py-3 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider">Cant.</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-border">
-          {lotes.slice(0, 5).map((lote) => {
-            const dias = getDiasRestantes(lote.fechaCaducidad);
-            const nivel = getAlertaNivel(dias);
-            const styles = ALERTA_COLORES[nivel];
-            return (
-              <tr key={lote.id} className={cn('hover:bg-muted/30 transition-colors',
-                lote.estado === 'caducado' && 'bg-red-50',
-                nivel === 'amarillo' && 'bg-yellow-50'
-              )}>
-                <td className="px-4 py-3 text-sm font-medium text-foreground">{lote.numeroLote}</td>
-                <td className="px-4 py-3 text-sm text-muted-foreground max-w-xs truncate">
-                  {getMateriaNombre(lote.materiaPrimaId)}
-                </td>
-                <td className="px-4 py-3 text-sm text-foreground">
-                  {lote.fechaCaducidad.slice(0, 10).split('-').reverse().join('/')}
-                </td>
-                <td className={cn('px-4 py-3 text-sm font-medium', styles.text)}>
-                  {!Number.isFinite(dias) ? 'Fecha no válida' : dias < 0 ? `${Math.abs(dias)} días vencido` : dias === 0 ? 'Hoy' : `${dias} días`}
-                </td>
-                <td className="px-4 py-3">{getEstadoBadge(lote.estado)}</td>
-                <td className="px-4 py-3 text-sm text-foreground">{lote.cantidadActual} {lote.unidad}</td>
-              </tr>
-            );
-          })}
-          {lotes.length === 0 && (
-            <tr>
-              <td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">
-                No hay lotes registrados
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
-    </div>
-  );
+  const unicos = (lista: Lote[]) => new Set(lista.map(l => l.materiaPrimaId)).size;
+  const entradas = datos.movimientos.filter(m => m.tipo === 'entrada' && m.cantidad > 0);
+  const salidas = datos.movimientos.filter(m => m.cantidad < 0 && m.tipo !== 'ajuste');
+  const ultimaEntrada = entradas[0], ultimaSalida = salidas[0];
+  return [
+    { id: 'proveedores', titulo: 'Proveedores activos', valor: numero.format(datos.proveedoresActivos.length), nota: 'En la empresa actual', icono: Truck, filas: datos.proveedoresActivos.map(p => ({ id: p.id, titulo: p.razonSocial || p.nombre, enlace: `/proveedores?proveedor=${encodeURIComponent(p.id)}`, descripcion: [p.codigo, p.cif, p.contacto].filter(Boolean).join(' · ') || 'Proveedor activo' })), modulo: '/proveedores' },
+    { id: 'materias', titulo: 'Materias primas', valor: numero.format(datos.catalogo.length), nota: 'Fichas no eliminadas', icono: Package, filas: datos.catalogo.map(m => ({ id: m.id, titulo: m.nombre, enlace: enlaceMateria(m.id), descripcion: [m.codigo, m.categoria, m.unidad, m.activa ? 'Activa' : 'Inactiva'].filter(Boolean).join(' · ') })), modulo: '/materias-primas' },
+    { id: 'disponibles', titulo: 'Lotes disponibles', valor: numero.format(datos.disponibles.length), nota: 'Con existencias aptas para consumo', icono: Box, filas: datos.disponibles.map(filaLote) },
+    { id: 'caducados', titulo: 'Productos caducados', valor: numero.format(unicos(datos.caducados)), nota: `${datos.caducados.length} lotes con existencias`, icono: AlertTriangle, filas: datos.caducados.map(filaLote), alerta: true },
+    { id: 'proximos', titulo: 'Productos próximos a caducar', valor: numero.format(unicos(datos.proximos)), nota: `${datos.proximos.length} lotes con existencias · hasta ${datos.horizonte} días`, icono: CalendarClock, filas: datos.proximos.map(filaLote) },
+    { id: 'preferente', titulo: 'Consumo preferente superado', valor: numero.format(unicos(datos.preferente)), nota: `${datos.preferente.length} lotes con existencias`, icono: Clock, filas: datos.preferente.map(filaLote), alerta: true },
+    { id: 'minimo', titulo: 'Productos en stock mínimo', valor: numero.format(datos.minimo.length), nota: 'Stock apto positivo, igual o inferior al mínimo', icono: ClipboardList, modulo: '/materias-primas', filas: datos.minimo.map(m => ({ id: m.id, titulo: m.nombre, enlace: enlaceMateria(m.id), descripcion: `Mínimo: ${numero.format(m.stockMinimo ?? 0)} ${m.unidad}`, valor: `${numero.format(m.disponible)} ${m.unidad}` })) },
+    { id: 'agotados', titulo: 'Productos agotados', valor: numero.format(datos.agotados.length), nota: 'Productos activos sin stock apto', icono: Package, modulo: '/materias-primas', filas: datos.agotados.map(m => ({ id: m.id, titulo: m.nombre, enlace: enlaceMateria(m.id), descripcion: 'Sin existencias aptas en su unidad de medida', valor: `0 ${m.unidad}` })) },
+    { id: 'valor', titulo: 'Valor del inventario', valor: datos.fisicos.length && datos.fisicos.length === datos.sinCoste ? 'Sin valorar' : euros.format(datos.valor), nota: datos.sinCoste ? `Valor parcial · ${datos.sinCoste} lotes sin coste` : 'Existencias físicas a coste de lote', icono: CircleDollarSign, filas: datos.fisicos.map(l => ({ ...filaLote(l), valor: tieneCoste(l.costeUnitario) ? euros.format(l.cantidadActual * l.costeUnitario) : 'Sin coste registrado' })) },
+    { id: 'movimientos', titulo: 'Últimas entradas y salidas', valor: `${Math.min(entradas.length, 5)} / ${Math.min(salidas.length, 5)}`, nota: `Última entrada: ${fecha(ultimaEntrada?.createdAt)} · Última salida: ${fecha(ultimaSalida?.createdAt)}`, icono: ArrowDownToLine, filas: [...entradas.slice(0,5), ...salidas.slice(0,5)].sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).map(filaMovimiento) },
+    { id: 'alertas', titulo: 'Alertas vigentes', valor: numero.format(datos.alertas.length), nota: 'Lotes con una condición de alerta vigente', icono: Activity, filas: datos.alertas.map(filaLote), alerta: true, modulo: '/alertas' },
+    { id: 'copia', titulo: 'Última copia de seguridad', valor: fecha(datos.ultimaCopia), nota: 'Última copia completa generada', icono: Database, destino: '/seguridad', filas: [] },
+  ];
 }
 
 export default function Dashboard() {
-  const [stats, setStats] = useState<DashboardStats>({
-    totalProveedores: 0,
-    totalMateriasPrimas: 0,
-    totalLotes: 0,
-    lotesProximosCaducar: 0,
-    lotesCaducados: 0,
-    valorStockTotal: 0,
-    recentLotes: [],
-    alertCounts: { verde: 0, amarillo: 0, rojo: 0 },
-  });
-  const [materiasPrimas, setMateriasPrimas] = useState<MateriaPrima[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const loadData = async () => {
-    setLoading(true);
-    await initializeDummyData();
-    const data = await dashboardService.getStats();
-    setStats(data);
-    const materias = await import('@/lib/services').then(m => m.materiaPrimaService.getAll());
-    setMateriasPrimas(materias);
-    setLoading(false);
-  };
-
-  useEffect(() => {
-    loadData();
+  const [datos, setDatos] = useState<PanelDatos | null>(null);
+  const [cargando, setCargando] = useState(true);
+  const [error, setError] = useState('');
+  const [detalle, setDetalle] = useState<string>();
+  const cargar = useCallback(async () => {
+    setCargando(true); setError('');
+    try { setDatos(await dashboardService.getStats()); }
+    catch (e) { setError(e instanceof Error ? e.message : 'No se pudo consultar el inventario.'); }
+    finally { setCargando(false); }
   }, []);
-
-  if (loading) {
-    return (
-      <div className="space-y-6 animate-pulse">
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-          {[1,2,3,4].map(i => (
-            <Card key={i}><CardContent className="h-24 bg-muted/50" /></Card>
-          ))}
-        </div>
-        <Card><CardContent className="h-64 bg-muted/50" /></Card>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">Panel de Control</h1>
-          <p className="text-muted-foreground mt-1">
-            Resumen del estado de stock y caducidades
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={loadData}>
-            <RefreshCw className="h-4 w-4 mr-2" /> Actualizar
-          </Button>
-          <Button asChild>
-            <Link to="/lotes">
-              <Plus className="h-4 w-4 mr-2" /> Nuevo Lote
-            </Link>
-          </Button>
-        </div>
-      </div>
-
-      {/* Stats Grid */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <StatCard
-          title="Proveedores"
-          value={stats.totalProveedores}
-          icon={Truck}
-          color="text-blue-500"
-          href="/proveedores"
-        />
-        <StatCard
-          title="Materias Primas"
-          value={stats.totalMateriasPrimas}
-          icon={Package}
-          color="text-green-500"
-          href="/materias-primas"
-        />
-        <StatCard
-          title="Total Lotes"
-          value={stats.totalLotes}
-          icon={Box}
-          color="text-purple-500"
-          href="/lotes"
-        />
-        <StatCard
-          title="En Alerta"
-          value={stats.lotesProximosCaducar + stats.lotesCaducados}
-          icon={AlertTriangle}
-          color="text-orange-500"
-          trend={{ value: stats.lotesCaducados, label: 'caducados' }}
-          href="/alertas"
-        />
-      </div>
-
-      {/* Alert Summary Cards */}
-      <div className="grid gap-4 md:grid-cols-3">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 text-orange-500" />
-              Semáforo de Caducidades
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <AlertBadge nivel="rojo" count={stats.alertCounts.rojo} />
-            <AlertBadge nivel="amarillo" count={stats.alertCounts.amarillo} />
-            <AlertBadge nivel="verde" count={stats.alertCounts.verde} />
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-              <Clock className="h-4 w-4 text-blue-500" />
-              Próximos a Caducar
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="text-3xl font-bold text-foreground">{stats.lotesProximosCaducar}</div>
-            <p className="text-sm text-muted-foreground mt-1">
-              {stats.lotesCaducados} ya caducados
-            </p>
-            <Button
-              variant="outline"
-              size="sm"
-              className="mt-3 w-full"
-              asChild
-            >
-              <Link to="/alertas">
-                Ver todas las alertas <ArrowUpRight className="h-4 w-4 ml-1" />
-              </Link>
-            </Button>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-              <BarChart2 className="h-4 w-4 text-green-500" />
-              Stock por Categoría
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-2">
-              {['Frutas y Verduras', 'Carnes y Pescados', 'Lácteos y Huevos', 'Otros'].map((cat, i) => (
-                <div key={cat} className="flex items-center justify-between text-sm">
-                  <span className="text-muted-foreground">{cat}</span>
-                  <span className="font-medium">{Math.floor(Math.random() * 50) + 10} lotes</span>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Recent Lotes */}
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle className="flex items-center gap-2">
-            <Package2 className="h-5 w-5" />
-            Lotes Próximos a Caducar
-          </CardTitle>
-          <Button variant="ghost" size="sm" asChild>
-            <Link to="/lotes">Ver todos</Link>
-          </Button>
-        </CardHeader>
-        <CardContent>
-          <RecentLotesTable lotes={stats.recentLotes} materiasPrimas={materiasPrimas} />
-        </CardContent>
-      </Card>
-
-      {/* Quick Actions */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Plus className="h-5 w-5" />
-            Acciones Rápidas
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Button variant="outline" asChild className="h-auto py-4 flex flex-col items-center gap-2">
-              <Link to="/proveedores">
-                <Truck className="h-6 w-6" />
-                <span>Nuevo Proveedor</span>
-              </Link>
-            </Button>
-            <Button variant="outline" asChild className="h-auto py-4 flex flex-col items-center gap-2">
-              <Link to="/materias-primas">
-                <Package className="h-6 w-6" />
-                <span>Nueva Materia Prima</span>
-              </Link>
-            </Button>
-            <Button variant="outline" asChild className="h-auto py-4 flex flex-col items-center gap-2">
-              <Link to="/lotes">
-                <Box className="h-6 w-6" />
-                <span>Registrar Lote</span>
-              </Link>
-            </Button>
-            <Button variant="outline" asChild className="h-auto py-4 flex flex-col items-center gap-2">
-              <Link to="/alertas">
-                <AlertTriangle className="h-6 w-6" />
-                <span>Revisar Alertas</span>
-              </Link>
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-    </div>
-  );
+  useEffect(() => { void cargar(); }, [cargar]);
+  const tarjetas = datos ? indicadores(datos) : [];
+  const abierta = tarjetas.find(t => t.id === detalle);
+  return <div className="space-y-6">
+    <header className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border bg-card p-5 sm:p-7">
+      <div className="flex items-start gap-4"><span className="rounded-2xl bg-primary/10 p-3 text-primary"><Activity className="size-6" aria-hidden="true" /></span><div><p className="text-xs font-semibold uppercase tracking-widest text-primary">SAREGA · Inventario</p><h1 className="mt-1 text-2xl font-bold tracking-tight sm:text-3xl">Panel de control</h1><p className="mt-1 text-sm text-muted-foreground">{datos?.empresa?.nombre ?? 'Resumen de stock y caducidades'}</p></div></div>
+      <Button className="rounded-xl" variant="outline" disabled={cargando} onClick={() => void cargar()}><RefreshCw className="mr-2 size-4" />Actualizar</Button>
+    </header>
+    {cargando ? <p role="status" className="rounded-2xl border bg-card p-5 text-sm">Cargando indicadores…</p> : error ? <p role="alert" className="rounded-2xl border bg-card p-5 text-sm text-destructive">{error}</p> : !datos ? <section className="space-y-3 rounded-2xl border bg-card p-5"><h2 className="font-semibold">No hay una empresa configurada</h2><p className="text-sm text-muted-foreground">No se han creado datos de demostración. Si tienes registros de la versión anterior, revisa el apartado de migración.</p><Button asChild variant="outline" className="rounded-xl"><Link to="/migracion">Abrir migración</Link></Button></section> : <>
+      <section aria-label="Indicadores del inventario" className="grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-4">
+        {tarjetas.map(t => {
+          const Icono = t.icono;
+          const clase = 'group flex min-w-0 flex-col gap-2 rounded-2xl border bg-card p-3 text-left transition-colors hover:border-primary/50 hover:bg-primary/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary sm:p-4';
+          const contenido = <><span className="flex items-center justify-between gap-2"><span className={`rounded-xl p-2 ${t.alerta && t.filas.length ? 'bg-red-100 text-red-800' : 'bg-primary/10 text-primary'}`}><Icono className="size-4" aria-hidden="true" /></span><ArrowUpRight className="size-4 text-muted-foreground group-hover:text-primary" aria-hidden="true" /></span><span className="text-sm font-semibold">{t.titulo}</span><span className={`${t.id === 'copia' ? 'text-base sm:text-lg' : 'text-xl sm:text-2xl'} break-words font-bold tabular-nums`}>{t.valor}</span><span className="text-xs leading-relaxed text-muted-foreground">{t.nota}</span></>;
+          return t.destino ? <Link key={t.id} to={t.destino} className={clase}>{contenido}</Link> : <button key={t.id} type="button" className={clase} onClick={() => setDetalle(t.id)}>{contenido}</button>;
+        })}
+      </section>
+      <PanelGraficos datos={datos} />
+      <nav aria-label="Acciones rápidas" className="flex flex-wrap gap-2 rounded-2xl border bg-card p-4">{[['/proveedores','Proveedores'],['/materias-primas','Materias primas'],['/lotes','Gestionar lotes'],['/alertas','Ver alertas']].map(([ruta,texto]) => <Button asChild variant="outline" className="rounded-xl" key={ruta}><Link to={ruta}>{texto}<ArrowRight className="ml-2 size-4" /></Link></Button>)}</nav>
+    </>}
+    <Dialog open={!!abierta} onOpenChange={open => { if (!open) setDetalle(undefined); }}>
+      {abierta && <DialogContent className="max-h-[90dvh] w-[calc(100%-1rem)] max-w-2xl overflow-y-auto rounded-2xl p-4 sm:p-6"><DialogHeader><DialogTitle>{abierta.titulo}</DialogTitle><DialogDescription>{abierta.nota}</DialogDescription></DialogHeader>
+        {abierta.filas.length ? <ul className="divide-y rounded-xl border">{abierta.filas.map(f => <li key={f.id} className="p-3 text-sm">{f.movimiento ? <details>
+          <summary className="cursor-pointer break-words font-semibold hover:text-primary">{f.titulo} · {f.valor}</summary>
+          <p className="mt-1 break-words text-xs text-muted-foreground">{f.descripcion}</p>
+          <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-xl bg-muted/40 p-3 text-xs">
+            <dt>Antes / después</dt><dd>{numero.format(f.movimiento.cantidadAnterior)} / {numero.format(f.movimiento.cantidadPosterior)} {f.movimiento.unidad}</dd>
+            <dt>Referencia</dt><dd className="break-words">{f.movimiento.referencia || 'Sin registrar'}</dd>
+            <dt>Coste</dt><dd>{tieneCoste(f.movimiento.costeTotal) ? euros.format(f.movimiento.costeTotal) : 'Sin registrar'}</dd>
+            <dt>ID del movimiento</dt><dd className="break-all">{f.id}</dd>
+          </dl>
+          {f.enlace && <Link to={f.enlace} className="mt-2 inline-block font-medium text-primary underline">Abrir ficha del lote</Link>}
+        </details> : <div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="break-words font-semibold">{f.enlace ? <Link to={f.enlace} className="text-primary underline-offset-2 hover:underline">{f.titulo}</Link> : f.titulo}</p><p className="break-words text-xs text-muted-foreground">{f.descripcion}</p></div>{f.valor && <span className="text-right font-medium tabular-nums">{f.valor}</span>}</div>}</li>)}</ul> : <p className="rounded-xl bg-muted/40 p-4 text-sm text-muted-foreground">No hay registros para este indicador.</p>}
+        {abierta.modulo && <Button asChild variant="outline" className="w-fit rounded-xl"><Link to={abierta.modulo}>{abierta.id === 'alertas' ? 'Gestionar alertas' : 'Abrir catálogo'} <ArrowRight className="ml-2 size-4" /></Link></Button>}
+      </DialogContent>}
+    </Dialog>
+  </div>;
 }

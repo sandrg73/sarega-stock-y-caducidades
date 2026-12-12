@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/components/ui/use-toast';
+import { useFichaEnlazada } from '@/hooks/useFichaEnlazada';
 import type { MateriaPrima, Proveedor } from '@/db/schema';
 import { exportToCSV } from '@/lib/services/csvExport';
 import { proveedorService } from '@/lib/services/proveedorService';
@@ -45,6 +46,9 @@ export default function Proveedores() {
   }, []);
 
   useEffect(() => { void cargar(); }, [cargar]);
+  const enlace = useFichaEnlazada('proveedor', proveedores, !cargando && !error);
+  const vista = ficha ?? enlace.registro;
+  const cerrarFicha = () => { setFicha(null); enlace.cerrar(); };
 
   const nombres = useMemo(() => new Map(productos.map(p => [p.id, p.nombre])), [productos]);
   function productosDe(p: Proveedor) {
@@ -123,8 +127,9 @@ export default function Proveedores() {
           {!cargando && !error && <p className="border-t px-4 py-3 text-xs text-muted-foreground">{visibles.length} de {proveedores.length} proveedores · Ordenados por razón social</p>}
         </CardContent>
       </Card>
-      <Dialog open={ficha !== null} onOpenChange={open => { if (!open) setFicha(null); }}>
-        {ficha && <ProveedorFicha key={ficha === 'nuevo' ? 'nuevo' : ficha.id} proveedor={ficha === 'nuevo' ? null : ficha} productos={productos} onCerrar={() => setFicha(null)} onGuardado={() => { toast({ title: ficha === 'nuevo' ? 'Proveedor creado' : 'Ficha actualizada' }); setFicha(null); void cargar(); }} />}
+      {enlace.noEncontrado && <p role="status" className="rounded-xl border bg-card p-4 text-sm">El proveedor enlazado no está disponible en este catálogo.</p>}
+      <Dialog open={!!vista} onOpenChange={open => { if (!open) cerrarFicha(); }}>
+        {vista && <ProveedorFicha key={vista === 'nuevo' ? 'nuevo' : vista.id} proveedor={vista === 'nuevo' ? null : vista} productos={productos} onCerrar={cerrarFicha} onGuardado={() => { toast({ title: vista === 'nuevo' ? 'Proveedor creado' : 'Ficha actualizada' }); cerrarFicha(); void cargar(); }} />}
       </Dialog>
     </div>
   );

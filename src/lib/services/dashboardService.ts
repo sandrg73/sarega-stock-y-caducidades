@@ -1,125 +1,115 @@
-import { empresasRepository, proveedoresRepository, materiasPrimasRepository, lotesRepository, establecimientosRepository } from '@/db/repositories';
+import { getDB } from '@/db/connection';
+import type { Lote, Movimiento } from '@/db/schema';
+import { configuracionRepository, empresasRepository } from '@/db/repositories';
+import { diasHasta, hoyCalendario } from '@/lib/fechasLote';
+import { loteUtilizable } from '@/services/stockService';
 import { getCurrentEmpresaId } from './empresaHelper';
-import type { Lote } from '@/db/schema';
-import { diasHasta } from '@/lib/fechasLote';
-import type { DashboardStats as Resumen, AlertaNivel } from '../types';
-import { DIAS_ALERTA_AMARILLO, DIAS_ALERTA_ROJO } from '../types';
 
-export interface DashboardStats extends Resumen {
-  recentLotes: Lote[];
-  alertCounts: Record<AlertaNivel, number>;
-  empresaNombre?: string;
-  totalEstablecimientos?: number;
-}
-
-interface LoteEnriquecido extends Lote {
-  diasRestantes: number;
-  nivelAlerta: AlertaNivel;
-  materiaPrimaNombre: string;
-  proveedorNombre: string;
-  establecimientoNombre: string;
-}
+export const CLAVE_ULTIMA_COPIA = 'ultima_copia_completa';
+export const esPerdida = (m: Movimiento) => m.tipo === 'merma' && m.cantidad < 0;
+export const tieneCoste = (valor?: number): valor is number => typeof valor === 'number' && Number.isFinite(valor) && valor >= 0;
+export const fechaMovimiento = (m: Movimiento) => hoyCalendario(new Date(m.createdAt));
 
 export class DashboardService {
-  private async getEmpresaId(): Promise<string> {
-    const empresaId = await getCurrentEmpresaId();
-    if (!empresaId) {
-      throw new Error('No hay empresa configurada. Configure una empresa primero.');
-    }
-    return empresaId;
-  }
-
-  private calculateDiasRestantes(fechaCaducidad: string): number {
-    return diasHasta(fechaCaducidad);
-  }
-
-  private getAlertaNivel(dias: number, estado: Lote['estado']): AlertaNivel {
-    if (estado === 'caducado' || dias < 0) return 'rojo';
-    if (dias <= DIAS_ALERTA_ROJO) return 'rojo';
-    if (dias <= DIAS_ALERTA_AMARILLO) return 'amarillo';
-    return 'verde';
-  }
-
-  private async enrichLote(lote: Lote): Promise<LoteEnriquecido> {
-    const [materia, proveedor, establecimiento] = await Promise.all([
-      materiasPrimasRepository.findById(lote.materiaPrimaId),
-      lote.proveedorId ? proveedoresRepository.findById(lote.proveedorId) : undefined,
-      establecimientosRepository.findById(lote.establecimientoId),
+  async getStats() {
+    const empresaId = await getCurrentEmpresaId() || (await empresasRepository.getDefault())?.id;
+    const ultimaCopia = await configuracionRepository.get('', CLAVE_ULTIMA_COPIA);
+    if (!empresaId) return null;
+    const db = await getDB();
+    const tx = db.transaction(['empresas', 'proveedores', 'materiasPrimas', 'lotes', 'movimientos'] as const, 'readonly');
+    const [empresa, proveedores, materias, lotes, movimientos] = await Promise.all([
+      tx.objectStore('empresas').get(empresaId),
+      tx.objectStore('proveedores').index('by-empresa').getAll(empresaId),
+      tx.objectStore('materiasPrimas').index('by-empresa').getAll(empresaId),
+      tx.objectStore('lotes').index('by-empresa').getAll(empresaId),
+      tx.objectStore('movimientos').index('by-empresa').getAll(empresaId),
+      tx.done,
     ]);
-
-    const diasRestantes = this.calculateDiasRestantes(lote.fechaCaducidad);
-    const nivelAlerta = this.getAlertaNivel(diasRestantes, lote.estado);
-
-    return {
-      ...lote,
-      diasRestantes,
-      nivelAlerta,
-      materiaPrimaNombre: materia?.nombre || 'Desconocida',
-      proveedorNombre: proveedor?.nombre || 'Desconocido',
-      establecimientoNombre: establecimiento?.nombre || 'Desconocido',
-    };
-  }
-
-  async getStats(): Promise<DashboardStats> {
-    const empresaId = await this.getEmpresaId();
-
-    // Obtener empresa para información adicional
-    const empresa = await empresasRepository.findById(empresaId);
-
-    const [proveedores, materiasPrimas, lotes, establecimientos] = await Promise.all([
-      proveedoresRepository.findActiveByEmpresa(empresaId),
-      materiasPrimasRepository.findActiveByEmpresa(empresaId),
-      lotesRepository.findByEmpresa(empresaId),
-      establecimientosRepository.findByEmpresa(empresaId),
-    ]);
-
-    // Filtrar eliminados
-    const activeLotes = lotes.filter(l => !l.deletedAt);
-
-    const enrichedLotes = await Promise.all(activeLotes.map(l => this.enrichLote(l)));
-
-    let proximosCaducar = 0;
-    let caducados = 0;
-    let verde = 0, amarillo = 0, rojo = 0;
-
-    enrichedLotes.forEach(lote => {
-      if (lote.nivelAlerta === 'rojo' || lote.estado === 'caducado') {
-        if (lote.diasRestantes < 0 || lote.estado === 'caducado') {
-          caducados++;
-        } else {
-          proximosCaducar++;
-        }
-        rojo++;
-      } else if (lote.nivelAlerta === 'amarillo') {
-        proximosCaducar++;
-        amarillo++;
-      } else {
-        verde++;
+    const diasConfigurados = await configuracionRepository.getDiasAlertaGlobal();
+    const horizonte = Number.isInteger(diasConfigurados) && diasConfigurados >= 0 ? diasConfigurados : 7;
+    const proveedoresActivos = proveedores.filter(p => p.activo && !p.deletedAt).sort((a,b) => a.nombre.localeCompare(b.nombre, 'es'));
+    const catalogo = materias.filter(m => !m.deletedAt).sort((a,b) => a.nombre.localeCompare(b.nombre,'es'));
+    const unidadesProducto = new Map(catalogo.map(m => [m.id, m.unidad]));
+    const fisicos = lotes.filter(l => !l.deletedAt && Number.isFinite(l.cantidadActual) && l.cantidadActual > 0);
+    const disponibles = fisicos.filter(loteUtilizable);
+    const caducados: Lote[] = [], preferente: Lote[] = [], proximos: Lote[] = [], alertas: Lote[] = [];
+    for (const lote of fisicos) {
+      const dias = diasHasta(lote.fechaCaducidad);
+      if (lote.estado === 'caducado' || dias < 0) {
+        if (lote.tipoFecha === 'consumo_preferente' && lote.estado !== 'caducado') preferente.push(lote);
+        else caducados.push(lote);
+        alertas.push(lote);
+      } else if (dias <= horizonte) {
+        if (lote.tipoFecha !== 'consumo_preferente') proximos.push(lote);
+        alertas.push(lote);
+      } else if (!Number.isFinite(dias)) {
+        alertas.push(lote);
       }
-    });
-
-    // Sort by expiration date
-    const sortedLotes = [...enrichedLotes].sort((a, b) =>
-      new Date(a.fechaCaducidad).getTime() - new Date(b.fechaCaducidad).getTime()
-    );
-
-    return {
-      totalProveedores: proveedores.length,
-      totalMateriasPrimas: materiasPrimas.length,
-      totalLotes: activeLotes.length,
-      lotesProximosCaducar: proximosCaducar,
-      lotesCaducados: caducados,
-      valorStockTotal: 0, // Would need price data
-      recentLotes: sortedLotes.slice(0, 5),
-      alertCounts: { verde, amarillo, rojo },
-      empresaNombre: empresa?.nombre || 'Sin empresa',
-      totalEstablecimientos: establecimientos.filter(e => !e.deletedAt).length,
-    };
-  }
-
-  async refresh(): Promise<DashboardStats> {
-    return this.getStats();
+    }
+    const porProducto = new Map<string, number>();
+    for (const l of disponibles) {
+      if (unidadesProducto.get(l.materiaPrimaId) === l.unidad) porProducto.set(l.materiaPrimaId, (porProducto.get(l.materiaPrimaId) ?? 0) + l.cantidadActual);
+    }
+    const stock = catalogo.filter(m => m.activa).map(m => ({ ...m, disponible: Number((porProducto.get(m.id) ?? 0).toFixed(9)) }));
+    const minimo = stock.filter(m => m.disponible > 0 && m.stockMinimo !== undefined && m.disponible <= m.stockMinimo);
+    const agotados = stock.filter(m => m.disponible === 0);
+    const valor = fisicos.reduce((s, l) => s + (tieneCoste(l.costeUnitario) ? l.costeUnitario * l.cantidadActual : 0), 0);
+    const sinCoste = fisicos.filter(l => !tieneCoste(l.costeUnitario)).length;
+    return { empresa, ultimaCopia, proveedoresActivos, catalogo, lotes, disponibles, caducados, preferente, proximos, alertas, minimo, agotados, fisicos, valor, sinCoste, horizonte,
+      movimientos: movimientos.filter(m => !m.deletedAt && Number.isFinite(Date.parse(m.createdAt)) && Number.isFinite(m.cantidad)).sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)) };
   }
 }
 
 export const dashboardService = new DashboardService();
+export type PanelDatos = NonNullable<Awaited<ReturnType<DashboardService['getStats']>>>;
+
+export function seriesPanel(datos: PanelDatos, unidad: string) {
+  const fechas = Array.from({ length: 30 }, (_, i) => {
+    const d = new Date(); d.setDate(d.getDate() - 29 + i); return hoyCalendario(d);
+  });
+  const hoy = fechas[29];
+  const lotes = datos.lotes.filter(l => l.unidad === unidad && (!l.deletedAt || l.cantidadActual === 0));
+  const grupos = new Map<string, Movimiento[]>();
+  for (const m of datos.movimientos) {
+    const grupo = grupos.get(m.loteId) ?? [];
+    grupo.push(m); grupos.set(m.loteId, grupo);
+  }
+  const iguales = (a: number, b: number) => Math.abs(a - b) < 1e-8;
+  const conciliados = lotes.filter(l => {
+    const ms = grupos.get(l.id);
+    if (!ms?.length) return false;
+    const primero = ms[ms.length - 1];
+    return primero.tipo === 'entrada' && primero.cantidadAnterior === 0 && iguales(ms[0].cantidadPosterior, l.cantidadActual) &&
+      ms.every((m,i) => m.unidad === unidad && fechaMovimiento(m) <= hoy &&
+        m.cantidadAnterior >= 0 && m.cantidadPosterior >= 0 && iguales(m.cantidadPosterior - m.cantidadAnterior, m.cantidad) &&
+        (i === 0 || iguales(ms[i-1].cantidadAnterior, m.cantidadPosterior)));
+  });
+  const ids = new Set(conciliados.map(l => l.id));
+  const porDia = new Map<string, { cambio: number; consumo: number; perdidas: number }>();
+  for (const m of datos.movimientos) {
+    const d = fechaMovimiento(m);
+    if (d < fechas[0] || d > hoy) continue;
+    const p = porDia.get(d) ?? { cambio: 0, consumo: 0, perdidas: 0 };
+    if (m.unidad === unidad && ids.has(m.loteId)) p.cambio += m.cantidad;
+    if (m.unidad === unidad && m.tipo === 'salida' && m.cantidad < 0) p.consumo -= m.cantidad;
+    if (esPerdida(m) && tieneCoste(m.costeTotal)) p.perdidas += m.costeTotal;
+    porDia.set(d, p);
+  }
+  let existencia = conciliados.reduce((s,l) => s + l.cantidadActual, 0);
+  const historico = [...fechas].reverse().map(d => {
+    const p = porDia.get(d);
+    const fila = { fecha: d, stock: ids.size ? Number(existencia.toFixed(9)) : null, consumo: p?.consumo ?? 0, perdidas: p?.perdidas ?? 0 };
+    existencia -= p?.cambio ?? 0;
+    return fila;
+  }).reverse();
+  const vencimientos = Array.from({ length: 30 }, (_, i) => {
+    const d = new Date(); d.setDate(d.getDate() + i);
+    const fecha = hoyCalendario(d);
+    const delDia = datos.fisicos.filter(l => l.estado !== 'caducado' && l.fechaCaducidad.slice(0,10) === fecha);
+    return { fecha, caducidad: delDia.filter(l => l.tipoFecha !== 'consumo_preferente').length, preferente: delDia.filter(l => l.tipoFecha === 'consumo_preferente').length };
+  });
+  const perdidasPeriodo = datos.movimientos.filter(m => esPerdida(m) && fechaMovimiento(m) >= fechas[0] && fechaMovimiento(m) <= hoy);
+  return { historico, vencimientos, conciliados: ids.size, sinConciliar: lotes.length - ids.size,
+    perdidasValoradas: perdidasPeriodo.filter(m => tieneCoste(m.costeTotal)).length,
+    perdidasSinCoste: perdidasPeriodo.filter(m => !tieneCoste(m.costeTotal)).length };
+}
