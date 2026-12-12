@@ -98,6 +98,7 @@ const STORE_INDEXES = {
     'by-caducidad': 'fechaCaducidad',
     'by-fechaEntrada': 'fechaEntrada',
     'by-mp-estado-caducidad': ['materiaPrimaId', 'estado', 'fechaCaducidad'],
+    'by-codigoInterno': 'codigoInterno',
   },
   movimientos: {
     'by-empresa': 'empresaId',
@@ -143,6 +144,7 @@ const STORE_INDEXES = {
     'by-establecimiento': 'establecimientoId',
     'by-elaboracion': 'elaboracionId',
     'by-estado': 'estado',
+    'by-codigoInterno': 'codigoInterno',
   },
   elaboraciones: {
     'by-empresa': 'empresaId',

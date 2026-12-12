@@ -111,3 +111,11 @@
     text-wrap: balance;
   }
 }
+
+/* El lector de cámara (html5-qrcode) inyecta su propio vídeo y botones */
+#lector-qr-camara video {
+  border-radius: 0.75rem;
+}
+#lector-qr-camara button {
+  border-radius: 0.75rem;
+}

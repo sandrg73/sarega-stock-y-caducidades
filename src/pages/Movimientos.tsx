@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import type { FormEvent } from 'react';
-import { ArrowRightLeft, ChefHat, Download, Plus, Search, ShoppingBag, TrendingDown } from 'lucide-react';
+import { ArrowRightLeft, ChefHat, Download, Plus, Search, ShoppingBag, Tag, TrendingDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -58,6 +59,7 @@ export default function Movimientos() {
   const [elaboraciones, setElaboraciones] = useState<Elaboracion[]>([]);
   const [productosTerminados, setProductosTerminados] = useState<ProductoTerminado[]>([]);
   const { toast } = useToast();
+  const navigate = useNavigate();
 
   const cargar = useCallback(async () => {
     setCargando(true); setError('');
@@ -225,6 +227,7 @@ export default function Movimientos() {
               <p className="text-sm font-medium">{prod?.nombre ?? 'Producto terminado'} · Lote {el.numeroLoteProducto}</p>
               <p className="mt-1 text-xs text-muted-foreground">{fechaHora(el.fecha)} · {el.responsable} · {numero.format(el.cantidadProducida)} {el.unidadProducto}{prod ? ` · En stock: ${numero.format(prod.cantidadActual)} ${prod.unidad}` : ''}{prod?.cliente ? ` · Cliente: ${prod.cliente}` : ''}</p>
               <p className="mt-1 text-xs text-muted-foreground">Ingredientes: {el.ingredientes.length} lote(s){el.costeTotal !== undefined ? ` · Coste ${moneda.format(el.costeTotal)}` : ''}</p>
+              {prod && <Button variant="outline" size="sm" className="mt-2 rounded-lg" onClick={() => navigate(`/etiquetas?item=${encodeURIComponent(prod.id)}`)}><Tag className="mr-1.5 size-3.5" />Etiqueta QR</Button>}
             </div>;
           })}
         </div>

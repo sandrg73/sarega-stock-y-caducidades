@@ -56,6 +56,15 @@ export interface EntradaRequest {
 }
 export interface EntradaResult { lote: Lote; movimiento: Movimiento }
 
+/** Código interno único para QR/barras: SG-LT-… (lote) o SG-PT-… (producto terminado). */
+export function generarCodigoInterno(tipo: 'LT' | 'PT'): string {
+  const alfabeto = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(10);
+  crypto.getRandomValues(bytes);
+  const sufijo = Array.from(bytes, b => alfabeto[b % alfabeto.length]).join('');
+  return `SG-${tipo}-${sufijo}`;
+}
+
 const redondear = (n: number) => Number(n.toFixed(9));
 function cantidadValida(n: number) { return Number.isFinite(n) && Math.abs(n) <= 1e6 && redondear(n) === n; }
 /**
@@ -158,7 +167,7 @@ export class StockService {
       const ahora = new Date().toISOString();
       const tipoFecha = r.tipoFecha ?? producto.tipoFecha ?? 'caducidad';
       const lote: Lote = { id: crypto.randomUUID(), empresaId: r.empresaId, establecimientoId: r.establecimientoId,
-        materiaPrimaId: producto.id, proveedorId: proveedor?.id, numeroLote: r.numeroLote.trim(), tipoFecha,
+        materiaPrimaId: producto.id, proveedorId: proveedor?.id, numeroLote: r.numeroLote.trim(), codigoInterno: generarCodigoInterno('LT'), tipoFecha,
         fechaEntrada: r.fechaEntrada, fechaCaducidad: r.fechaCaducidad, cantidadInicial: r.cantidad, cantidadActual: r.cantidad,
         cantidadConsumida: 0, cantidadRetirada: 0,
         unidad: producto.unidad, almacenId: r.almacenId, zonaId: r.zonaId, ubicacion: r.ubicacion, temperatura: r.temperatura, observaciones: r.observaciones, costeUnitario: r.costeUnitario,
@@ -296,7 +305,7 @@ export class StockService {
       const cantidadOrigen = redondear(anterior.cantidadActual - r.cantidad);
       const loteOrigen: Lote = { ...anterior, cantidadActual: cantidadOrigen, updatedAt: ahora, estado: cantidadOrigen === 0 ? 'consumido' : anterior.estado };
       const loteDestino: Lote = { id: crypto.randomUUID(), empresaId: r.empresaId, establecimientoId: destino.id,
-        materiaPrimaId: anterior.materiaPrimaId, proveedorId: anterior.proveedorId, numeroLote: anterior.numeroLote, tipoFecha: anterior.tipoFecha,
+        materiaPrimaId: anterior.materiaPrimaId, proveedorId: anterior.proveedorId, numeroLote: anterior.numeroLote, codigoInterno: generarCodigoInterno('LT'), tipoFecha: anterior.tipoFecha,
         fechaEntrada: ahora.slice(0, 10), fechaCaducidad: anterior.fechaCaducidad, fechaApertura: anterior.fechaApertura, fechaLimiteTrasApertura: anterior.fechaLimiteTrasApertura,
         evaluacionConsumoPreferente: anterior.evaluacionConsumoPreferente,
         cantidadInicial: r.cantidad, cantidadActual: r.cantidad, cantidadConsumida: 0, cantidadRetirada: 0,
@@ -390,7 +399,7 @@ export class StockService {
       const declaracionesHeredadas = GRUPOS_ALERGENOS.filter(g => mapaHeredado[g.codigo] === 'ingrediente' || mapaHeredado[g.codigo] === 'trazas')
         .map(g => ({ grupo: g.codigo, estado: mapaHeredado[g.codigo] as 'ingrediente' | 'trazas', fuente: 'Herencia de elaboración', fecha: ahora.slice(0, 10), responsable: r.responsable.trim() }));
       const producto: ProductoTerminado = { id: productoId, empresaId: r.empresaId, establecimientoId: r.establecimientoId,
-        nombre: r.nombreProducto.trim(), numeroLote: r.numeroLoteProducto.trim(), unidad: r.unidadProducto.trim(),
+        nombre: r.nombreProducto.trim(), numeroLote: r.numeroLoteProducto.trim(), codigoInterno: generarCodigoInterno('PT'), unidad: r.unidadProducto.trim(),
         cantidadInicial: r.cantidadProducida, cantidadActual: r.cantidadProducida,
         fechaElaboracion: ahora.slice(0, 10), fechaCaducidad: r.fechaCaducidadProducto, elaboracionId,
         declaracionesAlergenos: declaracionesHeredadas.length ? declaracionesHeredadas : undefined,

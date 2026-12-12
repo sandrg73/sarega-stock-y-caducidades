@@ -157,6 +157,7 @@ export interface Lote extends BaseEntity {
   materiaPrimaId: string;
   proveedorId?: string;
   numeroLote: string; // número de lote del proveedor
+  codigoInterno?: string; // código QR/barras interno único (SG-LT-…) para etiquetas y lectura
   fechaEntrada: string; // ISO date
   fechaCaducidad: string; // ISO date (caducidad o consumo preferente según tipoFecha)
   tipoFecha?: MateriaPrima['tipoFecha'];
@@ -233,6 +234,7 @@ export interface ProductoTerminado extends BaseEntity {
   establecimientoId: string;
   nombre: string;
   numeroLote: string; // lote interno del producto terminado
+  codigoInterno?: string; // código QR/barras interno único (SG-PT-…) para etiquetas y lectura
   unidad: string;
   cantidadInicial: number;
   cantidadActual: number;
@@ -374,6 +376,7 @@ export interface SaregaDBSchema extends DBSchema {
       'by-caducidad': string; // fechaCaducidad
       'by-fechaEntrada': string;
       'by-mp-estado-caducidad': [string, string, string]; // materiaPrimaId, estado, fechaCaducidad
+      'by-codigoInterno': string;
     };
   };
   movimientos: {
@@ -443,6 +446,7 @@ export interface SaregaDBSchema extends DBSchema {
       'by-establecimiento': string;
       'by-elaboracion': string;
       'by-estado': string;
+      'by-codigoInterno': string;
     };
   };
   elaboraciones: {
@@ -461,7 +465,7 @@ export interface SaregaDBSchema extends DBSchema {
 export type SaregaDB = IDBPDatabase<SaregaDBSchema>;
 
 /** Versión actual del esquema */
-export const DB_VERSION = 5;
+export const DB_VERSION = 6;
 export const DB_NAME = 'sarega-stock-caducidades';
 
 /** Generador de IDs deterministas (para migración idempotente) */

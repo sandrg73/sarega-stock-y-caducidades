@@ -20,8 +20,13 @@ import {
   ClipboardCheck,
   ArrowRightLeft,
   Link2,
-  ShieldAlert
+  ShieldAlert,
+  ScanBarcode,
+  Tag
 } from '@/components/ui/icons';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { LectorCodigo } from '@/components/LectorCodigo';
 
 interface NavItem {
   path: string;
@@ -39,6 +44,7 @@ const navItems: NavItem[] = [
   { path: '/movimientos', label: 'Movimientos de almacén', icon: <ArrowRightLeft className="h-5 w-5" /> },
   { path: '/trazabilidad', label: 'Trazabilidad sanitaria', icon: <Link2 className="h-5 w-5" /> },
   { path: '/alergenos', label: 'Control de alérgenos', icon: <ShieldAlert className="h-5 w-5" /> },
+  { path: '/etiquetas', label: 'Etiquetas y códigos QR', icon: <Tag className="h-5 w-5" /> },
   { path: '/alertas', label: 'Alertas', icon: <AlertTriangle className="h-5 w-5" /> },
   { path: '/empresas', label: 'Empresas y establecimientos', icon: <Building2 className="h-5 w-5" /> },
   { path: '/seguridad', label: 'Copias de respaldo', icon: <Database className="h-5 w-5" /> },
@@ -52,6 +58,7 @@ export function Layout({ children }: { children?: ReactNode }) {
   const navigate = useNavigate();
   const [ambito, setAmbito] = useState<Ambito>();
   const [errorAmbito, setErrorAmbito] = useState(false);
+  const [lectorAbierto, setLectorAbierto] = useState(false);
   useEffect(() => {
     let revision = 0;
     function actualizar() {
@@ -147,7 +154,10 @@ export function Layout({ children }: { children?: ReactNode }) {
         </nav>
 
         {/* Footer info */}
-        <div className="p-3 border-t border-border">
+        <div className="space-y-2 p-3 border-t border-border">
+          <Button className="w-full rounded-xl" onClick={() => setLectorAbierto(true)}>
+            <ScanBarcode className="mr-2 h-5 w-5" />Escanear código
+          </Button>
           <p className="text-xs text-muted-foreground text-center">
             SAREGA STOCKS Y CADUCIDADES v1.0
           </p>
@@ -173,7 +183,13 @@ export function Layout({ children }: { children?: ReactNode }) {
               <span className="text-[9px] font-semibold tracking-widest text-muted-foreground whitespace-nowrap">STOCKS Y CADUCIDADES</span>
             </span>
           </span>
-          <span className="w-10 shrink-0" /> {/* Spacer for balance */}
+          <button
+            onClick={() => setLectorAbierto(true)}
+            className="p-2 rounded-lg hover:bg-accent text-foreground"
+            aria-label="Escanear código"
+          >
+            <ScanBarcode className="h-6 w-6" />
+          </button>
         </header>
 
         <SelectorOrganizacion ambito={errorAmbito ? undefined : ambito} cambiar={cambiarAmbito} />
@@ -183,6 +199,19 @@ export function Layout({ children }: { children?: ReactNode }) {
           {(ambito && !errorAmbito) || ['/seguridad', '/migracion'].includes(location.pathname) ? <Fragment key={JSON.stringify([ambito?.empresa?.id, ambito?.establecimiento?.id, ambito?.sedeNoDisponible])}>{children ?? <Outlet />}</Fragment> : !errorAmbito && <p role="status" className="text-sm text-muted-foreground">Cargando ámbito de trabajo…</p>}
         </div>
       </main>
+
+      {/* Lector de códigos (cámara, escáner USB y búsqueda manual) */}
+      <Dialog open={lectorAbierto} onOpenChange={setLectorAbierto}>
+        {lectorAbierto && (
+          <DialogContent className="max-h-[92dvh] w-[calc(100%-1rem)] max-w-lg overflow-y-auto rounded-2xl p-4 sm:p-6">
+            <DialogHeader>
+              <DialogTitle>Escanear código</DialogTitle>
+              <DialogDescription>Lee el QR de una etiqueta con la cámara, usa el escáner USB o busca el código manualmente. Se abrirá la ficha correspondiente.</DialogDescription>
+            </DialogHeader>
+            <LectorCodigo onEncontrado={resultado => { setLectorAbierto(false); navigate(resultado.ruta); }} />
+          </DialogContent>
+        )}
+      </Dialog>
 
       {/* Mobile bottom navigation */}
       {isMobile && (

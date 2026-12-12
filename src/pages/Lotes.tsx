@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Archive, Box, Download, History, Plus, Search, SlidersHorizontal } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Archive, Box, Download, History, Plus, Search, SlidersHorizontal, Tag } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Dialog } from '@/components/ui/dialog';
@@ -36,6 +37,7 @@ export default function Lotes() {
   const [dialogo, setDialogo] = useState<{ modo: ModoLote; lote?: Lote }>();
   const [configSemaforo, setConfigSemaforo] = useState<ConfigSemaforo>();
   const { toast } = useToast();
+  const navigate = useNavigate();
   const cargar = useCallback(async () => {
     setCargando(true); setError('');
     try {
@@ -94,7 +96,7 @@ export default function Lotes() {
           <TableCell className="whitespace-nowrap"><p>{fecha(f.lote.fechaCaducidad)} <span className="text-xs text-muted-foreground">{tipoFecha(f.lote)}</span></p><p className="text-xs text-muted-foreground">Entrada: {fecha(f.lote.fechaEntrada)}</p>{f.lote.fechaApertura && <p className="text-xs text-muted-foreground">Apertura: {fecha(f.lote.fechaApertura)}{f.lote.fechaLimiteTrasApertura && ` · Límite: ${fecha(f.lote.fechaLimiteTrasApertura)}`}</p>}</TableCell>
           <TableCell className="whitespace-nowrap tabular-nums"><p className="font-semibold">{numero.format(f.disponible)} {f.lote.unidad} disponibles</p><p className="text-xs text-muted-foreground">{numero.format(f.lote.cantidadActual)} en almacén · {numero.format(f.lote.cantidadInicial)} iniciales · {numero.format(f.lote.cantidadConsumida ?? 0)} consumidas · {numero.format(f.lote.cantidadRetirada ?? 0)} retiradas</p></TableCell>
           <TableCell><span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${f.estado.color}`}><span className={`h-2 w-2 rounded-full ${SEMAFORO_PUNTO[f.estado.nivel]}`} aria-hidden="true" />{f.estado.texto}</span><p className="mt-1 text-xs text-muted-foreground">Sanitario: {ESTADO_SANITARIO_LABEL[f.lote.estadoSanitario ?? 'apto']}</p></TableCell>
-          <TableCell><div className="flex gap-1"><Button variant="ghost" size="icon" aria-label={`Ficha e historial del lote ${f.lote.numeroLote}`} onClick={() => setDialogo({ modo: 'ficha', lote: f.lote })}><History className="size-4" /></Button><Button variant="ghost" size="icon" aria-label={`Registrar movimiento del lote ${f.lote.numeroLote}`} onClick={() => setDialogo({ modo: 'movimiento', lote: f.lote })}><SlidersHorizontal className="size-4" /></Button>{f.lote.cantidadActual === 0 && <Button variant="ghost" size="icon" aria-label={`Archivar lote ${f.lote.numeroLote}`} onClick={() => void archivar(f.lote)}><Archive className="size-4" /></Button>}</div></TableCell>
+          <TableCell><div className="flex gap-1"><Button variant="ghost" size="icon" aria-label={`Ficha e historial del lote ${f.lote.numeroLote}`} onClick={() => setDialogo({ modo: 'ficha', lote: f.lote })}><History className="size-4" /></Button><Button variant="ghost" size="icon" aria-label={`Registrar movimiento del lote ${f.lote.numeroLote}`} onClick={() => setDialogo({ modo: 'movimiento', lote: f.lote })}><SlidersHorizontal className="size-4" /></Button><Button variant="ghost" size="icon" aria-label={`Imprimir etiqueta del lote ${f.lote.numeroLote}`} onClick={() => navigate(`/etiquetas?item=${encodeURIComponent(f.lote.id)}`)}><Tag className="size-4" /></Button>{f.lote.cantidadActual === 0 && <Button variant="ghost" size="icon" aria-label={`Archivar lote ${f.lote.numeroLote}`} onClick={() => void archivar(f.lote)}><Archive className="size-4" /></Button>}</div></TableCell>
         </TableRow>)}</TableBody>
       </Table>}
       {!cargando && !error && <p className="border-t px-4 py-3 text-xs text-muted-foreground">{visibles.length} de {filas.length} lotes</p>}

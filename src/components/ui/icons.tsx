@@ -77,6 +77,8 @@ import {
   ArrowRightLeft,
   Link2,
   ShieldAlert,
+  ScanBarcode,
+  QrCode,
 } from 'lucide-react';
 
 export {
@@ -158,4 +160,6 @@ export {
   ArrowRightLeft,
   Link2,
   ShieldAlert,
+  ScanBarcode,
+  QrCode,
 };
