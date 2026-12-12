@@ -15,44 +15,69 @@ export async function getDB(): Promise<SaregaDB> {
   if (initPromise) return initPromise;
 
   initPromise = (async () => {
-    dbInstance = await openDB<SaregaDBSchema>(DB_NAME, DB_VERSION, {
-      upgrade(db, oldVersion, newVersion, transaction) {
-        console.log(`[DB] Upgrading from v${oldVersion} to v${newVersion}`);
-        // La v1 no creaba el esquema físico. Añadir solo lo que falte conserva los datos.
-        const nativeDb = unwrap(db);
-        const nativeTx = unwrap(transaction);
-        for (const [name, indexes] of Object.entries(STORE_INDEXES)) {
-          const store = nativeDb.objectStoreNames.contains(name)
-            ? nativeTx.objectStore(name)
-            : nativeDb.createObjectStore(name, { keyPath: 'id' });
+    let db = await openConnection();
+    // La versión por sí sola no garantiza que el esquema físico esté completo.
+    if (db.version < DB_VERSION || !hasCompleteSchema(db)) {
+      const repairVersion = Math.max(DB_VERSION, db.version + 1);
+      db.close();
+      db = await openConnection(repairVersion);
+    }
 
-          for (const [index, keyPath] of Object.entries(indexes)) {
-            if (!store.indexNames.contains(index)) {
-              store.createIndex(index, keyPath);
-            }
-          }
-        }
-      },
-      blocked(currentVersion, blockedVersion) {
-        console.warn(`[DB] Blocked: current v${currentVersion}, blocked v${blockedVersion}`);
-      },
-      blocking() {
-        closeDB();
-      },
-      terminated() {
-        console.warn('[DB] Connection terminated unexpectedly');
-        dbInstance = null;
-        initPromise = null;
-      },
-    });
-    console.log('[DB] Database opened successfully');
-    return dbInstance;
-  })().catch(error => {
+    if (!hasCompleteSchema(db)) {
+      db.close();
+      throw new Error('No se pudo completar la estructura de IndexedDB.');
+    }
+
+    dbInstance = db;
+    return db;
+  })().finally(() => {
     initPromise = null;
-    throw error;
   });
 
   return initPromise;
+}
+
+async function openConnection(version?: number): Promise<SaregaDB> {
+  const db = await openDB<SaregaDBSchema>(DB_NAME, version, {
+    upgrade(db, _oldVersion, _newVersion, transaction) {
+      const nativeDb = unwrap(db);
+      const nativeTx = unwrap(transaction);
+      for (const [name, indexes] of Object.entries(STORE_INDEXES)) {
+        const store = nativeDb.objectStoreNames.contains(name)
+          ? nativeTx.objectStore(name)
+          : nativeDb.createObjectStore(name, { keyPath: 'id' });
+
+        for (const [index, keyPath] of Object.entries(indexes)) {
+          if (!store.indexNames.contains(index)) {
+            store.createIndex(index, keyPath);
+          }
+        }
+      }
+    },
+    blocked(currentVersion, requestedVersion) {
+      console.warn(`[DB] Otra pestaña bloquea la actualización de v${currentVersion} a v${requestedVersion}.`);
+    },
+    blocking(_currentVersion, _requestedVersion, event) {
+      (event.target as IDBDatabase).close();
+      if (dbInstance === db) dbInstance = null;
+    },
+    terminated() {
+      if (dbInstance === db) dbInstance = null;
+    },
+  });
+  return db;
+}
+
+function hasCompleteSchema(db: SaregaDB): boolean {
+  const nativeDb = unwrap(db);
+  const stores = Object.keys(STORE_INDEXES);
+  if (stores.some(store => !nativeDb.objectStoreNames.contains(store))) return false;
+
+  const tx = nativeDb.transaction(stores, 'readonly');
+  return stores.every(name => {
+    const indexes = tx.objectStore(name).indexNames;
+    return Object.keys(STORE_INDEXES[name as StoreNames<SaregaDBSchema>]).every(index => indexes.contains(index));
+  });
 }
 
 const STORE_INDEXES = {

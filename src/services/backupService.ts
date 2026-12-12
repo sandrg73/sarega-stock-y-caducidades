@@ -94,7 +94,6 @@ export class BackupService {
    * Restaura backup desde archivo JSON/ZIP
    */
   async restaurarBackup(archivo: File, opciones: { sobrescribir?: boolean } = {}): Promise<{ success: boolean; stats: Record<string, number>; errors: string[] }> {
-    const db = await getDB();
     const errors: string[] = [];
 
     try {
@@ -117,6 +116,15 @@ export class BackupService {
       }
 
       const stores = Object.keys(backupData.data) as (keyof SaregaDBSchema)[];
+      if (stores.length === 0 || stores.some(store => !Array.isArray(backupData.data[store]))) {
+        throw new Error('La copia de seguridad no contiene almacenes válidos.');
+      }
+
+      const db = await getDB();
+      const missingStores = stores.filter(store => !db.objectStoreNames.contains(store));
+      if (missingStores.length > 0) {
+        throw new Error(`La copia incluye almacenes no compatibles: ${missingStores.join(', ')}.`);
+      }
 
       // Restaurar en transacción
       const tx = db.transaction(stores, 'readwrite');
