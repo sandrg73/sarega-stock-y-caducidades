@@ -171,7 +171,7 @@ const LEGACY_KEYS = {
 /**
  * Lee todos los datos del localStorage legado
  */
-function readLegacyData(): Record<string, unknown[]> {
+export function readLegacyData(): Record<string, unknown[]> {
   const data: Record<string, unknown[]> = {};
   for (const [entity, key] of Object.entries(LEGACY_KEYS)) {
     try {
