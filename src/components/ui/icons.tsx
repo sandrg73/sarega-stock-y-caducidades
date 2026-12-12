@@ -82,6 +82,7 @@ import {
   FolderOpen,
   HardDrive,
   Image as ImageIcon,
+  FileBarChart,
 } from 'lucide-react';
 
 export {
@@ -168,4 +169,5 @@ export {
   FolderOpen,
   HardDrive,
   ImageIcon,
+  FileBarChart,
 };
