@@ -11,6 +11,7 @@ export * from './documentoService';
 export * from './informeService';
 export * from './informeExport';
 export * from './dashboardService';
+export * from './seguridadService';
 export * from './alertaService';
 export * from './initializeData';
 export * from './csvExport';

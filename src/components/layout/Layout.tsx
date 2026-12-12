@@ -51,7 +51,7 @@ const navItems: NavItem[] = [
   { path: '/informes', label: 'Informes y exportaciones', icon: <FileBarChart className="h-5 w-5" /> },
   { path: '/alertas', label: 'Alertas', icon: <AlertTriangle className="h-5 w-5" /> },
   { path: '/empresas', label: 'Empresas y establecimientos', icon: <Building2 className="h-5 w-5" /> },
-  { path: '/seguridad', label: 'Copias de respaldo', icon: <Database className="h-5 w-5" /> },
+  { path: '/seguridad', label: 'Seguridad y copias de respaldo', icon: <Database className="h-5 w-5" /> },
   { path: '/migracion', label: 'Migración', icon: <Database className="h-5 w-5" /> },
 ];
 
