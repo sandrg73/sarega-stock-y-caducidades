@@ -13,7 +13,7 @@ export class EmpresasRepository extends EmpresaScopedRepository<'empresas'> {
 
   /** Busca empresas activas */
   async findActive(): Promise<Empresa[]> {
-    return this.findByIndex('by-activa', true);
+    return (await this.findAll()).filter(empresa => empresa.activa && !empresa.deletedAt);
   }
 
   /** Obtiene la empresa por defecto (primera activa) */

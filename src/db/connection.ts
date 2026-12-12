@@ -1,5 +1,7 @@
-import { openDB, IDBPDatabase } from 'idb';
-import { SaregaDBSchema, SaregaDB, DB_NAME, DB_VERSION } from './schema';
+import { openDB, unwrap } from 'idb';
+import type { StoreNames } from 'idb';
+import { DB_NAME, DB_VERSION } from './schema';
+import type { SaregaDBSchema, SaregaDB } from './schema';
 
 let dbInstance: SaregaDB | null = null;
 let initPromise: Promise<SaregaDB> | null = null;
@@ -16,19 +18,26 @@ export async function getDB(): Promise<SaregaDB> {
     dbInstance = await openDB<SaregaDBSchema>(DB_NAME, DB_VERSION, {
       upgrade(db, oldVersion, newVersion, transaction) {
         console.log(`[DB] Upgrading from v${oldVersion} to v${newVersion}`);
-        runMigrations(db, oldVersion, newVersion, transaction);
+        // La v1 no creaba el esquema físico. Añadir solo lo que falte conserva los datos.
+        const nativeDb = unwrap(db);
+        const nativeTx = unwrap(transaction);
+        for (const [name, indexes] of Object.entries(STORE_INDEXES)) {
+          const store = nativeDb.objectStoreNames.contains(name)
+            ? nativeTx.objectStore(name)
+            : nativeDb.createObjectStore(name, { keyPath: 'id' });
+
+          for (const [index, keyPath] of Object.entries(indexes)) {
+            if (!store.indexNames.contains(index)) {
+              store.createIndex(index, keyPath);
+            }
+          }
+        }
       },
       blocked(currentVersion, blockedVersion) {
         console.warn(`[DB] Blocked: current v${currentVersion}, blocked v${blockedVersion}`);
-        // Podríamos mostrar un toast al usuario para que cierre otras pestañas
       },
-      blocking(currentVersion, blockedVersion) {
-        console.warn(`[DB] Blocking: current v${currentVersion}, blocking v${blockedVersion}`);
-        // Cerrar conexión si es necesario
-        if (dbInstance) {
-          dbInstance.close();
-          dbInstance = null;
-        }
+      blocking() {
+        closeDB();
       },
       terminated() {
         console.warn('[DB] Connection terminated unexpectedly');
@@ -38,41 +47,67 @@ export async function getDB(): Promise<SaregaDB> {
     });
     console.log('[DB] Database opened successfully');
     return dbInstance;
-  })();
+  })().catch(error => {
+    initPromise = null;
+    throw error;
+  });
 
   return initPromise;
 }
 
-/**
- * Ejecuta migraciones según la versión.
- * Cada versión debe ser idempotente.
- */
-function runMigrations(
-  db: IDBPDatabase<SaregaDBSchema>,
-  oldVersion: number,
-  newVersion: number,
-  transaction: IDBTransaction
-): void {
-  // v0 -> v1: Esquema inicial
-  if (oldVersion < 1) {
-    console.log('[DB] Running migration to v1: Initial schema');
-    // Los object stores e índices se crean automáticamente por idb basado en el esquema
-    // Pero podemos añadir datos iniciales aquí si hace falta
-    seedInitialData(db, transaction);
-  }
-
-  // Futuras migraciones irían aquí:
-  // if (oldVersion < 2) { ... }
-  // if (oldVersion < 3) { ... }
-}
-
-/**
- * Datos semilla para nueva instalación
- */
-function seedInitialData(db: IDBPDatabase<SaregaDBSchema>, _tx: IDBTransaction): void {
-  // No hacemos seed automático; la migración desde localStorage poblará los datos
-  // Pero podríamos crear una empresa/establecimiento demo si no existe nada
-}
+const STORE_INDEXES = {
+  empresas: { 'by-cif': 'cif' },
+  establecimientos: { 'by-empresa': 'empresaId' },
+  proveedores: { 'by-empresa': 'empresaId', 'by-cif': 'cif' },
+  materiasPrimas: {
+    'by-empresa': 'empresaId',
+    'by-categoria': 'categoria',
+    'by-proveedor': 'proveedorPreferidoId',
+  },
+  lotes: {
+    'by-empresa': 'empresaId',
+    'by-establecimiento': 'establecimientoId',
+    'by-materiaPrima': 'materiaPrimaId',
+    'by-proveedor': 'proveedorId',
+    'by-estado': 'estado',
+    'by-caducidad': 'fechaCaducidad',
+    'by-fechaEntrada': 'fechaEntrada',
+    'by-mp-estado-caducidad': ['materiaPrimaId', 'estado', 'fechaCaducidad'],
+  },
+  movimientos: {
+    'by-empresa': 'empresaId',
+    'by-establecimiento': 'establecimientoId',
+    'by-lote': 'loteId',
+    'by-materiaPrima': 'materiaPrimaId',
+    'by-tipo': 'tipo',
+    'by-fecha': 'createdAt',
+    'by-usuario': 'usuarioId',
+    'by-lote-fecha': ['loteId', 'createdAt'],
+  },
+  documentos: {
+    'by-empresa': 'empresaId',
+    'by-establecimiento': 'establecimientoId',
+    'by-tipo': 'tipo',
+    'by-proveedor': 'proveedorId',
+    'by-fecha': 'fecha',
+    'by-numero': 'numero',
+  },
+  auditLog: {
+    'by-empresa': 'empresaId',
+    'by-entidad': 'entidad',
+    'by-entidadId': 'entidadId',
+    'by-fecha': 'createdAt',
+    'by-usuario': 'usuarioId',
+  },
+  configuracion: {
+    'by-empresa': 'empresaId',
+    'by-clave': 'clave',
+    'by-empresa-clave': ['empresaId', 'clave'],
+  },
+  alertasConfig: { 'by-empresa': 'empresaId', 'by-tipo': 'tipo' },
+} satisfies {
+  [Store in StoreNames<SaregaDBSchema>]: Record<keyof SaregaDBSchema[Store]['indexes'], string | string[]>;
+};
 
 /**
  * Cierra la conexión a la base de datos
