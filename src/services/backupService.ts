@@ -29,36 +29,25 @@ export class BackupService {
    */
   async crearBackup(opciones: BackupOptions = { formato: 'json' }): Promise<Blob> {
     const db = await getDB();
-    const stats = await getDBStats();
+    const stores = Array.from(db.objectStoreNames) as (keyof SaregaDBSchema)[];
+    const tx = db.transaction(stores, 'readonly');
+    const [rows] = await Promise.all([
+      Promise.all(stores.map(async store => {
+        const items = await tx.objectStore(store).getAll();
+        const empresaId = opciones.soloEmpresaId;
+        return [store, empresaId ? items.filter(item => (
+          store === 'empresas' ? item.id === empresaId : 'empresaId' in item && item.empresaId === empresaId
+        )) : items] as const;
+      })),
+      tx.done,
+    ]);
 
-    const stores: (keyof SaregaDBSchema)[] = [
-      'empresas',
-      'establecimientos',
-      'proveedores',
-      'materiasPrimas',
-      'lotes',
-      'movimientos',
-      'documentos',
-      'auditLog',
-      'configuracion',
-      'alertasConfig',
-    ];
-
-    const data: Record<string, unknown[]> = {};
-
-    for (const store of stores) {
-      let items = await db.getAll(store);
-      if (opciones.soloEmpresaId) {
-        items = items.filter((item: any) => item.empresaId === opciones.soloEmpresaId);
-      }
-      data[store] = items;
-    }
-
+    const data = Object.fromEntries(rows);
     const metadata: BackupMetadata = {
       version: 1,
       fecha: new Date().toISOString(),
       empresaId: opciones.soloEmpresaId,
-      estadisticas: stats,
+      estadisticas: Object.fromEntries(rows.map(([store, items]) => [store, items.length])),
       formato: opciones.formato,
     };
 

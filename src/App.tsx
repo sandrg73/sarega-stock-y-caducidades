@@ -9,6 +9,7 @@ import MateriasPrimas from "@/pages/MateriasPrimas";
 import Lotes from "@/pages/Lotes";
 import Alertas from "@/pages/Alertas";
 import MigrationPage from "@/pages/MigrationPage";
+import Seguridad from "@/pages/Seguridad";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -25,6 +26,7 @@ const App = () => (
             <Route path="/materias-primas" element={<MateriasPrimas />} />
             <Route path="/lotes" element={<Lotes />} />
             <Route path="/alertas" element={<Alertas />} />
+            <Route path="/seguridad" element={<Seguridad />} />
             <Route path="/migracion" element={<MigrationPage />} />
           </Route>
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}

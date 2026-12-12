@@ -28,6 +28,7 @@ const navItems: NavItem[] = [
   { path: '/materias-primas', label: 'Materias Primas', icon: <Package className="h-5 w-5" /> },
   { path: '/lotes', label: 'Lotes', icon: <Box className="h-5 w-5" /> },
   { path: '/alertas', label: 'Alertas', icon: <AlertTriangle className="h-5 w-5" /> },
+  { path: '/seguridad', label: 'Copias de respaldo', icon: <Database className="h-5 w-5" /> },
   { path: '/migracion', label: 'Migración', icon: <Database className="h-5 w-5" /> },
 ];
 
