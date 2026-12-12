@@ -1,0 +1,115 @@
+import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import type { Lote, Movimiento } from '@/db/schema';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { loteService } from '@/lib/services/loteService';
+import { hoyCalendario } from '@/lib/fechasLote';
+
+type Catalogo = Awaited<ReturnType<typeof loteService.catalogo>>;
+export type ModoLote = 'alta' | 'ficha' | 'movimiento';
+const selector = 'h-10 w-full rounded-xl border border-input bg-background px-3 text-sm';
+const formato = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 9 });
+
+export function LoteFicha({ modo, lote, catalogo, onCerrar, onGuardar }: { modo: ModoLote; lote?: Lote; catalogo: Catalogo; onCerrar: () => void; onGuardar: (mensaje: string) => void }) {
+  const productos = catalogo.materias.filter(m => m.activa && !m.deletedAt);
+  const establecimientos = catalogo.establecimientos.filter(e => e.activo && !e.deletedAt);
+  const proveedores = catalogo.proveedores.filter(p => p.activo && !p.deletedAt);
+  const [productoId, setProductoId] = useState('');
+  const producto = productos.find(m => m.id === productoId);
+  const [proveedorId, setProveedorId] = useState('');
+  const [establecimientoId, setEstablecimientoId] = useState(establecimientos.length === 1 ? establecimientos[0].id : '');
+  const [numeroLote, setNumeroLote] = useState(lote?.numeroLote ?? '');
+  const [fechaEntrada, setFechaEntrada] = useState(hoyCalendario());
+  const [vencimiento, setVencimiento] = useState('');
+  const [tipoFecha, setTipoFecha] = useState<NonNullable<Lote['tipoFecha']>>('caducidad');
+  const [ubicacion, setUbicacion] = useState(lote?.ubicacion ?? '');
+  const [temperatura, setTemperatura] = useState(lote?.temperatura?.toString() ?? '');
+  const [observaciones, setObservaciones] = useState(lote?.observaciones ?? '');
+  const [coste, setCoste] = useState('');
+  const [cantidad, setCantidad] = useState('');
+  const [estado, setEstado] = useState<'disponible' | 'reservado'>('disponible');
+  const [accion, setAccion] = useState<'salida' | 'merma' | 'ajuste'>('salida');
+  const [estrategia, setEstrategia] = useState<'FEFO' | 'FIFO' | 'lote'>('FEFO');
+  const [motivo, setMotivo] = useState('');
+  const [responsable, setResponsable] = useState('');
+  const [historial, setHistorial] = useState<Movimiento[]>();
+  const [errorHistorial, setErrorHistorial] = useState(false);
+  const [error, setError] = useState('');
+  const [guardando, setGuardando] = useState(false);
+
+  useEffect(() => {
+    if (modo !== 'ficha' || !lote) return;
+    let vigente = true;
+    loteService.historial(lote.id).then(datos => { if (vigente) setHistorial(datos); }).catch(() => { if (vigente) setErrorHistorial(true); });
+    return () => { vigente = false; };
+  }, [lote, modo]);
+
+  async function guardar(e: FormEvent) {
+    e.preventDefault();
+    if (guardando) return;
+    setGuardando(true); setError('');
+    try {
+      const campos = { numeroLote, ubicacion: ubicacion.trim(), observaciones: observaciones.trim(), temperatura: temperatura === '' ? undefined : Number(temperatura) };
+      if (modo === 'alta') {
+        if (!producto || !proveedorId) throw new Error('Selecciona el producto y el proveedor.');
+        await loteService.create({ ...campos, establecimientoId, materiaPrimaId: producto.id, proveedorId, unidad: producto.unidad, fechaEntrada,
+          fechaCaducidad: vencimiento, tipoFecha, cantidad: Number(cantidad), costeUnitario: coste === '' ? undefined : Number(coste), estado, usuarioId: responsable.trim() });
+        onGuardar('Lote y entrada registrados');
+      } else if (lote && modo === 'ficha') {
+        await loteService.update(lote.id, campos);
+        onGuardar('Ficha de lote actualizada');
+      } else if (lote) {
+        await loteService.movimiento(lote, accion, Number(cantidad), motivo, responsable, estrategia);
+        onGuardar('Movimiento registrado');
+      }
+    } catch (e) { setError(e instanceof Error ? e.message : 'No se pudo guardar la operación.'); }
+    finally { setGuardando(false); }
+  }
+
+  const total = (tipo: Movimiento['tipo']) => formato.format((historial ?? []).filter(m => m.tipo === tipo && m.cantidad < 0).reduce((s,m) => s - m.cantidad, 0));
+  return <DialogContent className="max-h-[92dvh] w-[calc(100%-1rem)] max-w-3xl overflow-y-auto rounded-2xl p-4 sm:p-6">
+    <DialogHeader>
+      <DialogTitle>{modo === 'alta' ? 'Nuevo lote' : modo === 'movimiento' ? 'Registrar movimiento' : 'Ficha del lote'}</DialogTitle>
+      <DialogDescription>{modo === 'alta' ? 'El alta crea un movimiento de entrada y un identificador interno único.' : `${lote?.numeroLote} · ${catalogo.materias.find(m => m.id === lote?.materiaPrimaId)?.nombre ?? 'Producto no disponible'}`}</DialogDescription>
+    </DialogHeader>
+    <form onSubmit={guardar} className="space-y-4">
+      {modo === 'alta' && <div className="grid gap-3 sm:grid-cols-2">
+        <label className="space-y-1 text-sm font-medium">Producto<select className={selector} required value={productoId} onChange={e => { const p = productos.find(m => m.id === e.target.value); setProductoId(e.target.value); setProveedorId(proveedores.some(pr => pr.id === p?.proveedorPreferidoId) ? p?.proveedorPreferidoId ?? '' : ''); setTipoFecha(p?.tipoFecha ?? 'caducidad'); }}><option value="">Seleccionar producto</option>{productos.map(m => <option value={m.id} key={m.id}>{m.nombre}</option>)}</select></label>
+        <label className="space-y-1 text-sm font-medium">Proveedor<select className={selector} required value={proveedorId} onChange={e => setProveedorId(e.target.value)}><option value="">Seleccionar proveedor</option>{proveedores.map(p => <option value={p.id} key={p.id}>{p.nombre}</option>)}</select></label>
+        <label className="space-y-1 text-sm font-medium">Establecimiento<select className={selector} required value={establecimientoId} onChange={e => setEstablecimientoId(e.target.value)}><option value="">Seleccionar establecimiento</option>{establecimientos.map(p => <option value={p.id} key={p.id}>{p.nombre}</option>)}</select></label>
+        <label className="space-y-1 text-sm font-medium">Cantidad inicial {producto && `(${producto.unidad})`}<Input className="rounded-xl" type="number" step="any" min="0" required value={cantidad} onChange={e => setCantidad(e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-medium">Fecha de entrada<Input className="rounded-xl" type="date" required value={fechaEntrada} onChange={e => setFechaEntrada(e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-medium">Tipo de vencimiento<select className={selector} value={tipoFecha} onChange={e => setTipoFecha(e.target.value === 'consumo_preferente' ? 'consumo_preferente' : 'caducidad')}><option value="caducidad">Caducidad</option><option value="consumo_preferente">Consumo preferente</option></select></label>
+        <label className="space-y-1 text-sm font-medium">Fecha de vencimiento<Input className="rounded-xl" type="date" required min={fechaEntrada} value={vencimiento} onChange={e => setVencimiento(e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-medium">Estado inicial<select className={selector} value={estado} onChange={e => setEstado(e.target.value === 'reservado' ? 'reservado' : 'disponible')}><option value="disponible">Disponible</option><option value="reservado">Bloqueado</option></select></label>
+        <label className="space-y-1 text-sm font-medium">Coste unitario (€)<Input className="rounded-xl" type="number" min="0" step="any" value={coste} onChange={e => setCoste(e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-medium">Responsable<Input className="rounded-xl" required value={responsable} onChange={e => setResponsable(e.target.value)} /></label>
+      </div>}
+      {modo !== 'movimiento' && <div className="grid gap-3 sm:grid-cols-2">
+        <label className="space-y-1 text-sm font-medium">Número de lote del proveedor<Input className="rounded-xl" required value={numeroLote} onChange={e => setNumeroLote(e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-medium">Ubicación física<Input className="rounded-xl" value={ubicacion} onChange={e => setUbicacion(e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-medium">Temperatura (°C)<Input className="rounded-xl" type="number" step="any" value={temperatura} onChange={e => setTemperatura(e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-medium sm:col-span-2">Observaciones<Textarea className="rounded-xl" value={observaciones} onChange={e => setObservaciones(e.target.value)} /></label>
+      </div>}
+      {modo === 'movimiento' && <div className="grid gap-3 sm:grid-cols-2">
+        <label className="space-y-1 text-sm font-medium">Operación<select className={selector} value={accion} onChange={e => setAccion(e.target.value as typeof accion)}><option value="salida">Consumo</option><option value="merma">Retirada / merma</option><option value="ajuste">Ajuste de inventario</option></select></label>
+        {accion === 'salida' && <label className="space-y-1 text-sm font-medium">Selección del lote<select className={selector} value={estrategia} onChange={e => setEstrategia(e.target.value as typeof estrategia)}><option value="FEFO">FEFO · primero en vencer</option><option value="FIFO">FIFO · primero en entrar</option><option value="lote">Solo este lote</option></select></label>}
+        <label className="space-y-1 text-sm font-medium">{accion === 'ajuste' ? 'Nueva existencia total' : 'Cantidad a descontar'} ({lote?.unidad})<Input className="rounded-xl" type="number" min="0" step="any" required value={cantidad} onChange={e => setCantidad(e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-medium">Responsable<Input className="rounded-xl" required value={responsable} onChange={e => setResponsable(e.target.value)} /></label>
+        <label className="space-y-1 text-sm font-medium sm:col-span-2">Motivo<Textarea className="rounded-xl" required value={motivo} onChange={e => setMotivo(e.target.value)} /></label>
+        <p className="text-sm text-muted-foreground sm:col-span-2">{accion === 'salida' && estrategia !== 'lote' ? 'Se usan solo lotes aptos del mismo producto y establecimiento. Si no alcanza el stock, no se registra ningún consumo.' : `Existencia registrada de este lote: ${formato.format(lote?.cantidadActual ?? 0)} ${lote?.unidad ?? ''}.`}</p>
+      </div>}
+      {modo === 'ficha' && lote && <section className="space-y-3 rounded-xl border bg-muted/30 p-3">
+        <p className="break-all text-xs text-muted-foreground">Identificador interno: {lote.id}</p>
+        <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">{[['Inicial', formato.format(lote.cantidadInicial)], ['Existencia física', formato.format(lote.cantidadActual)], ['Consumo registrado', historial?.length ? total('salida') : '—'], ['Retirada registrada', historial?.length ? total('merma') : '—']].map(([label, valor]) => <div key={label}><p className="text-muted-foreground">{label}</p><p className="font-semibold">{valor} {valor !== '—' && lote.unidad}</p></div>)}</div>
+        <h3 className="font-semibold">Historial de movimientos</h3>
+        {errorHistorial ? <p role="alert" className="text-sm text-destructive">No se pudo cargar el historial.</p> : !historial ? <p className="text-sm">Cargando…</p> : !historial.length ? <p className="text-sm text-muted-foreground">No hay movimientos registrados para este lote. Las cantidades históricas no se deducen.</p> : <ul className="divide-y rounded-xl border bg-background">{historial.map(m => <li className="px-3 py-2 text-sm" key={m.id}><div className="flex flex-wrap justify-between gap-2"><strong>{({ entrada:'Entrada', salida:'Consumo', merma:'Retirada / merma', ajuste:'Ajuste', transferencia:'Transferencia', devolucion:'Devolución' })[m.tipo]} · {m.cantidad > 0 ? '+' : ''}{formato.format(m.cantidad)} {m.unidad}</strong><time className="text-muted-foreground">{new Date(m.createdAt).toLocaleString('es-ES')}</time></div><p className="break-words text-muted-foreground">{m.motivo}{m.usuarioId && ` · ${m.usuarioId}`} · {formato.format(m.cantidadAnterior)} → {formato.format(m.cantidadPosterior)}</p></li>)}</ul>}
+      </section>}
+      {error && <p role="alert" className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
+      <DialogFooter className="gap-2"><Button type="button" variant="outline" className="rounded-xl" onClick={onCerrar} disabled={guardando}>Cerrar</Button><Button className="rounded-xl" type="submit" disabled={guardando}>{guardando ? 'Guardando…' : modo === 'movimiento' ? 'Registrar movimiento' : 'Guardar lote'}</Button></DialogFooter>
+    </form>
+  </DialogContent>;
+}

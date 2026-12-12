@@ -23,11 +23,12 @@ import { cn } from '@/lib/utils';
 import { 
   alertaService, 
   exportToCSV, 
-  DIAS_ALERTA_AMARILLO, 
-  DIAS_ALERTA_ROJO, 
-  ALERTA_COLORES 
+  DIAS_ALERTA_AMARILLO,
+  DIAS_ALERTA_ROJO,
+  ALERTA_COLORES
 } from '@/lib/services';
-import type { AlertaLote, AlertaNivel, TabType } from '@/lib/types';
+import type { AlertaDeLote as AlertaLote, TabAlerta as TabType } from '@/lib/services/alertaService';
+import type { AlertaNivel } from '@/lib/types';
 
 const TABS: { id: TabType; label: string; icon: React.ReactNode; color: string }[] = [
   { id: 'all', label: 'Todas', icon: <AlertTriangle className="h-4 w-4" />, color: 'text-primary' },
@@ -80,23 +81,16 @@ export default function Alertas() {
     }
   }, [alertasLotes, activeTab]);
 
-  // Sort
   const sortedAlertas = useMemo(() => {
+    const valor = (alerta: AlertaLote) => {
+      if (sortConfig.key === 'materiaPrimaId') return alerta.materiaPrimaNombre;
+      if (sortConfig.key === 'proveedorId') return alerta.proveedorNombre;
+      return alerta[sortConfig.key as keyof AlertaLote];
+    };
     return [...filteredAlertas].sort((a, b) => {
-      let aVal: string | number = a[sortConfig.key as keyof AlertaLote];
-      let bVal: string | number = b[sortConfig.key as keyof AlertaLote];
-      
-      if (sortConfig.key === 'materiaPrimaId') {
-        aVal = a.materiaPrimaNombre;
-        bVal = b.materiaPrimaNombre;
-      } else if (sortConfig.key === 'proveedorId') {
-        aVal = a.proveedorNombre;
-        bVal = b.proveedorNombre;
-      }
-      
-      if (aVal < bVal) return sortConfig.direction === 'asc' ? -1 : 1;
-      if (aVal > bVal) return sortConfig.direction === 'asc' ? 1 : -1;
-      return 0;
+      const x = valor(a), y = valor(b);
+      const orden = typeof x === 'number' && typeof y === 'number' ? x - y : String(x ?? '').localeCompare(String(y ?? ''), 'es');
+      return sortConfig.direction === 'asc' ? orden : -orden;
     });
   }, [filteredAlertas, sortConfig]);
 
@@ -383,7 +377,7 @@ export default function Alertas() {
       </div>
 
       {/* Tabs */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+      <Tabs value={activeTab} onValueChange={value => { const tab = TABS.find(t => t.id === value); if (tab) setActiveTab(tab.id); }} className="w-full">
         <TabsList className="grid w-full grid-cols-5">
           {TABS.map(tab => (
             <TabsTrigger 

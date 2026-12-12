@@ -1,704 +1,91 @@
-'use client';
-
-import { useState, useEffect, useMemo } from 'react';
-import { format, parseISO } from 'date-fns';
-import { es } from 'date-fns/locale';
-import { 
-  Card, 
-  CardContent, 
-  CardHeader, 
-  CardTitle 
-} from '@/components/ui/card';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Archive, Box, Download, History, Plus, Search, SlidersHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
-import { Badge } from '@/components/ui/badge';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, TableFooter } from '@/components/ui/table';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { LoteFicha } from '@/components/LoteFicha';
+import type { ModoLote } from '@/components/LoteFicha';
+import { exportToCSV } from '@/lib/services/csvExport';
+import { estadoLote, loteService } from '@/lib/services/loteService';
+import { loteUtilizable } from '@/services/stockService';
 import { useToast } from '@/components/ui/use-toast';
-import {
-  Plus, Search, Download, Edit, Trash2, Filter, ChevronUp, ChevronDown,
-  Box, Calendar, Package, Truck, AlertTriangle, CheckCircle, AlertCircle,
-  Clock, MoreHorizontal, Eye, RotateCcw
-} from '@/components/ui/icons';
-import { cn } from '@/lib/utils';
-import { 
-  loteService, 
-  exportToCSV, 
-  DIAS_ALERTA_AMARILLO, 
-  DIAS_ALERTA_ROJO, 
-  ALERTA_COLORES, 
-  ESTADOS_LOTE 
-} from '@/lib/services';
-import type { Lote, MateriaPrima, Proveedor, AlertaNivel } from '@/lib/types';
+import type { Lote } from '@/db/schema';
 
-const COLUMNS = [
-  { key: 'numeroLote', label: 'Nº Lote' },
-  { key: 'materiaPrimaId', label: 'Materia Prima' },
-  { key: 'proveedorId', label: 'Proveedor' },
-  { key: 'fechaEntrada', label: 'Entrada' },
-  { key: 'fechaCaducidad', label: 'Caducidad' },
-  { key: 'diasRestantes', label: 'Días' },
-  { key: 'estado', label: 'Estado' },
-  { key: 'cantidad', label: 'Cantidad' },
-  { key: 'ubicacion', label: 'Ubicación' },
-] as const;
-
-type SortableKey = 'numeroLote' | 'materiaPrimaId' | 'proveedorId' | 'fechaEntrada' | 'fechaCaducidad' | 'cantidad' | 'ubicacion';
-
-interface LoteEnriquecido extends Lote {
-  diasRestantes: number;
-  nivelAlerta: AlertaNivel;
-  materiaPrimaNombre: string;
-  proveedorNombre: string;
-  unidad: string;
-}
+type Catalogo = Awaited<ReturnType<typeof loteService.catalogo>>;
+const numero = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 9 });
+const selector = 'h-10 w-full rounded-xl border border-input bg-background px-3 text-sm';
+const fecha = (s: string) => s.slice(0, 10).split('-').reverse().join('/');
+const normalizar = (s: string) => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+const tipoFecha = (l: Lote) => l.tipoFecha === 'consumo_preferente' ? 'Consumo preferente' : 'Caducidad';
+const textoCSV = (s: string) => /^\s*[=+@-]|^[\t\n\r]/.test(s) ? `'${s.replace(/\r\n?/g, '\n')}` : s.replace(/\r\n?/g, '\n');
 
 export default function Lotes() {
-  const [lotes, setLotes] = useState<LoteEnriquecido[]>([]);
-  const [filteredLotes, setFilteredLotes] = useState<LoteEnriquecido[]>([]);
-  const [materiasPrimas, setMateriasPrimas] = useState<MateriaPrima[]>([]);
-  const [proveedores, setProveedores] = useState<Proveedor[]>([]);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [estadoFilter, setEstadoFilter] = useState('all');
-  const [alertaFilter, setAlertaFilter] = useState('all');
-  const [sortConfig, setSortConfig] = useState<{ key: SortableKey; direction: 'asc' | 'desc' }>({ key: 'fechaCaducidad', direction: 'asc' });
-  const [loading, setLoading] = useState(true);
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingLote, setEditingLote] = useState<Lote | null>(null);
-  const [formData, setFormData] = useState<Omit<Lote, 'id' | 'createdAt' | 'updatedAt'>>({
-    materiaPrimaId: '',
-    proveedorId: '',
-    numeroLote: '',
-    fechaEntrada: format(new Date(), 'yyyy-MM-dd'),
-    fechaCaducidad: '',
-    cantidad: 0,
-    unidad: '',
-    ubicacion: '',
-    estado: 'disponible',
-    notas: '',
-  });
-  const [submitting, setSubmitting] = useState(false);
+  const [catalogo, setCatalogo] = useState<Catalogo>();
+  const [cargando, setCargando] = useState(true);
+  const [error, setError] = useState('');
+  const [busqueda, setBusqueda] = useState('');
+  const [establecimiento, setEstablecimiento] = useState('');
+  const [estado, setEstado] = useState('');
+  const [orden, setOrden] = useState('vencimiento');
+  const [dialogo, setDialogo] = useState<{ modo: ModoLote; lote?: Lote }>();
   const { toast } = useToast();
-
-  // Load data
-  useEffect(() => {
-    loadData();
+  const cargar = useCallback(async () => {
+    setCargando(true); setError('');
+    try { setCatalogo(await loteService.catalogo()); }
+    catch (e) { setError(e instanceof Error ? e.message : 'No se pudieron cargar los lotes.'); }
+    finally { setCargando(false); }
   }, []);
+  useEffect(() => { void cargar(); }, [cargar]);
 
-  const loadData = async () => {
-    try {
-      const [lotesData, materiasData, proveedoresData] = await Promise.all([
-        loteService.getAllEnriched(),
-        loteService.getMateriasPrimas(),
-        loteService.getProveedores(),
-      ]);
-      setLotes(lotesData);
-      setMateriasPrimas(materiasData);
-      setProveedores(proveedoresData);
-    } catch (error) {
-      toast({ 
-        title: 'Error', 
-        description: 'No se pudieron cargar los datos.',
-        variant: 'destructive' 
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
+  const filas = useMemo(() => {
+    if (!catalogo) return [];
+    const materias = new Map(catalogo.materias.map(m => [m.id, m.nombre]));
+    const proveedores = new Map(catalogo.proveedores.map(p => [p.id, p.nombre]));
+    const establecimientos = new Map(catalogo.establecimientos.map(e => [e.id, e.nombre]));
+    return catalogo.lotes.map(lote => ({ lote, producto: materias.get(lote.materiaPrimaId) ?? 'Producto no disponible', proveedor: proveedores.get(lote.proveedorId ?? '') ?? 'Sin proveedor', centro: establecimientos.get(lote.establecimientoId) ?? 'Sin establecimiento', estado: estadoLote(lote), disponible: loteUtilizable(lote) ? lote.cantidadActual : 0 }));
+  }, [catalogo]);
+  const filtro = normalizar(busqueda.trim());
+  const visibles = filas.filter(f => (!establecimiento || f.lote.establecimientoId === establecimiento) && (!estado || f.estado.texto === estado) && normalizar([f.lote.numeroLote, f.lote.id, f.producto, f.proveedor, f.centro, f.lote.ubicacion].join(' ')).includes(filtro))
+    .sort((a,b) => orden === 'producto' ? a.producto.localeCompare(b.producto, 'es') : orden === 'entrada' ? b.lote.fechaEntrada.localeCompare(a.lote.fechaEntrada) : a.lote.fechaCaducidad.localeCompare(b.lote.fechaCaducidad));
+  const estados = [...new Set(filas.map(f => f.estado.texto))].sort((a,b) => a.localeCompare(b,'es'));
 
-  // Filter and sort
-  useEffect(() => {
-    let result = [...lotes];
-    
-    if (searchTerm) {
-      const term = searchTerm.toLowerCase();
-      result = result.filter(l => 
-        l.numeroLote.toLowerCase().includes(term) ||
-        l.materiaPrimaNombre.toLowerCase().includes(term) ||
-        l.proveedorNombre.toLowerCase().includes(term) ||
-        l.ubicacion?.toLowerCase().includes(term)
-      );
-    }
-    
-    if (estadoFilter !== 'all') {
-      result = result.filter(l => l.estado === estadoFilter);
-    }
-    
-    if (alertaFilter !== 'all') {
-      result = result.filter(l => l.nivelAlerta === alertaFilter);
-    }
-    
-    result.sort((a, b) => {
-      let aVal: string | number = a[sortConfig.key];
-      let bVal: string | number = b[sortConfig.key];
-      
-      if (sortConfig.key === 'materiaPrimaId') {
-        aVal = a.materiaPrimaNombre;
-        bVal = b.materiaPrimaNombre;
-      } else if (sortConfig.key === 'proveedorId') {
-        aVal = a.proveedorNombre;
-        bVal = b.proveedorNombre;
-      } else if (sortConfig.key === 'diasRestantes') {
-        aVal = a.diasRestantes;
-        bVal = b.diasRestantes;
-      }
-      
-      if (aVal < bVal) return sortConfig.direction === 'asc' ? -1 : 1;
-      if (aVal > bVal) return sortConfig.direction === 'asc' ? 1 : -1;
-      return 0;
-    });
-    
-    setFilteredLotes(result);
-  }, [lotes, searchTerm, estadoFilter, alertaFilter, sortConfig]);
-
-  const handleSort = (key: SortableKey) => {
-    setSortConfig(prev => ({
-      key,
-      direction: prev.key === key && prev.direction === 'asc' ? 'desc' : 'asc'
-    }));
-  };
-
-  const openCreateDialog = () => {
-    setEditingLote(null);
-    resetForm();
-    setDialogOpen(true);
-  };
-
-  const openEditDialog = (lote: Lote) => {
-    setEditingLote(lote);
-    setFormData({
-      materiaPrimaId: lote.materiaPrimaId,
-      proveedorId: lote.proveedorId,
-      numeroLote: lote.numeroLote,
-      fechaEntrada: lote.fechaEntrada,
-      fechaCaducidad: lote.fechaCaducidad,
-      cantidad: lote.cantidad,
-      unidad: lote.unidad,
-      ubicacion: lote.ubicacion || '',
-      estado: lote.estado,
-      notas: lote.notas || '',
-    });
-    setDialogOpen(true);
-  };
-
-  const resetForm = () => {
-    const today = format(new Date(), 'yyyy-MM-dd');
-    const nextWeek = format(new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), 'yyyy-MM-dd');
-    setFormData({
-      materiaPrimaId: materiasPrimas[0]?.id || '',
-      proveedorId: proveedores[0]?.id || '',
-      numeroLote: '',
-      fechaEntrada: today,
-      fechaCaducidad: nextWeek,
-      cantidad: 0,
-      unidad: '',
-      ubicacion: '',
-      estado: 'disponible',
-      notas: '',
-    });
-  };
-
-  // Update unidad when materiaPrima changes
-  useEffect(() => {
-    if (formData.materiaPrimaId) {
-      const materia = materiasPrimas.find(m => m.id === formData.materiaPrimaId);
-      if (materia?.unidad) setFormData(prev => ({ ...prev, unidad: materia.unidad }));
-    }
-  }, [formData.materiaPrimaId, materiasPrimas]);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSubmitting(true);
-    
-    try {
-      const dataToSubmit = {
-        ...formData,
-        proveedorId: formData.proveedorId || materiasPrimas.find(m => m.id === formData.materiaPrimaId)?.proveedorId || '',
-      };
-      
-      if (editingLote) {
-        await loteService.update(editingLote.id, dataToSubmit);
-        toast({ title: 'Lote actualizado', description: 'Los cambios se han guardado correctamente.' });
-      } else {
-        await loteService.create(dataToSubmit);
-        toast({ title: 'Lote creado', description: 'El lote se ha añadido correctamente.' });
-      }
-      setDialogOpen(false);
-      loadData();
-    } catch (error) {
-      toast({ 
-        title: 'Error', 
-        description: error instanceof Error ? error.message : 'No se ha podido guardar el lote.',
-        variant: 'destructive' 
-      });
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleDelete = async (id: string) => {
-    if (confirm('¿Estás seguro de que quieres eliminar este lote?')) {
-      try {
-        await loteService.delete(id);
-        toast({ title: 'Lote eliminado', description: 'El lote se ha eliminado correctamente.' });
-        loadData();
-      } catch (error) {
-        toast({ 
-          title: 'Error', 
-          description: 'No se ha podido eliminar el lote.',
-          variant: 'destructive' 
-        });
-      }
-    }
-  };
-
-  const handleExportCSV = () => {
-    const dataToExport = filteredLotes.map(l => ({
-      'Nº Lote': l.numeroLote,
-      'Materia Prima': l.materiaPrimaNombre,
-      Proveedor: l.proveedorNombre,
-      Entrada: format(parseISO(l.fechaEntrada), 'dd/MM/yyyy', { locale: es }),
-      Caducidad: format(parseISO(l.fechaCaducidad), 'dd/MM/yyyy', { locale: es }),
-      'Días Restantes': l.diasRestantes < 0 ? `Vencido hace ${Math.abs(l.diasRestantes)} días` : l.diasRestantes === 0 ? 'Hoy' : `${l.diasRestantes} días`,
-      Estado: l.estado,
-      Cantidad: l.cantidad,
-      Unidad: l.unidad,
-      Ubicación: l.ubicacion || '',
-      'Nivel Alerta': l.nivelAlerta.toUpperCase(),
-      Notas: l.notas || '',
-    }));
-    exportToCSV(dataToExport, 'lotes');
-    toast({ title: 'Exportado', description: 'CSV descargado correctamente.' });
-  };
-
-  // Render estado badge
-  const renderEstadoBadge = (estado: Lote['estado']) => {
-    const config = ESTADOS_LOTE.find(e => e.value === estado);
-    const Icon = config?.value === 'disponible' ? CheckCircle : 
-                 config?.value === 'alerta' ? AlertTriangle :
-                 config?.value === 'caducado' ? AlertCircle : Clock;
-    return (
-      <Badge className={cn('gap-1', 
-        estado === 'disponible' && 'bg-green-100 text-green-700',
-        estado === 'alerta' && 'bg-yellow-100 text-yellow-700',
-        estado === 'caducado' && 'bg-red-100 text-red-700',
-        estado === 'consumido' && 'bg-gray-100 text-gray-700'
-      )}>
-        <Icon className="h-3 w-3" />
-        {config?.label}
-      </Badge>
-    );
-  };
-
-  // Render alert badge
-  const renderAlertaBadge = (nivel: AlertaNivel, dias: number) => {
-    const styles = ALERTA_COLORES[nivel];
-    const labels: Record<AlertaNivel, string> = {
-      verde: 'Normal',
-      amarillo: 'Próximo',
-      rojo: 'Urgente',
-    };
-    return (
-      <Badge className={cn('gap-1', styles.bg, styles.text, styles.border)}>
-        {nivel === 'rojo' && <AlertCircle className="h-3 w-3" />}
-        {nivel === 'amarillo' && <AlertTriangle className="h-3 w-3" />}
-        {nivel === 'verde' && <CheckCircle className="h-3 w-3" />}
-        <span>{labels[nivel]}</span>
-        <span className="text-xs opacity-80">
-          {dias < 0 ? `${Math.abs(dias)}d vencido` : dias === 0 ? 'Hoy' : `${dias}d`}
-        </span>
-      </Badge>
-    );
-  };
-
-  // Count alerts for badges
-  const alertCounts = useMemo(() => {
-    return lotes.reduce((acc, l) => {
-      acc[l.nivelAlerta]++;
-      return acc;
-    }, { verde: 0, amarillo: 0, rojo: 0 } as Record<AlertaNivel, number>);
-  }, [lotes]);
-
-  if (loading) {
-    return (
-      <div className="space-y-6 animate-pulse">
-        <Card><CardContent className="h-24 bg-muted/50" /></Card>
-        <Card><CardContent className="h-64 bg-muted/50" /></Card>
-      </div>
-    );
+  async function archivar(lote: Lote) {
+    if (!window.confirm(`¿Archivar el lote ${lote.numeroLote}? Sus movimientos se conservarán.`)) return;
+    try { await loteService.delete(lote.id); toast({ title: 'Lote archivado' }); await cargar(); }
+    catch (e) { toast({ title: 'No se pudo archivar', description: e instanceof Error ? e.message : undefined, variant: 'destructive' }); }
+  }
+  function exportar() {
+    exportToCSV(visibles.map(f => ({ Identificador: f.lote.id, Lote: textoCSV(f.lote.numeroLote), Producto: textoCSV(f.producto), Proveedor: textoCSV(f.proveedor), Establecimiento: textoCSV(f.centro), Ubicación: textoCSV(f.lote.ubicacion ?? ''), Entrada: f.lote.fechaEntrada, Vencimiento: f.lote.fechaCaducidad, 'Tipo de fecha': tipoFecha(f.lote), Inicial: f.lote.cantidadInicial, Existencia: f.lote.cantidadActual, Disponible: f.disponible, Unidad: textoCSV(f.lote.unidad), Estado: f.estado.texto, Observaciones: textoCSV(f.lote.observaciones ?? '') })), 'lotes');
   }
 
-  return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
-            <Box className="h-6 w-6 text-primary" />
-            Lotes y Caducidades
-          </h1>
-          <p className="text-muted-foreground mt-1">
-            Gestión de lotes con control de caducidades por semáforo
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={handleExportCSV} disabled={filteredLotes.length === 0}>
-            <Download className="h-4 w-4 mr-2" /> Exportar CSV
-          </Button>
-          <Button onClick={openCreateDialog}>
-            <Plus className="h-4 w-4 mr-2" /> Nuevo Lote
-          </Button>
-        </div>
+  return <div className="space-y-5">
+    <header className="flex flex-col gap-4 rounded-2xl border bg-card p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+      <div className="flex items-start gap-3"><span className="rounded-xl bg-primary/10 p-2.5 text-primary"><Box className="size-6" aria-hidden="true" /></span><div><h1 className="text-2xl font-bold tracking-tight">Lotes y caducidades</h1><p className="mt-1 text-sm text-muted-foreground">Existencias por lote, vencimientos y movimientos de almacén.</p></div></div>
+      <div className="flex flex-wrap gap-2"><Button variant="outline" className="rounded-xl" onClick={exportar} disabled={cargando || !!error || !visibles.length}><Download className="mr-2 size-4" />Exportar CSV</Button><Button className="rounded-xl" onClick={() => setDialogo({ modo: 'alta' })} disabled={cargando || !!error}><Plus className="mr-2 size-4" />Nuevo lote</Button></div>
+    </header>
+    {!cargando && !error && <div className="grid grid-cols-3 gap-2 sm:gap-4">{[['Lotes registrados', filas.length], ['Aptos para consumo', filas.filter(f => f.disponible > 0).length], ['Con existencias no aptas', filas.filter(f => f.lote.cantidadActual > 0 && !f.disponible).length]].map(([label, total]) => <div key={label} className="rounded-2xl border bg-card p-3 sm:p-4"><p className="text-xs font-medium text-muted-foreground sm:text-sm">{label}</p><p className="mt-1 text-2xl font-bold tabular-nums">{total}</p></div>)}</div>}
+    <Card className="overflow-hidden rounded-2xl"><CardContent className="p-0">
+      <div className="grid gap-3 border-b p-4 sm:grid-cols-2 xl:grid-cols-[2fr_1fr_1fr_1fr]">
+        <div className="relative"><Search className="pointer-events-none absolute left-3 top-3 size-4 text-muted-foreground" /><Input className="rounded-xl pl-9" aria-label="Buscar lotes" placeholder="Buscar lote, producto o ubicación…" value={busqueda} onChange={e => setBusqueda(e.target.value)} /></div>
+        <select className={selector} aria-label="Filtrar por establecimiento" value={establecimiento} onChange={e => setEstablecimiento(e.target.value)}><option value="">Todos los establecimientos</option>{catalogo?.establecimientos.map(e => <option value={e.id} key={e.id}>{e.nombre}</option>)}</select>
+        <select className={selector} aria-label="Filtrar por estado" value={estado} onChange={e => setEstado(e.target.value)}><option value="">Todos los estados</option>{estados.map(e => <option key={e}>{e}</option>)}</select>
+        <select className={selector} aria-label="Ordenar lotes" value={orden} onChange={e => setOrden(e.target.value)}><option value="vencimiento">Por vencimiento</option><option value="entrada">Entradas recientes</option><option value="producto">Por producto</option></select>
       </div>
-
-      {/* Alert Summary Badges */}
-      <Card>
-        <CardContent className="pt-4">
-          <div className="flex flex-wrap gap-3">
-            <Badge className={cn('px-3 py-2 text-sm', ALERTA_COLORES.rojo.bg, ALERTA_COLORES.rojo.text, ALERTA_COLORES.rojo.border)}>
-              <AlertCircle className="h-4 w-4 mr-1" />
-              Urgente (&lt;{DIAS_ALERTA_ROJO}d): {alertCounts.rojo}
-            </Badge>
-            <Badge className={cn('px-3 py-2 text-sm', ALERTA_COLORES.amarillo.bg, ALERTA_COLORES.amarillo.text, ALERTA_COLORES.amarillo.border)}>
-              <AlertTriangle className="h-4 w-4 mr-1" />
-              Próximo ({DIAS_ALERTA_ROJO}-{DIAS_ALERTA_AMARILLO}d): {alertCounts.amarillo}
-            </Badge>
-            <Badge className={cn('px-3 py-2 text-sm', ALERTA_COLORES.verde.bg, ALERTA_COLORES.verde.text, ALERTA_COLORES.verde.border)}>
-              <CheckCircle className="h-4 w-4 mr-1" />
-              Normal (&gt;{DIAS_ALERTA_AMARILLO}d): {alertCounts.verde}
-            </Badge>
-            <Badge variant="secondary" className="px-3 py-2 text-sm">
-              Total: {lotes.length}
-            </Badge>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Search and Filters */}
-      <Card>
-        <CardContent className="pt-4">
-          <div className="flex flex-col sm:flex-row gap-4">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Buscar lotes..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="pl-10"
-              />
-            </div>
-            <Select value={estadoFilter} onValueChange={setEstadoFilter}>
-              <SelectTrigger className="w-full sm:w-[160px]">
-                <SelectValue placeholder="Estado" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Todos los estados</SelectItem>
-                {ESTADOS_LOTE.map(e => (
-                  <SelectItem key={e.value} value={e.value}>{e.label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={alertaFilter} onValueChange={setAlertaFilter}>
-              <SelectTrigger className="w-full sm:w-[160px]">
-                <SelectValue placeholder="Nivel alerta" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Todos los niveles</SelectItem>
-                <SelectItem value="rojo">🔴 Urgente</SelectItem>
-                <SelectItem value="amarillo">🟡 Próximo</SelectItem>
-                <SelectItem value="verde">🟢 Normal</SelectItem>
-              </SelectContent>
-            </Select>
-            <Badge className="self-center px-3 py-1">
-              {filteredLotes.length} de {lotes.length} lotes
-            </Badge>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Table */}
-      <Card>
-        <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  {COLUMNS.map((col) => (
-                    <TableHead
-                      key={col.key}
-                      className={cn("cursor-pointer hover:bg-muted", col.key === 'diasRestantes' && '!w-[80px]')}
-                      onClick={() => col.key !== 'diasRestantes' && handleSort(col.key as SortableKey)}
-                    >
-                      <div className="flex items-center gap-1">
-                        {col.label}
-                        {sortConfig.key === col.key && (
-                          sortConfig.direction === 'asc' ? (
-                            <ChevronUp className="h-3 w-3" />
-                          ) : (
-                            <ChevronDown className="h-3 w-3" />
-                          )
-                        )}
-                      </div>
-                    </TableHead>
-                  ))}
-                  <TableHead className="w-24 text-center">Acciones</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredLotes.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={10} className="py-12 text-center text-muted-foreground">
-                      {lotes.length === 0 ? (
-                        <div className="flex flex-col items-center gap-2">
-                          <Box className="h-12 w-12 text-muted-foreground/50" />
-                          <p>No hay lotes registrados</p>
-                          <Button variant="outline" onClick={openCreateDialog} className="mt-2">
-                            <Plus className="h-4 w-4 mr-2" /> Crear el primero
-                          </Button>
-                        </div>
-                      ) : (
-                        'No se encontraron lotes con esos filtros'
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  filteredLotes.map((lote) => {
-                    const alertStyles = ALERTA_COLORES[lote.nivelAlerta];
-                    const rowClass = cn('hover:bg-muted/50 transition-colors',
-                      lote.nivelAlerta === 'rojo' && 'bg-red-50',
-                      lote.nivelAlerta === 'amarillo' && 'bg-yellow-50',
-                      lote.estado === 'caducado' && 'bg-red-50',
-                      lote.estado === 'consumido' && 'bg-gray-50'
-                    );
-                    return (
-                      <TableRow key={lote.id} className={rowClass}>
-                        <TableCell className="font-medium font-mono">{lote.numeroLote}</TableCell>
-                        <TableCell className="max-w-[180px] truncate">{lote.materiaPrimaNombre}</TableCell>
-                        <TableCell className="max-w-[180px] truncate">{lote.proveedorNombre}</TableCell>
-                        <TableCell>{format(parseISO(lote.fechaEntrada), 'dd/MM/yyyy', { locale: es })}</TableCell>
-                        <TableCell className="font-medium">
-                          {format(parseISO(lote.fechaCaducidad), 'dd/MM/yyyy', { locale: es })}
-                        </TableCell>
-                        <TableCell className={cn('font-mono font-semibold text-center', alertStyles.text)}>
-                          {lote.diasRestantes < 0 ? (
-                            <span className="flex items-center justify-center gap-1">
-                              <AlertCircle className="h-3.5 w-3.5" />
-                              {Math.abs(lote.diasRestantes)}d
-                            </span>
-                          ) : lote.diasRestantes === 0 ? (
-                            <span className="flex items-center justify-center gap-1 text-red-600">
-                              <Clock className="h-3.5 w-3.5" />
-                              Hoy
-                            </span>
-                          ) : (
-                            lote.diasRestantes
-                          )}
-                        </TableCell>
-                        <TableCell>{renderEstadoBadge(lote.estado)}</TableCell>
-                        <TableCell className="text-center font-mono">{lote.cantidad} {lote.unidad}</TableCell>
-                        <TableCell className="max-w-[150px] truncate">{lote.ubicacion || '-'}</TableCell>
-                        <TableCell className="text-center">
-                          <div className="flex items-center justify-center gap-1">
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => openEditDialog(lote)}
-                              className="text-muted-foreground hover:text-primary"
-                              aria-label="Editar lote"
-                            >
-                              <Edit className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => handleDelete(lote.id)}
-                              className="text-muted-foreground hover:text-destructive"
-                              aria-label="Eliminar lote"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })
-                )}
-              </TableBody>
-              <TableFooter>
-                <TableRow>
-                  <TableCell colSpan={10} className="text-sm text-muted-foreground flex items-center justify-between">
-                    <span>Total: {filteredLotes.length} lotes</span>
-                    <div className="flex items-center gap-4">
-                      <Badge className={cn('gap-1', ALERTA_COLORES.rojo.bg, ALERTA_COLORES.rojo.text)}>
-                        <AlertCircle className="h-3 w-3" /> {alertCounts.rojo}
-                      </Badge>
-                      <Badge className={cn('gap-1', ALERTA_COLORES.amarillo.bg, ALERTA_COLORES.amarillo.text)}>
-                        <AlertTriangle className="h-3 w-3" /> {alertCounts.amarillo}
-                      </Badge>
-                      <Badge className={cn('gap-1', ALERTA_COLORES.verde.bg, ALERTA_COLORES.verde.text)}>
-                        <CheckCircle className="h-3 w-3" /> {alertCounts.verde}
-                      </Badge>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              </TableFooter>
-            </Table>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Create/Edit Dialog */}
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>
-              {editingLote ? 'Editar Lote' : 'Nuevo Lote'}
-            </DialogTitle>
-          </DialogHeader>
-          <form onSubmit={handleSubmit}>
-            <div className="grid gap-4 py-4">
-              <div className="grid gap-2 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="materiaPrimaId">Materia Prima *</Label>
-                  <Select 
-                    value={formData.materiaPrimaId} 
-                    onValueChange={v => setFormData(prev => ({ ...prev, materiaPrimaId: v }))}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Seleccionar materia prima" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {materiasPrimas.map(m => (
-                        <SelectItem key={m.id} value={m.id}>
-                          {m.nombre} ({m.categoria})
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="proveedorId">Proveedor *</Label>
-                  <Select 
-                    value={formData.proveedorId} 
-                    onValueChange={v => setFormData(prev => ({ ...prev, proveedorId: v }))}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Seleccionar proveedor" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {proveedores.map(p => (
-                        <SelectItem key={p.id} value={p.id}>{p.nombre}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-              <div className="grid gap-2 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="numeroLote">Nº Lote *</Label>
-                  <Input
-                    id="numeroLote"
-                    value={formData.numeroLote}
-                    onChange={(e) => setFormData(prev => ({ ...prev, numeroLote: e.target.value }))}
-                    placeholder="Ej: TR-2024-001"
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="unidad">Unidad</Label>
-                  <Input
-                    id="unidad"
-                    value={formData.unidad}
-                    onChange={(e) => setFormData(prev => ({ ...prev, unidad: e.target.value }))}
-                    placeholder="kg, L, unidad..."
-                    readOnly
-                  />
-                </div>
-              </div>
-              <div className="grid gap-2 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="fechaEntrada">Fecha Entrada *</Label>
-                  <Input
-                    id="fechaEntrada"
-                    type="date"
-                    value={formData.fechaEntrada}
-                    onChange={(e) => setFormData(prev => ({ ...prev, fechaEntrada: e.target.value }))}
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="fechaCaducidad">Fecha Caducidad *</Label>
-                  <Input
-                    id="fechaCaducidad"
-                    type="date"
-                    value={formData.fechaCaducidad}
-                    onChange={(e) => setFormData(prev => ({ ...prev, fechaCaducidad: e.target.value }))}
-                    required
-                  />
-                </div>
-              </div>
-              <div className="grid gap-2 sm:grid-cols-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="cantidad">Cantidad *</Label>
-                  <Input
-                    id="cantidad"
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={formData.cantidad}
-                    onChange={(e) => setFormData(prev => ({ ...prev, cantidad: parseFloat(e.target.value) || 0 }))}
-                    placeholder="0"
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="estado">Estado</Label>
-                  <Select value={formData.estado} onValueChange={v => setFormData(prev => ({ ...prev, estado: v as Lote['estado'] }))}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Estado" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {ESTADOS_LOTE.map(e => (
-                        <SelectItem key={e.value} value={e.value}>{e.label}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="ubicacion">Ubicación</Label>
-                  <Input
-                    id="ubicacion"
-                    value={formData.ubicacion}
-                    onChange={(e) => setFormData(prev => ({ ...prev, ubicacion: e.target.value }))}
-                    placeholder="Cámara 1 - Estante A"
-                  />
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="notas">Notas</Label>
-                <Textarea
-                  id="notas"
-                  value={formData.notas}
-                  onChange={(e) => setFormData(prev => ({ ...prev, notas: e.target.value }))}
-                  placeholder="Observaciones, condiciones especiales..."
-                  rows={3}
-                />
-              </div>
-            </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
-                Cancelar
-              </Button>
-              <Button type="submit" disabled={submitting}>
-                {submitting ? 'Guardando...' : editingLote ? 'Actualizar' : 'Crear'}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-    </div>
-  );
+      {cargando ? <p role="status" className="p-6 text-sm text-muted-foreground">Cargando lotes…</p> : error ? <div role="alert" className="space-y-2 p-6"><p className="text-sm text-destructive">{error}</p><Button variant="outline" onClick={cargar}>Reintentar</Button></div> : !visibles.length ? <div className="space-y-2 p-10 text-center"><p className="font-medium">{filas.length ? 'No hay lotes que coincidan con los filtros.' : 'Todavía no hay lotes registrados.'}</p>{filas.length > 0 && <Button variant="outline" onClick={() => { setBusqueda(''); setEstablecimiento(''); setEstado(''); }}>Limpiar filtros</Button>}</div> : <Table>
+        <TableHeader className="bg-muted/40"><TableRow>{['Lote / Producto', 'Proveedor / Ubicación', 'Fechas', 'Existencias', 'Estado', 'Acciones'].map(t => <TableHead key={t} className="whitespace-nowrap">{t}</TableHead>)}</TableRow></TableHeader>
+        <TableBody>{visibles.map(f => <TableRow key={f.lote.id}>
+          <TableCell className="min-w-36"><button type="button" className="text-left font-semibold hover:text-primary hover:underline" onClick={() => setDialogo({ modo: 'ficha', lote: f.lote })}>{f.lote.numeroLote}</button><p className="text-xs text-muted-foreground">{f.producto}</p></TableCell>
+          <TableCell className="min-w-36"><p>{f.proveedor}</p><p className="text-xs text-muted-foreground">{f.centro}{f.lote.ubicacion && ` · ${f.lote.ubicacion}`}</p></TableCell>
+          <TableCell className="whitespace-nowrap"><p>{fecha(f.lote.fechaCaducidad)} <span className="text-xs text-muted-foreground">{tipoFecha(f.lote)}</span></p><p className="text-xs text-muted-foreground">Entrada: {fecha(f.lote.fechaEntrada)}</p></TableCell>
+          <TableCell className="whitespace-nowrap tabular-nums"><p className="font-semibold">{numero.format(f.disponible)} {f.lote.unidad} disponibles</p><p className="text-xs text-muted-foreground">{numero.format(f.lote.cantidadActual)} en almacén · {numero.format(f.lote.cantidadInicial)} iniciales</p></TableCell>
+          <TableCell><span className={`inline-block whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${f.estado.color}`}>{f.estado.texto}</span></TableCell>
+          <TableCell><div className="flex gap-1"><Button variant="ghost" size="icon" aria-label={`Ficha e historial del lote ${f.lote.numeroLote}`} onClick={() => setDialogo({ modo: 'ficha', lote: f.lote })}><History className="size-4" /></Button><Button variant="ghost" size="icon" aria-label={`Registrar movimiento del lote ${f.lote.numeroLote}`} onClick={() => setDialogo({ modo: 'movimiento', lote: f.lote })}><SlidersHorizontal className="size-4" /></Button>{f.lote.cantidadActual === 0 && <Button variant="ghost" size="icon" aria-label={`Archivar lote ${f.lote.numeroLote}`} onClick={() => void archivar(f.lote)}><Archive className="size-4" /></Button>}</div></TableCell>
+        </TableRow>)}</TableBody>
+      </Table>}
+      {!cargando && !error && <p className="border-t px-4 py-3 text-xs text-muted-foreground">{visibles.length} de {filas.length} lotes</p>}
+    </CardContent></Card>
+    <Dialog open={!!dialogo} onOpenChange={open => { if (!open) setDialogo(undefined); }}>{dialogo && catalogo && <LoteFicha key={`${dialogo.modo}-${dialogo.lote?.id ?? 'nuevo'}`} {...dialogo} catalogo={catalogo} onCerrar={() => setDialogo(undefined)} onGuardar={mensaje => { toast({ title: mensaje }); setDialogo(undefined); void cargar(); }} />}</Dialog>
+  </div>;
 }

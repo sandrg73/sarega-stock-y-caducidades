@@ -1,9 +1,22 @@
 import { lotesRepository, materiasPrimasRepository, proveedoresRepository } from '@/db/repositories';
+import { diasHasta } from '@/lib/fechasLote';
+import type { Lote } from '@/db/schema';
 import { getCurrentEmpresaId } from './empresaHelper';
-import type { Lote, MateriaPrima, Proveedor, AlertaNivel, AlertaLote } from '../types';
+import type { AlertaNivel } from '../types';
 import { DIAS_ALERTA_AMARILLO, DIAS_ALERTA_ROJO } from '../types';
 
-type TabType = 'all' | 'rojo' | 'amarillo' | 'verde' | 'caducados';
+export type TabAlerta = 'all' | 'rojo' | 'amarillo' | 'verde' | 'caducados';
+type TabType = TabAlerta;
+export interface AlertaDeLote extends Lote {
+  diasRestantes: number;
+  nivelAlerta: AlertaNivel;
+  materiaPrimaNombre: string;
+  proveedorNombre: string;
+  cantidad: number;
+  notas?: string;
+}
+
+type AlertaLote = AlertaDeLote;
 
 export class AlertaService {
   private async getEmpresaId(): Promise<string> {
@@ -15,11 +28,7 @@ export class AlertaService {
   }
 
   private calculateDiasRestantes(fechaCaducidad: string): number {
-    const hoy = new Date();
-    hoy.setHours(0, 0, 0, 0);
-    const caducidad = new Date(fechaCaducidad);
-    caducidad.setHours(0, 0, 0, 0);
-    return Math.ceil((caducidad.getTime() - hoy.getTime()) / (1000 * 60 * 60 * 24));
+    return diasHasta(fechaCaducidad);
   }
 
   private getAlertaNivel(dias: number, estado: Lote['estado']): AlertaNivel {
@@ -32,7 +41,7 @@ export class AlertaService {
   private async enrichLote(lote: Lote): Promise<AlertaLote> {
     const [materia, proveedor] = await Promise.all([
       materiasPrimasRepository.findById(lote.materiaPrimaId),
-      proveedoresRepository.findById(lote.proveedorId),
+      lote.proveedorId ? proveedoresRepository.findById(lote.proveedorId) : undefined,
     ]);
 
     const diasRestantes = this.calculateDiasRestantes(lote.fechaCaducidad);
@@ -40,6 +49,8 @@ export class AlertaService {
 
     return {
       ...lote,
+      cantidad: lote.cantidadActual,
+      notas: lote.observaciones,
       diasRestantes,
       nivelAlerta,
       materiaPrimaNombre: materia?.nombre || 'Desconocida',

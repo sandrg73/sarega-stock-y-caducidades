@@ -1,379 +1,135 @@
-import { lotesRepository } from '../db/repositories';
-import { movimientosRepository } from '../db/repositories/movimientos';
-import { materiasPrimasRepository } from '../db/repositories/materiasPrimas';
-import { auditLogRepository } from '../db/repositories/auditLog';
-import { Lote, Movimiento, TipoMovimiento, MateriaPrima, generateId, nowISO } from '../db/schema';
+import { getDB } from '../db/connection';
+import type { AuditLog, Lote, Movimiento } from '../db/schema';
+import { diaCalendario, diasHasta } from '@/lib/fechasLote';
 
 export interface ConsumoRequest {
-  empresaId: string;
-  establecimientoId: string;
-  materiaPrimaId: string;
-  cantidad: number;
-  unidad: string;
-  motivo?: string;
-  referencia?: string;
-  usuarioId?: string;
-  documentoId?: string;
-  estrategia?: 'FIFO' | 'FEFO'; // First In First Out / First Expired First Out
+  empresaId: string; establecimientoId: string; materiaPrimaId: string; cantidad: number; unidad: string;
+  motivo?: string; referencia?: string; usuarioId?: string; documentoId?: string; estrategia?: 'FIFO' | 'FEFO'; loteId?: string;
 }
-
-export interface ConsumoResult {
-  movimientos: Movimiento[];
-  lotesAfectados: Lote[];
-  cantidadConsumida: number;
-  cantidadFaltante: number; // > 0 si no hay stock suficiente
-}
-
+export interface ConsumoResult { movimientos: Movimiento[]; lotesAfectados: Lote[]; cantidadConsumida: number; cantidadFaltante: number }
 export interface EntradaRequest {
-  empresaId: string;
-  establecimientoId: string;
-  materiaPrimaId: string;
-  proveedorId?: string;
-  numeroLote: string;
-  fechaEntrada: string; // ISO date
-  fechaCaducidad: string; // ISO date
-  cantidad: number;
-  unidad: string;
-  ubicacion?: string;
-  temperatura?: number;
-  observaciones?: string;
-  costeUnitario?: number;
-  documentoEntradaId?: string;
-  usuarioId?: string;
+  empresaId: string; establecimientoId: string; materiaPrimaId: string; proveedorId?: string;
+  numeroLote: string; fechaEntrada: string; fechaCaducidad: string; tipoFecha?: Lote['tipoFecha']; cantidad: number;
+  unidad: string; ubicacion?: string; temperatura?: number; observaciones?: string; costeUnitario?: number;
+  documentoEntradaId?: string; usuarioId?: string; motivo?: string; referencia?: string;
+  estado?: 'disponible' | 'reservado' | 'caducado';
+}
+export interface EntradaResult { lote: Lote; movimiento: Movimiento }
+
+const redondear = (n: number) => Number(n.toFixed(9));
+function cantidadValida(n: number) { return Number.isFinite(n) && Math.abs(n) <= 1e6 && redondear(n) === n; }
+export function loteUtilizable(lote: Lote) {
+  return !lote.deletedAt && (lote.estado === 'disponible' || String(lote.estado) === 'alerta') && lote.cantidadActual > 0 && diasHasta(lote.fechaCaducidad) >= 0;
 }
 
-export interface EntradaResult {
-  lote: Lote;
-  movimiento: Movimiento;
+function movimientoDe(lote: Lote, anterior: number, tipo: Movimiento['tipo'], datos: Pick<ConsumoRequest, 'motivo' | 'usuarioId' | 'referencia' | 'documentoId'>): Movimiento {
+  const cantidad = redondear(lote.cantidadActual - anterior);
+  return { id: crypto.randomUUID(), empresaId: lote.empresaId, establecimientoId: lote.establecimientoId, materiaPrimaId: lote.materiaPrimaId,
+    loteId: lote.id, unidad: lote.unidad, tipo, cantidad, cantidadAnterior: anterior, cantidadPosterior: lote.cantidadActual,
+    ...datos, costeTotal: lote.costeUnitario === undefined ? undefined : Math.abs(cantidad) * lote.costeUnitario,
+    createdAt: lote.updatedAt, updatedAt: lote.updatedAt };
 }
 
-/**
- * Servicio de stock: lógica de negocio para entradas, salidas, FIFO/FEFO, validaciones
- */
+function auditoria(lote: Lote, movimiento: Movimiento): AuditLog {
+  return { id: crypto.randomUUID(), empresaId: lote.empresaId, establecimientoId: lote.establecimientoId, entidad: 'lote', entidadId: lote.id,
+    accion: movimiento.tipo === 'entrada' ? 'create' : 'update', usuarioId: movimiento.usuarioId, createdAt: movimiento.createdAt, updatedAt: movimiento.createdAt,
+    cambios: { cantidadActual: { anterior: movimiento.cantidadAnterior, posterior: movimiento.cantidadPosterior }, motivo: { anterior: null, posterior: movimiento.motivo } } };
+}
+
 export class StockService {
-  /**
-   * Registra una entrada de mercancía (crea lote + movimiento entrada)
-   */
-  async registrarEntrada(request: EntradaRequest): Promise<EntradaResult> {
-    // Validaciones
-    if (request.cantidad <= 0) throw new Error('La cantidad debe ser mayor que 0');
-    if (new Date(request.fechaCaducidad) < new Date(request.fechaEntrada)) {
-      throw new Error('La fecha de caducidad no puede ser anterior a la de entrada');
-    }
-
-    const mp = await materiasPrimasRepository.findById(request.materiaPrimaId);
-    if (!mp) throw new Error('Materia prima no encontrada');
-    if (mp.unidad !== request.unidad) {
-      throw new Error(`Unidad incompatible: la materia prima usa ${mp.unidad}, se intentó ingresar ${request.unidad}`);
-    }
-
-    // Crear lote
-    const lote: Lote = {
-      id: generateId('lot', request.empresaId, request.materiaPrimaId, request.numeroLote),
-      empresaId: request.empresaId,
-      establecimientoId: request.establecimientoId,
-      materiaPrimaId: request.materiaPrimaId,
-      proveedorId: request.proveedorId,
-      numeroLote: request.numeroLote,
-      fechaEntrada: request.fechaEntrada,
-      fechaCaducidad: request.fechaCaducidad,
-      cantidadInicial: request.cantidad,
-      cantidadActual: request.cantidad,
-      unidad: request.unidad,
-      ubicacion: request.ubicacion,
-      temperatura: request.temperatura,
-      observaciones: request.observaciones,
-      estado: 'disponible',
-      costeUnitario: request.costeUnitario,
-      documentoEntradaId: request.documentoEntradaId,
-      createdAt: nowISO(),
-      updatedAt: nowISO(),
-    };
-
-    // Crear movimiento de entrada
-    const movimiento: Movimiento = {
-      id: generateId('mov', 'entrada', lote.id),
-      empresaId: request.empresaId,
-      establecimientoId: request.establecimientoId,
-      loteId: lote.id,
-      materiaPrimaId: request.materiaPrimaId,
-      tipo: 'entrada',
-      cantidad: request.cantidad,
-      cantidadAnterior: 0,
-      cantidadPosterior: request.cantidad,
-      unidad: request.unidad,
-      motivo: request.motivo || 'Entrada de mercancía',
-      referencia: request.referencia,
-      usuarioId: request.usuarioId,
-      documentoId: request.documentoEntradaId,
-      costeTotal: request.costeUnitario ? request.costeUnitario * request.cantidad : undefined,
-      createdAt: nowISO(),
-      updatedAt: nowISO(),
-    };
-
-    // Persistir en transacción
-    await this.persistEntrada(lote, movimiento);
-
-    // Audit log
-    await auditLogRepository.log({
-      empresaId: request.empresaId,
-      establecimientoId: request.establecimientoId,
-      entidad: 'lote',
-      entidadId: lote.id,
-      accion: 'create',
-      cambios: {
-        cantidadActual: { anterior: 0, posterior: request.cantidad },
-      },
-      usuarioId: request.usuarioId,
-    });
-
-    return { lote, movimiento };
-  }
-
-  private async persistEntrada(lote: Lote, movimiento: Movimiento): Promise<void> {
-    const { getDB } = await import('../db/connection');
+  async registrarEntrada(r: EntradaRequest): Promise<EntradaResult> {
+    if (!cantidadValida(r.cantidad) || r.cantidad <= 0) throw new Error('Introduce una cantidad positiva de hasta 1.000.000.');
+    const entrada = diaCalendario(r.fechaEntrada), vencimiento = diaCalendario(r.fechaCaducidad);
+    if (!r.numeroLote.trim() || !Number.isFinite(entrada) || !Number.isFinite(vencimiento) || vencimiento < entrada) throw new Error('Revisa el número de lote y las fechas de entrada y vencimiento.');
+    if (r.costeUnitario !== undefined && (!Number.isFinite(r.costeUnitario) || r.costeUnitario < 0)) throw new Error('El coste unitario no puede ser negativo.');
+    if (r.temperatura !== undefined && !Number.isFinite(r.temperatura)) throw new Error('La temperatura no es válida.');
     const db = await getDB();
-    const tx = db.transaction(['lotes', 'movimientos'], 'readwrite');
-    await tx.objectStore('lotes').put(lote);
-    await tx.objectStore('movimientos').put(movimiento);
-    await tx.done;
+    const tx = db.transaction(['materiasPrimas', 'establecimientos', 'proveedores', 'lotes', 'movimientos', 'auditLog'] as const, 'readwrite');
+    const tarea = (async () => {
+      const [producto, establecimiento, proveedor] = await Promise.all([
+        tx.objectStore('materiasPrimas').get(r.materiaPrimaId), tx.objectStore('establecimientos').get(r.establecimientoId),
+        r.proveedorId ? tx.objectStore('proveedores').get(r.proveedorId) : undefined,
+      ]);
+      if (!producto || producto.empresaId !== r.empresaId || producto.deletedAt || !producto.activa || producto.unidad !== r.unidad) throw new Error('El producto o su unidad no son válidos para esta empresa.');
+      if (!establecimiento || establecimiento.empresaId !== r.empresaId || establecimiento.deletedAt || !establecimiento.activo) throw new Error('Selecciona un establecimiento activo.');
+      if (r.proveedorId && (!proveedor || proveedor.empresaId !== r.empresaId || proveedor.deletedAt || !proveedor.activo)) throw new Error('Selecciona un proveedor activo de esta empresa.');
+      const ahora = new Date().toISOString();
+      const tipoFecha = r.tipoFecha ?? producto.tipoFecha ?? 'caducidad';
+      const lote: Lote = { id: crypto.randomUUID(), empresaId: r.empresaId, establecimientoId: r.establecimientoId,
+        materiaPrimaId: producto.id, proveedorId: proveedor?.id, numeroLote: r.numeroLote.trim(), tipoFecha,
+        fechaEntrada: r.fechaEntrada, fechaCaducidad: r.fechaCaducidad, cantidadInicial: r.cantidad, cantidadActual: r.cantidad,
+        unidad: producto.unidad, ubicacion: r.ubicacion, temperatura: r.temperatura, observaciones: r.observaciones, costeUnitario: r.costeUnitario,
+        documentoEntradaId: r.documentoEntradaId, estado: diasHasta(r.fechaCaducidad) < 0 && tipoFecha === 'caducidad' ? 'caducado' : r.estado ?? 'disponible', createdAt: ahora, updatedAt: ahora };
+      const movimiento = movimientoDe(lote, 0, 'entrada', { motivo: r.motivo || 'Alta de lote', referencia: r.referencia, usuarioId: r.usuarioId, documentoId: r.documentoEntradaId });
+      await Promise.all([tx.objectStore('lotes').add(lote), tx.objectStore('movimientos').add(movimiento), tx.objectStore('auditLog').add(auditoria(lote, movimiento))]);
+      return { lote, movimiento };
+    })();
+    const [resultado] = await Promise.all([tarea, tx.done]);
+    return resultado;
   }
 
-  /**
-   * Registra un consumo/salida aplicando FIFO o FEFO
-   */
-  async registrarConsumo(request: ConsumoRequest): Promise<ConsumoResult> {
-    const estrategia = request.estrategia || 'FEFO'; // Por defecto FEFO para caducidades
-
-    // Obtener lotes disponibles ordenados por estrategia
-    const lotesDisponibles = await lotesRepository.findDisponiblesForConsumo(
-      request.materiaPrimaId,
-      request.establecimientoId
-    );
-
-    if (lotesDisponibles.length === 0) {
-      return {
-        movimientos: [],
-        lotesAfectados: [],
-        cantidadConsumida: 0,
-        cantidadFaltante: request.cantidad,
-      };
-    }
-
-    let cantidadRestante = request.cantidad;
-    const movimientos: Movimiento[] = [];
-    const lotesAfectados: Lote[] = [];
-
-    for (const lote of lotesDisponibles) {
-      if (cantidadRestante <= 0) break;
-
-      const disponibleEnLote = lote.cantidadActual;
-      const aConsumir = Math.min(cantidadRestante, disponibleEnLote);
-
-      // Crear movimiento de salida
-      const movimiento: Movimiento = {
-        id: generateId('mov', 'salida', lote.id, Date.now().toString(36)),
-        empresaId: request.empresaId,
-        establecimientoId: request.establecimientoId,
-        loteId: lote.id,
-        materiaPrimaId: request.materiaPrimaId,
-        tipo: 'salida',
-        cantidad: -aConsumir, // Negativo para salida
-        cantidadAnterior: disponibleEnLote,
-        cantidadPosterior: disponibleEnLote - aConsumir,
-        unidad: request.unidad,
-        motivo: request.motivo || 'Consumo',
-        referencia: request.referencia,
-        usuarioId: request.usuarioId,
-        documentoId: request.documentoId,
-        createdAt: nowISO(),
-        updatedAt: nowISO(),
-      };
-
-      // Actualizar lote
-      const loteActualizado: Lote = {
-        ...lote,
-        cantidadActual: disponibleEnLote - aConsumir,
-        estado: disponibleEnLote - aConsumir === 0 ? 'consumido' : 'disponible',
-        updatedAt: nowISO(),
-      };
-
-      // Persistir en transacción
-      await this.persistConsumo(loteActualizado, movimiento);
-
-      // Audit log
-      await auditLogRepository.log({
-        empresaId: request.empresaId,
-        establecimientoId: request.establecimientoId,
-        entidad: 'lote',
-        entidadId: lote.id,
-        accion: 'update',
-        cambios: {
-          cantidadActual: { anterior: disponibleEnLote, posterior: disponibleEnLote - aConsumir },
-          estado: { anterior: lote.estado, posterior: loteActualizado.estado },
-        },
-        usuarioId: request.usuarioId,
-      });
-
-      movimientos.push(movimiento);
-      lotesAfectados.push(loteActualizado);
-      cantidadRestante -= aConsumir;
-    }
-
-    return {
-      movimientos,
-      lotesAfectados,
-      cantidadConsumida: request.cantidad - cantidadRestante,
-      cantidadFaltante: cantidadRestante,
-    };
-  }
-
-  private async persistConsumo(lote: Lote, movimiento: Movimiento): Promise<void> {
-    const { getDB } = await import('../db/connection');
+  async registrarConsumo(r: ConsumoRequest): Promise<ConsumoResult> {
+    if (!cantidadValida(r.cantidad) || r.cantidad <= 0) throw new Error('Introduce una cantidad positiva de hasta 1.000.000.');
     const db = await getDB();
-    const tx = db.transaction(['lotes', 'movimientos'], 'readwrite');
-    await tx.objectStore('lotes').put(lote);
-    await tx.objectStore('movimientos').put(movimiento);
-    await tx.done;
+    const tx = db.transaction(['lotes', 'movimientos', 'auditLog'] as const, 'readwrite');
+    const store = tx.objectStore('lotes');
+    const tarea = (async () => {
+      const registros = r.loteId ? [await store.get(r.loteId)] : await store.index('by-materiaPrima').getAll(r.materiaPrimaId);
+      const lotes = registros.filter((l): l is Lote => !!l && l.empresaId === r.empresaId && l.establecimientoId === r.establecimientoId && l.materiaPrimaId === r.materiaPrimaId && l.unidad === r.unidad && loteUtilizable(l))
+        .sort((a,b) => (r.estrategia === 'FIFO' ? 0 : diaCalendario(a.fechaCaducidad) - diaCalendario(b.fechaCaducidad)) || diaCalendario(a.fechaEntrada) - diaCalendario(b.fechaEntrada) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+      const total = redondear(lotes.reduce((s,l) => s + l.cantidadActual, 0));
+      if (total < r.cantidad) throw new Error(`Stock apto insuficiente: ${total} ${r.unidad}. No se ha registrado ningún consumo.`);
+      let restante = r.cantidad;
+      const movimientos: Movimiento[] = [], lotesAfectados: Lote[] = [];
+      for (const anterior of lotes) {
+        if (restante <= 0) break;
+        const cantidad = Math.min(restante, anterior.cantidadActual);
+        const cantidadActual = redondear(anterior.cantidadActual - cantidad);
+        const lote: Lote = { ...anterior, cantidadActual, estado: cantidadActual === 0 ? 'consumido' : 'disponible', updatedAt: new Date().toISOString() };
+        const mov = movimientoDe(lote, anterior.cantidadActual, 'salida', { motivo: r.motivo || 'Consumo', usuarioId: r.usuarioId, referencia: r.referencia, documentoId: r.documentoId });
+        await Promise.all([store.put(lote), tx.objectStore('movimientos').add(mov), tx.objectStore('auditLog').add(auditoria(lote, mov))]);
+        restante = redondear(restante - cantidad);
+        movimientos.push(mov); lotesAfectados.push(lote);
+      }
+      return { movimientos, lotesAfectados, cantidadConsumida: r.cantidad, cantidadFaltante: restante };
+    })();
+    const [resultado] = await Promise.all([tarea, tx.done]);
+    return resultado;
   }
 
-  /**
-   * Registra una merma (pérdida, rotura, etc.)
-   */
-  async registrarMerma(
-    empresaId: string,
-    establecimientoId: string,
-    loteId: string,
-    cantidad: number,
-    motivo: string,
-    usuarioId?: string
-  ): Promise<{ lote: Lote; movimiento: Movimiento }> {
-    const lote = await lotesRepository.findById(loteId);
-    if (!lote) throw new Error('Lote no encontrado');
-    if (lote.cantidadActual < cantidad) throw new Error('Stock insuficiente para merma');
-    if (lote.estado !== 'disponible') throw new Error('Solo se pueden merma lotes disponibles');
-
-    const movimiento: Movimiento = {
-      id: generateId('mov', 'merma', loteId),
-      empresaId,
-      establecimientoId,
-      loteId,
-      materiaPrimaId: lote.materiaPrimaId,
-      tipo: 'merma',
-      cantidad: -cantidad,
-      cantidadAnterior: lote.cantidadActual,
-      cantidadPosterior: lote.cantidadActual - cantidad,
-      unidad: lote.unidad,
-      motivo,
-      usuarioId,
-      createdAt: nowISO(),
-      updatedAt: nowISO(),
-    };
-
-    const loteActualizado: Lote = {
-      ...lote,
-      cantidadActual: lote.cantidadActual - cantidad,
-      estado: lote.cantidadActual - cantidad === 0 ? 'merma' : 'disponible',
-      updatedAt: nowISO(),
-    };
-
-    await this.persistConsumo(loteActualizado, movimiento);
-
-    await auditLogRepository.log({
-      empresaId,
-      establecimientoId,
-      entidad: 'lote',
-      entidadId: loteId,
-      accion: 'update',
-      cambios: {
-        cantidadActual: { anterior: lote.cantidadActual, posterior: loteActualizado.cantidadActual },
-        estado: { anterior: lote.estado, posterior: loteActualizado.estado },
-      },
-      usuarioId,
-    });
-
-    return { lote: loteActualizado, movimiento };
+  private async cambiar(empresaId: string, establecimientoId: string, id: string, cantidad: number, motivo: string, tipo: 'merma' | 'ajuste', usuarioId?: string): Promise<EntradaResult> {
+    if (!motivo.trim() || !cantidadValida(cantidad) || cantidad < 0 || (tipo === 'merma' && cantidad === 0)) throw new Error('Introduce una cantidad válida y explica el motivo.');
+    const db = await getDB();
+    const tx = db.transaction(['lotes', 'movimientos', 'auditLog'] as const, 'readwrite');
+    const store = tx.objectStore('lotes');
+    const tarea = (async () => {
+      const anterior = await store.get(id);
+      if (!anterior || anterior.deletedAt || anterior.empresaId !== empresaId || anterior.establecimientoId !== establecimientoId) throw new Error('No se encontró el lote en este establecimiento.');
+      const cantidadActual = tipo === 'merma' ? redondear(anterior.cantidadActual - cantidad) : cantidad;
+      if (cantidadActual < 0) throw new Error('La retirada supera la cantidad registrada.');
+      if (cantidadActual === anterior.cantidadActual) throw new Error('La cantidad no ha cambiado.');
+      if (cantidadActual > anterior.cantidadActual && !loteUtilizable(anterior)) throw new Error('No se puede aumentar el stock de un lote bloqueado, vencido o agotado.');
+      const lote: Lote = { ...anterior, cantidadActual, updatedAt: new Date().toISOString(), estado: cantidadActual === 0 ? tipo === 'merma' ? 'merma' : 'consumido' : anterior.estado };
+      const movimiento = movimientoDe(lote, anterior.cantidadActual, tipo, { motivo: motivo.trim(), usuarioId });
+      await Promise.all([store.put(lote), tx.objectStore('movimientos').add(movimiento), tx.objectStore('auditLog').add(auditoria(lote, movimiento))]);
+      return { lote, movimiento };
+    })();
+    const [resultado] = await Promise.all([tarea, tx.done]);
+    return resultado;
   }
 
-  /**
-   * Registra un ajuste de inventario (inventario físico vs sistema)
-   */
-  async registrarAjuste(
-    empresaId: string,
-    establecimientoId: string,
-    loteId: string,
-    cantidadNueva: number,
-    motivo: string,
-    usuarioId?: string
-  ): Promise<{ lote: Lote; movimiento: Movimiento }> {
-    const lote = await lotesRepository.findById(loteId);
-    if (!lote) throw new Error('Lote no encontrado');
-
-    const diferencia = cantidadNueva - lote.cantidadActual;
-    const tipo: TipoMovimiento = diferencia > 0 ? 'ajuste' : 'ajuste'; // Same type, quantity sign indicates direction
-
-    const movimiento: Movimiento = {
-      id: generateId('mov', 'ajuste', loteId),
-      empresaId,
-      establecimientoId,
-      loteId,
-      materiaPrimaId: lote.materiaPrimaId,
-      tipo,
-      cantidad: diferencia,
-      cantidadAnterior: lote.cantidadActual,
-      cantidadPosterior: cantidadNueva,
-      unidad: lote.unidad,
-      motivo,
-      usuarioId,
-      createdAt: nowISO(),
-      updatedAt: nowISO(),
-    };
-
-    const loteActualizado: Lote = {
-      ...lote,
-      cantidadActual: cantidadNueva,
-      estado: cantidadNueva === 0 ? 'consumido' : 'disponible',
-      updatedAt: nowISO(),
-    };
-
-    await this.persistConsumo(loteActualizado, movimiento);
-
-    await auditLogRepository.log({
-      empresaId,
-      establecimientoId,
-      entidad: 'lote',
-      entidadId: loteId,
-      accion: 'update',
-      cambios: {
-        cantidadActual: { anterior: lote.cantidadActual, posterior: cantidadNueva },
-      },
-      usuarioId,
-    });
-
-    return { lote: loteActualizado, movimiento };
+  registrarMerma(empresaId: string, establecimientoId: string, id: string, cantidad: number, motivo: string, usuarioId?: string) {
+    return this.cambiar(empresaId, establecimientoId, id, cantidad, motivo, 'merma', usuarioId);
   }
-
-  /**
-   * Obtiene stock actual de una materia prima en un establecimiento
-   */
-  async getStockActual(materiaPrimaId: string, establecimientoId?: string): Promise<number> {
-    return lotesRepository.getStockActual(materiaPrimaId, establecimientoId);
+  registrarAjuste(empresaId: string, establecimientoId: string, id: string, cantidad: number, motivo: string, usuarioId?: string) {
+    return this.cambiar(empresaId, establecimientoId, id, cantidad, motivo, 'ajuste', usuarioId);
   }
-
-  /**
-   * Obtiene stock desglosado por lote
-   */
-  async getStockPorLote(materiaPrimaId: string, establecimientoId?: string): Promise<Lote[]> {
-    return lotesRepository.findDisponiblesForConsumo(materiaPrimaId, establecimientoId);
+  async getStockPorLote(materiaPrimaId: string, establecimientoId?: string) {
+    const db = await getDB();
+    return (await db.getAllFromIndex('lotes', 'by-materiaPrima', materiaPrimaId)).filter(l => (!establecimientoId || l.establecimientoId === establecimientoId) && loteUtilizable(l)).sort((a,b) => a.fechaCaducidad.localeCompare(b.fechaCaducidad));
   }
-
-  /**
-   * Verifica si hay stock suficiente para una cantidad
-   */
-  async hayStockSuficiente(materiaPrimaId: string, cantidad: number, establecimientoId?: string): Promise<boolean> {
-    const stock = await this.getStockActual(materiaPrimaId, establecimientoId);
-    return stock >= cantidad;
-  }
+  async getStockActual(materiaPrimaId: string, establecimientoId?: string) { return redondear((await this.getStockPorLote(materiaPrimaId, establecimientoId)).reduce((s,l) => s + l.cantidadActual, 0)); }
+  async hayStockSuficiente(materiaPrimaId: string, cantidad: number, establecimientoId?: string) { return cantidad > 0 && (await this.getStockActual(materiaPrimaId, establecimientoId)) >= cantidad; }
 }
 
 export const stockService = new StockService();

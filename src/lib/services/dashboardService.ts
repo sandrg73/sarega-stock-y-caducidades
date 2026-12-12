@@ -1,7 +1,16 @@
 import { empresasRepository, proveedoresRepository, materiasPrimasRepository, lotesRepository, establecimientosRepository } from '@/db/repositories';
 import { getCurrentEmpresaId } from './empresaHelper';
-import type { DashboardStats, Proveedor, MateriaPrima, Lote, AlertaNivel, Empresa, Establecimiento } from '../types';
+import type { Lote } from '@/db/schema';
+import { diasHasta } from '@/lib/fechasLote';
+import type { DashboardStats as Resumen, AlertaNivel } from '../types';
 import { DIAS_ALERTA_AMARILLO, DIAS_ALERTA_ROJO } from '../types';
+
+export interface DashboardStats extends Resumen {
+  recentLotes: Lote[];
+  alertCounts: Record<AlertaNivel, number>;
+  empresaNombre?: string;
+  totalEstablecimientos?: number;
+}
 
 interface LoteEnriquecido extends Lote {
   diasRestantes: number;
@@ -21,11 +30,7 @@ export class DashboardService {
   }
 
   private calculateDiasRestantes(fechaCaducidad: string): number {
-    const hoy = new Date();
-    hoy.setHours(0, 0, 0, 0);
-    const caducidad = new Date(fechaCaducidad);
-    caducidad.setHours(0, 0, 0, 0);
-    return Math.ceil((caducidad.getTime() - hoy.getTime()) / (1000 * 60 * 60 * 24));
+    return diasHasta(fechaCaducidad);
   }
 
   private getAlertaNivel(dias: number, estado: Lote['estado']): AlertaNivel {
@@ -38,7 +43,7 @@ export class DashboardService {
   private async enrichLote(lote: Lote): Promise<LoteEnriquecido> {
     const [materia, proveedor, establecimiento] = await Promise.all([
       materiasPrimasRepository.findById(lote.materiaPrimaId),
-      proveedoresRepository.findById(lote.proveedorId),
+      lote.proveedorId ? proveedoresRepository.findById(lote.proveedorId) : undefined,
       establecimientosRepository.findById(lote.establecimientoId),
     ]);
 

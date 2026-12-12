@@ -111,6 +111,7 @@ export interface Lote extends BaseEntity {
   numeroLote: string; // número de lote del proveedor
   fechaEntrada: string; // ISO date
   fechaCaducidad: string; // ISO date
+  tipoFecha?: MateriaPrima['tipoFecha'];
   cantidadInicial: number;
   cantidadActual: number;
   unidad: string; // redundante para consultas rápidas

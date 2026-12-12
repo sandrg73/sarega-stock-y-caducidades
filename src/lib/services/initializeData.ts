@@ -200,7 +200,8 @@ export async function initializeDummyData(): Promise<void> {
     { establecimientoId, materiaPrimaId: materiasPrimas[16].id, proveedorId: materiasPrimas[16].proveedorPreferidoId, numeroLote: 'PM-2024-001', fechaEntrada: formatDate(addDays(hoy, -1)), fechaCaducidad: formatDate(addDays(hoy, 7)), cantidadInicial: 80, cantidadActual: 80, unidad: 'unidad', ubicacion: 'Panadería - Estante 1', estado: 'alerta', notas: 'Pan fresco, caduca en una semana', costeUnitario: 1.2 },
   ];
 
-  for (const lote of lotesData) {
-    await loteService.create(lote);
+  for (const { cantidadInicial, cantidadActual, notas, estado, ...datos } of lotesData) {
+    const { lote } = await loteService.create({ ...datos, cantidad: cantidadInicial, observaciones: notas, estado: estado === 'caducado' ? 'caducado' : 'disponible', usuarioId: 'Demostración' });
+    if (cantidadActual < cantidadInicial) await loteService.movimiento(lote, 'salida', cantidadInicial - cantidadActual, 'Consumo de demostración', 'Demostración', 'lote');
   }
 }

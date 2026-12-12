@@ -30,10 +30,12 @@ import {
   DIAS_ALERTA_AMARILLO,
   DIAS_ALERTA_ROJO
 } from '@/lib/services';
-import type { DashboardStats, Lote, AlertaNivel } from '@/lib/types';
-import type { MateriaPrima } from '@/db/schema';
+import type { DashboardStats } from '@/lib/services/dashboardService';
+import type { AlertaNivel } from '@/lib/types';
+import type { Lote, MateriaPrima } from '@/db/schema';
+import { diasHasta } from '@/lib/fechasLote';
 
-function StatCard({ 
+function StatCard({
   title, 
   value, 
   icon: Icon, 
@@ -108,14 +110,14 @@ function AlertBadge({ nivel, count }: { nivel: AlertaNivel; count: number }) {
 }
 
 function RecentLotesTable({ lotes, materiasPrimas }: { lotes: Lote[]; materiasPrimas: MateriaPrima[] }) {
-  const getEstadoBadge = (estado: Lote['estado']) => {
-    const configs = {
+  const getEstadoBadge = (estado: string) => {
+    const configs: Record<string, { bg: string; text: string; icon: typeof Clock }> = {
       disponible: { bg: 'bg-green-100', text: 'text-green-700', icon: CheckCircle },
       alerta: { bg: 'bg-yellow-100', text: 'text-yellow-700', icon: AlertTriangle },
       caducado: { bg: 'bg-red-100', text: 'text-red-700', icon: AlertCircle },
       consumido: { bg: 'bg-gray-100', text: 'text-gray-700', icon: Clock },
     };
-    const config = configs[estado];
+    const config = configs[estado] ?? configs.consumido;
     const Icon = config.icon;
     return (
       <Badge className={cn('gap-1', config.bg, config.text)}>
@@ -127,14 +129,7 @@ function RecentLotesTable({ lotes, materiasPrimas }: { lotes: Lote[]; materiasPr
 
   const getMateriaNombre = (id: string) => materiasPrimas.find(m => m.id === id)?.nombre || 'Desconocida';
 
-  const getDiasRestantes = (fechaCaducidad: string) => {
-    const hoy = new Date();
-    hoy.setHours(0, 0, 0, 0);
-    const caducidad = new Date(fechaCaducidad);
-    caducidad.setHours(0, 0, 0, 0);
-    const diff = Math.ceil((caducidad.getTime() - hoy.getTime()) / (1000 * 60 * 60 * 24));
-    return diff;
-  };
+  const getDiasRestantes = diasHasta;
 
   const getAlertaNivel = (dias: number): AlertaNivel => {
     if (dias < 0) return 'rojo';
@@ -164,20 +159,20 @@ function RecentLotesTable({ lotes, materiasPrimas }: { lotes: Lote[]; materiasPr
             return (
               <tr key={lote.id} className={cn('hover:bg-muted/30 transition-colors',
                 lote.estado === 'caducado' && 'bg-red-50',
-                lote.estado === 'alerta' && 'bg-yellow-50'
+                nivel === 'amarillo' && 'bg-yellow-50'
               )}>
                 <td className="px-4 py-3 text-sm font-medium text-foreground">{lote.numeroLote}</td>
                 <td className="px-4 py-3 text-sm text-muted-foreground max-w-xs truncate">
                   {getMateriaNombre(lote.materiaPrimaId)}
                 </td>
                 <td className="px-4 py-3 text-sm text-foreground">
-                  {format(new Date(lote.fechaCaducidad), 'dd/MM/yyyy', { locale: es })}
+                  {lote.fechaCaducidad.slice(0, 10).split('-').reverse().join('/')}
                 </td>
                 <td className={cn('px-4 py-3 text-sm font-medium', styles.text)}>
-                  {dias < 0 ? `${Math.abs(dias)} días vencido` : dias === 0 ? 'Hoy' : `${dias} días`}
+                  {!Number.isFinite(dias) ? 'Fecha no válida' : dias < 0 ? `${Math.abs(dias)} días vencido` : dias === 0 ? 'Hoy' : `${dias} días`}
                 </td>
                 <td className="px-4 py-3">{getEstadoBadge(lote.estado)}</td>
-                <td className="px-4 py-3 text-sm text-foreground">{lote.cantidad} {lote.unidad}</td>
+                <td className="px-4 py-3 text-sm text-foreground">{lote.cantidadActual} {lote.unidad}</td>
               </tr>
             );
           })}
