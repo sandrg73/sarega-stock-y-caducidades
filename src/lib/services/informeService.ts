@@ -9,6 +9,7 @@ import type { ConfigSemaforo, EvaluacionCaducidad } from '@/lib/semaforoCaducida
 import { conUbicacionVisible } from '@/lib/ubicacionLote';
 import { ambitoInventario } from './empresaHelper';
 import { alergenoService } from './alergenoService';
+import type { SnapshotAlergenos } from './alergenoService';
 import { trazabilidadService } from './trazabilidadService';
 import {
   calcularPerdidas, esMovimientoPerdida, etiquetaMovimiento, fechaMovimiento,
@@ -628,7 +629,11 @@ function informeProveedores(d: DatosInforme, f: FiltrosInforme): InformeGenerado
 }
 
 async function informeAlergenos(d: DatosInforme, f: FiltrosInforme): Promise<InformeGenerado> {
-  const [productos, resumen] = await Promise.all([alergenoService.informeProductos(), alergenoService.resumen()]);
+  const [productos, resumen, recetasAlergenos] = await Promise.all([
+    alergenoService.informeProductos(),
+    alergenoService.resumen(),
+    alergenoService.informeRecetas(),
+  ]);
   const visibles = productos.filter(p =>
     (!f.materiaPrimaId || p.id === f.materiaPrimaId) &&
     (!f.proveedorId || p.proveedores.some(n => n === nombreProveedor(d, f.proveedorId))));
@@ -639,7 +644,7 @@ async function informeAlergenos(d: DatosInforme, f: FiltrosInforme): Promise<Inf
     ...GRUPOS_ALERGENOS.map(g => ({ clave: g.codigo, titulo: g.simbolo, ancho: 11, alineacion: 'center' as const })),
     { clave: 'completo', titulo: 'Declaración completa', ancho: 24 },
   ];
-  const ETIQUETA: Record<string, string> = { ingrediente: 'Ingrediente', trazas: 'Trazas', ausencia_documentada: 'Ausencia documentada', sin_declarar: 'Sin declarar' };
+  const ETIQUETA: Record<string, string> = { ingrediente: 'Ingrediente', trazas: 'Trazas', contaminacion_cruzada: 'Contaminación cruzada', ausencia_documentada: 'Ausencia documentada', sin_declarar: 'Sin declarar' };
   const filas = visibles.map(p => ({
     nombre: p.nombre,
     tipo: p.tipo === 'materiaPrima' ? 'Materia prima' : 'Producto terminado',
@@ -647,7 +652,8 @@ async function informeAlergenos(d: DatosInforme, f: FiltrosInforme): Promise<Inf
     ...Object.fromEntries(GRUPOS_ALERGENOS.map(g => [g.codigo, ETIQUETA[p.mapa[g.codigo]]])),
     completo: p.completo ? 'Sí' : 'No',
   }));
-  return baseInforme(d, 'alergenos', 'Alérgenos', 'Declaración de los 14 grupos de alérgenos (Reglamento (UE) 1169/2011, Anexo II) por producto. «Sin declarar» significa que no consta declaración: nunca equivale a ausencia.', f, [
+
+  const secciones: SeccionInforme[] = [
     {
       titulo: 'Declaración por producto',
       columnas,
@@ -663,12 +669,108 @@ async function informeAlergenos(d: DatosInforme, f: FiltrosInforme): Promise<Inf
         { clave: 'grupo', titulo: 'Grupo', ancho: 44 },
         { clave: 'ingredientes', titulo: 'Ingrediente', ancho: 20, alineacion: 'right', formato: 'numero' },
         { clave: 'trazas', titulo: 'Trazas', ancho: 20, alineacion: 'right', formato: 'numero' },
+        { clave: 'contaminacionCruzada', titulo: 'Contaminación cruzada', ancho: 28, alineacion: 'right', formato: 'numero' },
         { clave: 'ausenciaDocumentada', titulo: 'Ausencia documentada', ancho: 28, alineacion: 'right', formato: 'numero' },
         { clave: 'sinDeclarar', titulo: 'Sin declarar', ancho: 22, alineacion: 'right', formato: 'numero' },
       ],
-      filas: resumen.porGrupo.map(g => ({ grupo: g.nombre, ingredientes: g.ingredientes, trazas: g.trazas, ausenciaDocumentada: g.ausenciaDocumentada, sinDeclarar: g.sinDeclarar })),
+      filas: resumen.porGrupo.map(g => ({ grupo: g.nombre, ingredientes: g.ingredientes, trazas: g.trazas, contaminacionCruzada: g.contaminacionCruzada, ausenciaDocumentada: g.ausenciaDocumentada, sinDeclarar: g.sinDeclarar })),
     },
-  ], ['La ausencia de un alérgeno solo se afirma cuando consta como «ausencia documentada» con su fuente documental.']);
+  ];
+
+  // Matriz de alérgenos por receta (módulo 24): herencia automática desde
+  // ingredientes y subrecetas hasta las materias primas finales.
+  if (recetasAlergenos.length) {
+    secciones.push({
+      titulo: 'Matriz de alérgenos por receta (herencia automática)',
+      columnas: [
+        { clave: 'codigo', titulo: 'Código', ancho: 14 },
+        { clave: 'receta', titulo: 'Receta', ancho: 36 },
+        { clave: 'version', titulo: 'Versión', ancho: 12, alineacion: 'right', formato: 'numero' },
+        ...GRUPOS_ALERGENOS.map(g => ({ clave: g.codigo, titulo: g.simbolo, ancho: 11, alineacion: 'center' as const })),
+        { clave: 'completo', titulo: 'Completo', ancho: 16 },
+      ],
+      filas: recetasAlergenos.map(r => ({
+        codigo: r.codigo || '—',
+        receta: r.nombre,
+        version: r.version,
+        ...Object.fromEntries(GRUPOS_ALERGENOS.map(g => [g.codigo, ETIQUETA[r.mapa[g.codigo]]])),
+        completo: r.completo ? 'Sí' : 'No',
+      })),
+      resumen: [
+        { etiqueta: 'Recetas con declaración completa', valor: `${recetasAlergenos.filter(r => r.completo).length} de ${recetasAlergenos.length}` },
+      ],
+    });
+
+    // Detalle por grupo y receta: materias primas finales, fuentes y rutas.
+    const detalleFilas: Record<string, string | number | null>[] = [];
+    for (const r of recetasAlergenos) {
+      for (const det of r.detalle) {
+        if (det.estado === 'sin_declarar') continue;
+        const contribuciones = det.estado === 'ingrediente'
+          ? det.comoIngrediente
+          : det.estado === 'trazas'
+            ? det.conTrazas
+            : det.estado === 'contaminacion_cruzada'
+              ? det.conContaminacionCruzada
+              : det.conAusenciaDocumentada;
+        detalleFilas.push({
+          receta: `${r.codigo} · ${r.nombre}`,
+          grupo: det.nombre,
+          estado: ETIQUETA[det.estado],
+          materias: contribuciones.map(c => `${c.nombre} (${c.ruta.join(' → ')})`).join('; ') || '—',
+          fuentes: det.fuentes.join('; ') || contribuciones.map(c => c.fuente).filter(Boolean).join('; ') || '—',
+        });
+      }
+    }
+    if (detalleFilas.length) {
+      secciones.push({
+        titulo: 'Detalle por receta y grupo (materias primas finales, fuentes y rutas)',
+        columnas: [
+          { clave: 'receta', titulo: 'Receta', ancho: 36 },
+          { clave: 'grupo', titulo: 'Grupo', ancho: 30 },
+          { clave: 'estado', titulo: 'Estado', ancho: 24 },
+          { clave: 'materias', titulo: 'Materias primas finales (ruta de subrecetas)', ancho: 64 },
+          { clave: 'fuentes', titulo: 'Fuentes documentales', ancho: 44 },
+        ],
+        filas: detalleFilas,
+      });
+    }
+  }
+
+  // Histórico: foto de alérgenos conservada en las elaboraciones ya realizadas.
+  const historicos = d.elaboraciones.filter(e => e.alergenosSnapshot);
+  if (historicos.length) {
+    secciones.push({
+      titulo: 'Alérgenos históricos de elaboraciones (conservados, sin recalcular)',
+      columnas: [
+        { clave: 'receta', titulo: 'Receta aplicada', ancho: 34 },
+        { clave: 'lote', titulo: 'Lote producto', ancho: 22 },
+        { clave: 'fecha', titulo: 'Fecha', ancho: 24, formato: 'fechaHora' },
+        { clave: 'responsable', titulo: 'Responsable', ancho: 26 },
+        { clave: 'ingredientes', titulo: 'Grupos como ingrediente', ancho: 30 },
+        { clave: 'trazas', titulo: 'Grupos con trazas', ancho: 26 },
+        { clave: 'contaminacion', titulo: 'Grupos con contaminación cruzada', ancho: 34 },
+        { clave: 'sinDeclarar', titulo: 'Grupos sin declarar', ancho: 24, alineacion: 'right', formato: 'numero' },
+      ],
+      filas: historicos.map(el => {
+        const snap = el.alergenosSnapshot as SnapshotAlergenos;
+        const nombres = (estado: string) => GRUPOS_ALERGENOS.filter(g => snap.mapa?.[g.codigo] === estado).map(g => g.nombre).join(', ') || '—';
+        return {
+          receta: `${el.recetaCodigo ?? ''} v${el.recetaVersion ?? ''}`.trim() || '—',
+          lote: el.numeroLoteProducto,
+          fecha: el.fecha,
+          responsable: el.responsable,
+          ingredientes: nombres('ingrediente'),
+          trazas: nombres('trazas'),
+          contaminacion: nombres('contaminacion_cruzada'),
+          sinDeclarar: GRUPOS_ALERGENOS.filter(g => snap.mapa?.[g.codigo] === 'sin_declarar').length,
+        };
+      }),
+    });
+  }
+
+  return baseInforme(d, 'alergenos', 'Alérgenos', 'Declaración de los 14 grupos de alérgenos (Reglamento (UE) 1169/2011, Anexo II) por producto y matriz de herencia automática por receta desde ingredientes y subrecetas. «Sin declarar» significa que no consta declaración: nunca equivale a ausencia. La ausencia solo se afirma cuando todas las materias primas finales la declaran documentalmente.', f, secciones,
+    ['La ausencia de un alérgeno solo se afirma cuando consta como «ausencia documentada» con su fuente documental. Las elaboraciones históricas conservan su foto de alérgenos del momento de elaborar y no se modifican retrospectivamente.']);
 }
 
 async function informeTrazabilidad(d: DatosInforme, f: FiltrosInforme): Promise<InformeGenerado> {

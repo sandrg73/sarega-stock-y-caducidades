@@ -21,6 +21,8 @@ import {
   recetaService, calcularRecetaMaestra, escalarReceta, resolverReceta, detectarCiclo,
 } from './recetaService';
 import { escandalloService } from './escandalloService';
+import { alergenoService } from './alergenoService';
+import type { SnapshotAlergenos } from './alergenoService';
 import { calcularEscandallo } from '@/lib/escandallo';
 import type { Escandallo } from '@/lib/escandallo';
 import { normalizarNutricion, validarComposicion, energiaDesdeMacros } from '@/lib/nutricion';
@@ -939,6 +941,187 @@ const PRUEBAS: DefinicionPrueba[] = [
     },
   },
   {
+    id: 'alergenos_recetas',
+    titulo: 'Alérgenos automáticos en recetas: herencia, ausencia estricta e histórico',
+    descripcion: 'Comprueba la herencia automática de los 14 grupos desde ingredientes y subrecetas (ingrediente, trazas, contaminación cruzada, ausencia documentada solo si todas las materias finales la declaran y desconocido), la actualización al cambiar la ficha técnica de una materia prima, la conservación de la foto histórica de las elaboraciones y la matriz de recetas del informe de alérgenos. Todo con datos ficticios de la empresa de pruebas.',
+    ejecutar: async ctx => {
+      const db = await getDB();
+      const materiaPrueba = await db.get('materiasPrimas', ctx.materiaPrimaId);
+      assert(materiaPrueba, 'No se encuentra la materia prima de pruebas.');
+
+      // Dos materias primas ficticias con declaraciones complementarias:
+      // A declara gluten como ingrediente, leche como trazas, soja como
+      // contaminación cruzada y ausencia documentada de huevos y pescado.
+      // B declara ausencia documentada de huevos y pescado, pero deja el
+      // resto sin declarar.
+      const materiaA = await materiaPrimaService.create({
+        nombre: `${PREFIJO_PRUEBA} — Materia A alérgenos`,
+        categoria: 'Pruebas',
+        unidad: 'kg',
+        activa: true,
+        diasAlertaCaducidad: 7,
+        tipoFecha: 'caducidad',
+        proveedoresIds: [ctx.proveedorId],
+        declaracionesAlergenos: [
+          { grupo: 'gluten', estado: 'ingrediente', fuente: 'Ficha técnica de prueba A', fecha: '2026-01-15', responsable: RESPONSABLE },
+          { grupo: 'leche', estado: 'trazas', fuente: 'Ficha técnica de prueba A', fecha: '2026-01-15', responsable: RESPONSABLE },
+          { grupo: 'soja', estado: 'contaminacion_cruzada', fuente: 'Evaluación interna de prueba', fecha: '2026-01-15', responsable: RESPONSABLE },
+          { grupo: 'huevos', estado: 'ausencia_documentada', fuente: 'Declaración del proveedor de prueba', fecha: '2026-01-15', responsable: RESPONSABLE },
+          { grupo: 'pescado', estado: 'ausencia_documentada', fuente: 'Declaración del proveedor de prueba', fecha: '2026-01-15', responsable: RESPONSABLE },
+        ],
+      });
+      const materiaB = await materiaPrimaService.create({
+        nombre: `${PREFIJO_PRUEBA} — Materia B alérgenos`,
+        categoria: 'Pruebas',
+        unidad: 'kg',
+        activa: true,
+        diasAlertaCaducidad: 7,
+        tipoFecha: 'caducidad',
+        proveedoresIds: [ctx.proveedorId],
+        declaracionesAlergenos: [
+          { grupo: 'huevos', estado: 'ausencia_documentada', fuente: 'Declaración del proveedor de prueba', fecha: '2026-01-15', responsable: RESPONSABLE },
+          { grupo: 'pescado', estado: 'ausencia_documentada', fuente: 'Declaración del proveedor de prueba', fecha: '2026-01-15', responsable: RESPONSABLE },
+        ],
+      });
+
+      // Subreceta con A y receta padre con B + subreceta: la herencia debe
+      // resolver recursivamente hasta A y B.
+      const sub = await recetaService.guardarReceta({
+        nombre: `${PREFIJO_PRUEBA} — Subreceta alérgenos`,
+        categoria: 'Pruebas',
+        ingredientes: [{ materiaPrimaId: materiaA.id, cantidad: 1, unidad: 'kg' }],
+        subrecetas: [],
+        pesoFinal: 1000, unidadFinal: 'g', raciones: 4, pesoRacion: 250,
+      }, undefined, { responsable: RESPONSABLE, motivo: 'Alta de prueba de alérgenos' });
+      const padre = await recetaService.guardarReceta({
+        nombre: `${PREFIJO_PRUEBA} — Receta padre alérgenos`,
+        categoria: 'Pruebas',
+        ingredientes: [{ materiaPrimaId: materiaB.id, cantidad: 0.5, unidad: 'kg' }],
+        subrecetas: [{ recetaId: sub.id, cantidad: 500, unidad: 'g' }],
+        pesoFinal: 1000, unidadFinal: 'g', raciones: 4, pesoRacion: 250,
+      }, undefined, { responsable: RESPONSABLE, motivo: 'Alta de prueba de alérgenos' });
+
+      const recetas = await recetaService.listarRecetas();
+      const porId = new Map(recetas.map(r => [r.id, r]));
+      const materias = await recetaService.materias();
+      const materiasPorId = new Map(materias.map(m => [m.id, m]));
+      const calculo = calcularRecetaMaestra(padre, porId, materiasPorId);
+
+      // 1) Herencia recursiva de los cinco estados.
+      assertEq(calculo.alergenos.gluten, 'ingrediente', 'El gluten de la subreceta no se hereda como ingrediente');
+      assertEq(calculo.alergenos.leche, 'trazas', 'Las trazas de leche no se heredan');
+      assertEq(calculo.alergenos.soja, 'contaminacion_cruzada', 'La contaminación cruzada de soja no se hereda');
+      assertEq(calculo.alergenos.huevos, 'ausencia_documentada', 'La ausencia de huevos solo puede afirmarse si todas las materias finales la declaran');
+      assertEq(calculo.alergenos.pescado, 'ausencia_documentada', 'La ausencia de pescado solo puede afirmarse si todas las materias finales la declaran');
+      assertEq(calculo.alergenos.cacahuetes, 'sin_declarar', 'Un grupo sin declarar en alguna materia final debe quedar desconocido, nunca ausente');
+
+      // 2) Detalle por grupo con materias, fuentes y rutas.
+      const detalleGluten = calculo.alergenosDetalle.find(d => d.grupo === 'gluten');
+      assert(detalleGluten?.comoIngrediente.some(c => c.materiaPrimaId === materiaA.id), 'El detalle de gluten no identifica la materia prima que lo aporta.');
+      assert(detalleGluten?.comoIngrediente[0]?.ruta.includes(sub.nombre), 'El detalle de gluten no conserva la ruta de la subreceta.');
+      const detalleHuevos = calculo.alergenosDetalle.find(d => d.grupo === 'huevos');
+      assert(detalleHuevos?.fuentes.includes('Declaración del proveedor de prueba'), 'El detalle de ausencia no conserva la fuente documental.');
+
+      // 3) Elaboración desde receta: foto histórica inmutable. Primero se
+      //    dan entradas aceptadas a A y B para que haya stock apto.
+      for (const [materia, sufijo] of [[materiaA, 'A'], [materiaB, 'B']] as const) {
+        const entrada = await entradaService.create({
+          establecimientoId: ctx.establecimientoId,
+          proveedorId: ctx.proveedorId,
+          materiaPrimaId: materia.id,
+          numeroFacturaAlbaran: `${PREFIJO_PRUEBA}-ALG-FAC-${sufijo}`,
+          numeroLoteFabricante: `${PREFIJO_PRUEBA}-ALG-FAB-${sufijo}`,
+          loteInterno: '',
+          fechaEntrada: `${fechaRelativa(-1)}T09:00:00`,
+          fechaCaducidad: fechaRelativa(90),
+          cantidadRecibida: 10,
+          unidad: 'kg',
+          estadoEnvase: 'ok',
+          condicionesTransporte: 'Vehículo refrigerado (prueba)',
+          resultadoControl: 'pendiente',
+          responsableRecepcion: RESPONSABLE,
+          incidencias: '',
+          medidasCorrectoras: '',
+          adjuntos: [],
+        });
+        await entradaService.aceptar(entrada.id, RESPONSABLE);
+      }
+      const materiasFinalesMap = new Map<string, { materiaPrimaId: string; nombre: string; ruta: string[] }>();
+      for (const d of calculo.resolucion.detalle) {
+        if (!materiasFinalesMap.has(d.materiaPrimaId)) {
+          materiasFinalesMap.set(d.materiaPrimaId, { materiaPrimaId: d.materiaPrimaId, nombre: d.nombre, ruta: d.ruta });
+        }
+      }
+      const snapshot: SnapshotAlergenos = {
+        fecha: new Date().toISOString(),
+        mapa: calculo.alergenos,
+        detalle: calculo.alergenosDetalle,
+        materiasFinales: [...materiasFinalesMap.values()],
+      };
+      const { elaboracion, producto } = await stockService.registrarElaboracionAmbito({
+        establecimientoId: ctx.establecimientoId,
+        nombreProducto: padre.nombre,
+        numeroLoteProducto: `${PREFIJO_PRUEBA}-ALG-001`,
+        unidadProducto: 'g',
+        cantidadProducida: 1000,
+        ingredientes: [
+          { materiaPrimaId: materiaA.id, cantidad: 0.5, estrategia: 'FEFO' },
+          { materiaPrimaId: materiaB.id, cantidad: 0.5, estrategia: 'FEFO' },
+        ],
+        responsable: RESPONSABLE,
+        recetaId: padre.id,
+        recetaCodigo: padre.codigo,
+        recetaVersion: padre.version,
+        recetaFechaRevision: padre.fechaRevision,
+        recetaSnapshot: JSON.parse(JSON.stringify(padre)) as unknown,
+        alergenosSnapshot: JSON.parse(JSON.stringify(snapshot)) as unknown,
+      });
+      const fotoGuardada = elaboracion.alergenosSnapshot as SnapshotAlergenos | undefined;
+      assert(fotoGuardada?.mapa.gluten === 'ingrediente', 'La elaboración no conserva la foto histórica de alérgenos.');
+      assert(fotoGuardada?.mapa.soja === 'contaminacion_cruzada', 'La foto histórica no conserva la contaminación cruzada.');
+      assert(producto.declaracionesAlergenos?.some(d => d.grupo === 'soja' && d.estado === 'contaminacion_cruzada'), 'El producto terminado no hereda la contaminación cruzada.');
+
+      // 4) Al cambiar la ficha técnica de A, la receta vigente se actualiza
+      //    automáticamente, pero la foto histórica no se modifica.
+      await alergenoService.guardarDeclaracionMateria(materiaA.id, [
+        { grupo: 'leche', estado: 'trazas', fuente: 'Ficha técnica de prueba A', fecha: '2026-01-15', responsable: RESPONSABLE },
+        { grupo: 'soja', estado: 'contaminacion_cruzada', fuente: 'Evaluación interna de prueba', fecha: '2026-01-15', responsable: RESPONSABLE },
+        { grupo: 'huevos', estado: 'ausencia_documentada', fuente: 'Declaración del proveedor de prueba', fecha: '2026-01-15', responsable: RESPONSABLE },
+        { grupo: 'pescado', estado: 'ausencia_documentada', fuente: 'Declaración del proveedor de prueba', fecha: '2026-01-15', responsable: RESPONSABLE },
+        { grupo: 'cacahuetes', estado: 'ingrediente', fuente: 'Ficha técnica revisada de prueba', fecha: '2026-02-01', responsable: RESPONSABLE },
+      ], RESPONSABLE);
+      const materias2 = await recetaService.materias();
+      const materiasPorId2 = new Map(materias2.map(m => [m.id, m]));
+      const calculo2 = calcularRecetaMaestra(padre, porId, materiasPorId2);
+      assertEq(calculo2.alergenos.gluten, 'sin_declarar', 'Al retirar el gluten de la ficha, la receta vigente debe dejar de declararlo (desconocido).');
+      assertEq(calculo2.alergenos.cacahuetes, 'ingrediente', 'El nuevo ingrediente de la ficha debe aparecer automáticamente en la receta vigente.');
+      const elaboracionGuardada = await db.get('elaboraciones', elaboracion.id);
+      const fotoTrasCambio = elaboracionGuardada?.alergenosSnapshot as SnapshotAlergenos | undefined;
+      assert(fotoTrasCambio?.mapa.gluten === 'ingrediente', 'La foto histórica no debe modificarse retrospectivamente al cambiar la ficha técnica.');
+      assert(fotoTrasCambio?.mapa.cacahuetes === 'sin_declarar', 'La foto histórica no debe incorporar cambios posteriores de la ficha.');
+
+      // 5) Ausencia estricta: si una materia final deja de declarar la
+      //    ausencia, el grupo pasa a desconocido (nunca se afirma).
+      await alergenoService.guardarDeclaracionMateria(materiaB.id, [
+        { grupo: 'pescado', estado: 'ausencia_documentada', fuente: 'Declaración del proveedor de prueba', fecha: '2026-01-15', responsable: RESPONSABLE },
+      ], RESPONSABLE);
+      const materias3 = await recetaService.materias();
+      const materiasPorId3 = new Map(materias3.map(m => [m.id, m]));
+      const calculo3 = calcularRecetaMaestra(padre, porId, materiasPorId3);
+      assertEq(calculo3.alergenos.huevos, 'sin_declarar', 'Si una materia final no declara la ausencia, el grupo debe quedar desconocido.');
+
+      // 6) Matriz de recetas del servicio y del informe de alérgenos.
+      const matriz = await alergenoService.informeRecetas();
+      const filaPadre = matriz.find(r => r.recetaId === padre.id);
+      assert(filaPadre, 'La matriz de alérgenos no incluye la receta padre de pruebas.');
+      assert(filaPadre.mapa.cacahuetes === 'ingrediente', 'La matriz no refleja la herencia actualizada de la ficha.');
+      const informe = await generarInforme('alergenos');
+      assert(informe.empresa.id === ctx.empresaId, 'El informe de alérgenos no corresponde a la empresa de pruebas.');
+      assert(informe.secciones.some(s => s.titulo.includes('Matriz de alérgenos por receta')), 'El informe de alérgenos no incluye la matriz de recetas.');
+      assert(informe.secciones.some(s => s.titulo.includes('históricos')), 'El informe de alérgenos no incluye la sección histórica de elaboraciones.');
+    },
+  },
+  {
     id: 'entorno',
     titulo: 'La aplicación funciona en ordenador y móvil',
     descripcion: 'Comprueba el entorno de ejecución: raíz de la aplicación, tamaño de pantalla válido, IndexedDB, manifiesto PWA y service worker registrado.',
@@ -977,6 +1160,7 @@ const PRUEBAS: DefinicionPrueba[] = [
         ['valoración nutricional', nutricionService],
         ['recetas maestras', recetaService],
         ['escandallos económicos', escandalloService],
+        ['alérgenos automáticos en recetas', alergenoService],
         ['códigos', resolverCodigo],
         ['configuración', configuracionRepository],
       ];

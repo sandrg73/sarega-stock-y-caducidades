@@ -16,6 +16,7 @@ export interface InformeProducto {
   declaraciones: DeclaracionAlergeno[];
   ingredientes: number;
   trazas: number;
+  contaminacionCruzada: number;
   ausenciaDocumentada: number;
   sinDeclarar: number;
   completo: boolean;
@@ -28,6 +29,7 @@ export interface InformeProveedor {
   productos: InformeProducto[];
   ingredientes: number;
   trazas: number;
+  contaminacionCruzada: number;
   ausenciaDocumentada: number;
   sinDeclarar: number;
   completo: boolean;
@@ -40,7 +42,81 @@ export interface ResumenAlergenos {
   totalProductos: number;
   productosCompletos: number;
   productosIncompletos: number;
-  porGrupo: { grupo: GrupoAlergeno; nombre: string; ingredientes: number; trazas: number; ausenciaDocumentada: number; sinDeclarar: number }[];
+  porGrupo: { grupo: GrupoAlergeno; nombre: string; ingredientes: number; trazas: number; contaminacionCruzada: number; ausenciaDocumentada: number; sinDeclarar: number }[];
+}
+
+/** Aportación de una materia prima final al estado de un grupo de alérgenos. */
+export interface ContribucionAlergeno {
+  materiaPrimaId: string;
+  nombre: string;
+  estado: EstadoAlergeno;
+  /** Fuente documental de la declaración en la ficha técnica (si consta). */
+  fuente?: string;
+  fecha?: string;
+  responsable?: string;
+  /** Ruta de subrecetas por la que la materia prima llega a la receta. */
+  ruta: string[];
+}
+
+/** Detalle completo de un grupo de alérgenos en una receta (módulo 24). */
+export interface DetalleGrupoAlergeno {
+  grupo: GrupoAlergeno;
+  nombre: string;
+  simbolo: string;
+  /** Estado agregado según las reglas estrictas de herencia. */
+  estado: EstadoAlergeno;
+  /** Materias primas finales que declaran presencia (ingrediente). */
+  comoIngrediente: ContribucionAlergeno[];
+  /** Materias primas finales con posibles trazas declaradas. */
+  conTrazas: ContribucionAlergeno[];
+  /** Materias primas finales con riesgo de contaminación cruzada identificado. */
+  conContaminacionCruzada: ContribucionAlergeno[];
+  /** Materias primas finales que declaran ausencia documentada (con fuente). */
+  conAusenciaDocumentada: ContribucionAlergeno[];
+  /** Materias primas finales sin declaración (información desconocida). */
+  sinDeclarar: ContribucionAlergeno[];
+  /** Fuentes documentales que respaldan el estado agregado. */
+  fuentes: string[];
+}
+
+/**
+ * Foto histórica de alérgenos de una elaboración (módulo 24): copia
+ * inmutable del mapa y del detalle por grupo en el momento de elaborar.
+ * Nunca se recalcula cuando cambia la ficha técnica de una materia prima.
+ */
+export interface SnapshotAlergenos {
+  /** Fecha ISO de la foto. */
+  fecha: string;
+  /** Mapa de los 14 grupos con su estado agregado. */
+  mapa: MapaAlergenos;
+  /** Detalle por grupo con materias primas finales, fuentes y rutas. */
+  detalle: DetalleGrupoAlergeno[];
+  /** Materias primas finales consideradas (sin duplicados). */
+  materiasFinales: { materiaPrimaId: string; nombre: string; ruta: string[] }[];
+}
+
+/** Fila de la matriz de alérgenos por receta (módulo 24). */
+export interface InformeRecetaAlergenos {
+  recetaId: string;
+  codigo: string;
+  nombre: string;
+  categoria?: string;
+  version: number;
+  fechaRevision: string;
+  validada: boolean;
+  mapa: MapaAlergenos;
+  detalle: DetalleGrupoAlergeno[];
+  ingredientes: number;
+  trazas: number;
+  contaminacionCruzada: number;
+  ausenciaDocumentada: number;
+  sinDeclarar: number;
+  /** Completo solo si ningún grupo queda sin declarar. */
+  completo: boolean;
+  /** Materias primas finales (sin duplicados) con su ruta. */
+  materiasFinales: { materiaPrimaId: string; nombre: string; ruta: string[] }[];
+  /** Subrecetas utilizadas (directas e indirectas). */
+  subrecetas: { recetaId: string; nombre: string; codigo: string }[];
 }
 
 const vacio = (): MapaAlergenos => Object.fromEntries(GRUPOS_ALERGENOS.map(g => [g.codigo, 'sin_declarar' as EstadoAlergeno])) as MapaAlergenos;
@@ -92,17 +168,100 @@ export function sincronizarLegado(declaraciones: DeclaracionAlergeno[]): { alerg
   };
 }
 
-/** Combina mapas con prioridad: ingrediente > trazas > ausencia documentada > sin declarar. */
+/**
+ * Combina mapas con prioridad: ingrediente > trazas > contaminación cruzada >
+ * ausencia documentada > sin declarar.
+ *
+ * Regla estricta de ausencia (módulo 24): la ausencia documentada solo se
+ * afirma si TODOS los mapas la declaran; si alguna materia prima no declara
+ * el grupo, el resultado es «sin declarar» (desconocido), nunca ausencia.
+ */
 export function combinarMapas(mapas: MapaAlergenos[]): MapaAlergenos {
   const resultado = vacio();
-  const prioridad: Record<EstadoAlergeno, number> = { sin_declarar: 0, ausencia_documentada: 1, trazas: 2, ingrediente: 3 };
-  for (const mapa of mapas) {
-    for (const g of GRUPOS_ALERGENOS) {
-      const codigo = g.codigo;
+  const prioridad: Record<EstadoAlergeno, number> = { sin_declarar: 0, ausencia_documentada: 1, contaminacion_cruzada: 2, trazas: 3, ingrediente: 4 };
+  for (const g of GRUPOS_ALERGENOS) {
+    const codigo = g.codigo;
+    if (mapas.length > 0 && mapas.every(m => m[codigo] === 'ausencia_documentada')) {
+      resultado[codigo] = 'ausencia_documentada';
+      continue;
+    }
+    for (const mapa of mapas) {
       if (prioridad[mapa[codigo]] > prioridad[resultado[codigo]]) resultado[codigo] = mapa[codigo];
     }
   }
   return resultado;
+}
+
+/**
+ * Agrega los alérgenos de las materias primas finales de una receta
+ * (módulo 24): para cada grupo devuelve el estado agregado y el detalle de
+ * qué materias primas aportan cada estado, con su fuente documental y la
+ * ruta de subrecetas por la que llegan a la receta.
+ *
+ * Reglas de agregación por grupo:
+ * - Si alguna materia prima lo declara como ingrediente → `ingrediente`.
+ * - Si no, si alguna declara posibles trazas → `trazas`.
+ * - Si no, si alguna identifica riesgo de contaminación cruzada →
+ *   `contaminacion_cruzada`.
+ * - Solo si TODAS las materias primas finales declaran ausencia
+ *   documentada (con fuente) → `ausencia_documentada`.
+ * - En cualquier otro caso (alguna sin declarar) → `sin_declarar`
+ *   (información desconocida): nunca se afirma la ausencia.
+ */
+export function agregarAlergenosReceta(
+  finales: { materiaPrimaId: string; nombre: string; ruta: string[]; materia?: MateriaPrima }[],
+): { mapa: MapaAlergenos; detalle: DetalleGrupoAlergeno[] } {
+  const mapa = vacio();
+  const detalle: DetalleGrupoAlergeno[] = GRUPOS_ALERGENOS.map(g => {
+    const contribuciones: ContribucionAlergeno[] = finales.map(f => {
+      const declaracion = f.materia?.declaracionesAlergenos?.find(d => d.grupo === g.codigo);
+      const estado: EstadoAlergeno = f.materia
+        ? mapaDesdeDeclaraciones(f.materia.declaracionesAlergenos, f.materia)[g.codigo]
+        : 'sin_declarar';
+      return {
+        materiaPrimaId: f.materiaPrimaId,
+        nombre: f.nombre,
+        estado,
+        fuente: declaracion?.fuente,
+        fecha: declaracion?.fecha,
+        responsable: declaracion?.responsable,
+        ruta: f.ruta,
+      };
+    });
+    const porEstado = (estado: EstadoAlergeno) => contribuciones.filter(c => c.estado === estado);
+    const comoIngrediente = porEstado('ingrediente');
+    const conTrazas = porEstado('trazas');
+    const conContaminacionCruzada = porEstado('contaminacion_cruzada');
+    const conAusenciaDocumentada = porEstado('ausencia_documentada');
+    const sinDeclarar = porEstado('sin_declarar');
+
+    let estadoAgregado: EstadoAlergeno;
+    if (comoIngrediente.length) estadoAgregado = 'ingrediente';
+    else if (conTrazas.length) estadoAgregado = 'trazas';
+    else if (conContaminacionCruzada.length) estadoAgregado = 'contaminacion_cruzada';
+    else if (finales.length > 0 && sinDeclarar.length === 0 && conAusenciaDocumentada.length === finales.length) estadoAgregado = 'ausencia_documentada';
+    else estadoAgregado = 'sin_declarar';
+
+    mapa[g.codigo] = estadoAgregado;
+    const fuentes = [...new Set(
+      contribuciones
+        .filter(c => c.estado === estadoAgregado && c.fuente?.trim())
+        .map(c => c.fuente!.trim()),
+    )];
+    return {
+      grupo: g.codigo,
+      nombre: g.nombre,
+      simbolo: g.simbolo,
+      estado: estadoAgregado,
+      comoIngrediente,
+      conTrazas,
+      conContaminacionCruzada,
+      conAusenciaDocumentada,
+      sinDeclarar,
+      fuentes,
+    };
+  });
+  return { mapa, detalle };
 }
 
 function contar(mapa: MapaAlergenos) {
@@ -110,6 +269,7 @@ function contar(mapa: MapaAlergenos) {
   return {
     ingredientes: valores.filter(v => v === 'ingrediente').length,
     trazas: valores.filter(v => v === 'trazas').length,
+    contaminacionCruzada: valores.filter(v => v === 'contaminacion_cruzada').length,
     ausenciaDocumentada: valores.filter(v => v === 'ausencia_documentada').length,
     sinDeclarar: valores.filter(v => v === 'sin_declarar').length,
   };
@@ -210,9 +370,10 @@ export class AlergenoService {
         const suma = productos.reduce((acc, p) => ({
           ingredientes: acc.ingredientes + p.ingredientes,
           trazas: acc.trazas + p.trazas,
+          contaminacionCruzada: acc.contaminacionCruzada + p.contaminacionCruzada,
           ausenciaDocumentada: acc.ausenciaDocumentada + p.ausenciaDocumentada,
           sinDeclarar: acc.sinDeclarar + p.sinDeclarar,
-        }), { ingredientes: 0, trazas: 0, ausenciaDocumentada: 0, sinDeclarar: 0 });
+        }), { ingredientes: 0, trazas: 0, contaminacionCruzada: 0, ausenciaDocumentada: 0, sinDeclarar: 0 });
         return { proveedor, productos, ...suma, completo: productos.length > 0 && suma.sinDeclarar === 0 };
       })
       .sort((a, b) => a.proveedor.nombre.localeCompare(b.proveedor.nombre, 'es'));
@@ -229,6 +390,7 @@ export class AlergenoService {
         grupo: g.codigo, nombre: g.nombre,
         ingredientes: todos.filter(p => p.mapa[g.codigo] === 'ingrediente').length,
         trazas: todos.filter(p => p.mapa[g.codigo] === 'trazas').length,
+        contaminacionCruzada: todos.filter(p => p.mapa[g.codigo] === 'contaminacion_cruzada').length,
         ausenciaDocumentada: todos.filter(p => p.mapa[g.codigo] === 'ausencia_documentada').length,
         sinDeclarar: todos.filter(p => p.mapa[g.codigo] === 'sin_declarar').length,
       };
@@ -242,6 +404,57 @@ export class AlergenoService {
       productosIncompletos: productos.filter(p => !p.completo).length,
       porGrupo,
     };
+  }
+
+  /**
+   * Matriz de alérgenos por receta maestra (módulo 24): hereda automáticamente
+   * los alérgenos de todos los ingredientes y subrecetas, resolviendo hasta
+   * las materias primas finales. Se deriva en tiempo de cálculo desde las
+   * fichas técnicas vigentes: si cambia la declaración de una materia prima,
+   * todas las recetas afectadas (directas o vía subrecetas) se actualizan
+   * automáticamente, sin tocar las elaboraciones históricas.
+   */
+  async informeRecetas(): Promise<InformeRecetaAlergenos[]> {
+    const { recetaService } = await import('./recetaService');
+    const { resolverReceta } = await import('./recetaService');
+    const recetas = await recetaService.listarRecetas();
+    const materias = await recetaService.materias();
+    const recetasPorId = new Map(recetas.map(r => [r.id, r]));
+    const materiasPorId = new Map(materias.map(m => [m.id, m]));
+    return recetas
+      .map(receta => {
+        const resolucion = resolverReceta(receta, recetasPorId, materiasPorId);
+        const finales = resolucion.detalle.map(d => ({
+          materiaPrimaId: d.materiaPrimaId,
+          nombre: d.nombre,
+          ruta: d.ruta,
+          materia: materiasPorId.get(d.materiaPrimaId),
+        }));
+        const { mapa, detalle } = agregarAlergenosReceta(finales);
+        const c = contar(mapa);
+        const materiasFinalesMap = new Map<string, { materiaPrimaId: string; nombre: string; ruta: string[] }>();
+        for (const f of finales) {
+          if (!materiasFinalesMap.has(f.materiaPrimaId)) {
+            materiasFinalesMap.set(f.materiaPrimaId, { materiaPrimaId: f.materiaPrimaId, nombre: f.nombre, ruta: f.ruta });
+          }
+        }
+        return {
+          recetaId: receta.id,
+          codigo: receta.codigo,
+          nombre: receta.nombre,
+          categoria: receta.categoria,
+          version: receta.version,
+          fechaRevision: receta.fechaRevision,
+          validada: !!receta.validada,
+          mapa,
+          detalle,
+          ...c,
+          completo: c.sinDeclarar === 0,
+          materiasFinales: [...materiasFinalesMap.values()],
+          subrecetas: resolucion.subrecetasUsadas.map(u => ({ recetaId: u.recetaId, nombre: u.nombre, codigo: u.codigo })),
+        };
+      })
+      .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
   }
 
   /** Guarda la declaración de alérgenos de una materia prima (con auditoría). */

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { AlertTriangle, CheckCircle2, Download, FileText, HelpCircle, Pencil, Search, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Download, FileText, HelpCircle, Pencil, Search, ShieldAlert, Shuffle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { exportToCSV } from '@/lib/services/csvExport';
 import { alergenoService } from '@/lib/services/alergenoService';
-import type { InformeProducto, InformeProveedor, ResumenAlergenos } from '@/lib/services/alergenoService';
+import type { InformeProducto, InformeProveedor, InformeRecetaAlergenos, ResumenAlergenos } from '@/lib/services/alergenoService';
 import { GRUPOS_ALERGENOS, GRUPO_POR_CODIGO } from '@/lib/alergenos';
 import { AlergenoIcono } from '@/components/AlergenoIcono';
 import type { DeclaracionAlergeno, EstadoAlergeno, GrupoAlergeno } from '@/db/schema';
@@ -22,6 +22,7 @@ const fechaCorta = (iso?: string) => iso ? new Date(`${iso.slice(0, 10)}T00:00:0
 const ETIQUETA_ESTADO: Record<EstadoAlergeno, string> = {
   ingrediente: 'Ingrediente',
   trazas: 'Trazas',
+  contaminacion_cruzada: 'Contaminación cruzada',
   ausencia_documentada: 'Ausencia documentada',
   sin_declarar: 'Sin declarar',
 };
@@ -29,6 +30,7 @@ const ETIQUETA_ESTADO: Record<EstadoAlergeno, string> = {
 const CLASE_ESTADO: Record<EstadoAlergeno, string> = {
   ingrediente: 'bg-red-100 text-red-900',
   trazas: 'bg-amber-100 text-amber-900',
+  contaminacion_cruzada: 'bg-orange-100 text-orange-900',
   ausencia_documentada: 'bg-emerald-100 text-emerald-900',
   sin_declarar: 'bg-muted text-muted-foreground',
 };
@@ -36,6 +38,7 @@ const CLASE_ESTADO: Record<EstadoAlergeno, string> = {
 function IconoEstado({ estado }: { estado: EstadoAlergeno }) {
   if (estado === 'ingrediente') return <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />;
   if (estado === 'trazas') return <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />;
+  if (estado === 'contaminacion_cruzada') return <Shuffle className="h-3.5 w-3.5" aria-hidden="true" />;
   if (estado === 'ausencia_documentada') return <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />;
   return <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />;
 }
@@ -59,6 +62,7 @@ function FilaIconos({ mapa }: { mapa: Record<GrupoAlergeno, EstadoAlergeno> }) {
 export default function Alergenos() {
   const [productos, setProductos] = useState<InformeProducto[]>([]);
   const [proveedores, setProveedores] = useState<InformeProveedor[]>([]);
+  const [recetas, setRecetas] = useState<InformeRecetaAlergenos[]>([]);
   const [resumen, setResumen] = useState<ResumenAlergenos>();
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
@@ -70,12 +74,13 @@ export default function Alergenos() {
   const cargar = useCallback(async () => {
     setCargando(true); setError('');
     try {
-      const [prods, provs, res] = await Promise.all([
+      const [prods, provs, res, recs] = await Promise.all([
         alergenoService.informeProductos(),
         alergenoService.informeProveedores(),
         alergenoService.resumen(),
+        alergenoService.informeRecetas(),
       ]);
-      setProductos(prods); setProveedores(provs); setResumen(res);
+      setProductos(prods); setProveedores(provs); setResumen(res); setRecetas(recs);
     } catch (e) { setError(e instanceof Error ? e.message : 'No se pudo cargar el control de alérgenos.'); }
     finally { setCargando(false); }
   }, []);
@@ -91,24 +96,38 @@ export default function Alergenos() {
 
   const exportarProductos = useCallback(() => {
     const filas: string[][] = [
-      ['Informe de alérgenos por producto', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
-      ['Producto', 'Código/lote', 'Tipo', 'Proveedores', ...GRUPOS_ALERGENOS.map(g => g.nombre), 'Ingredientes', 'Trazas', 'Ausencia documentada', 'Sin declarar', 'Completo'],
+      ['Informe de alérgenos por producto', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+      ['Producto', 'Código/lote', 'Tipo', 'Proveedores', ...GRUPOS_ALERGENOS.map(g => g.nombre), 'Ingredientes', 'Trazas', 'Contaminación cruzada', 'Ausencia documentada', 'Sin declarar', 'Completo'],
       ...visibles.map(p => [
         p.nombre, p.codigo ?? '', p.tipo === 'materiaPrima' ? 'Materia prima' : 'Producto terminado', p.proveedores.join('; '),
         ...GRUPOS_ALERGENOS.map(g => ETIQUETA_ESTADO[p.mapa[g.codigo]]),
-        String(p.ingredientes), String(p.trazas), String(p.ausenciaDocumentada), String(p.sinDeclarar), p.completo ? 'Sí' : 'No',
+        String(p.ingredientes), String(p.trazas), String(p.contaminacionCruzada), String(p.ausenciaDocumentada), String(p.sinDeclarar), p.completo ? 'Sí' : 'No',
       ]),
     ];
     exportToCSV(filas.map(f => f.map(textoCSV)), 'informe-alergenos-productos.csv');
     toast({ title: 'Informe exportado', description: 'Se ha descargado el informe de alérgenos por producto.' });
   }, [visibles, toast]);
 
+  const exportarRecetas = useCallback(() => {
+    const filas: string[][] = [
+      ['Matriz de alérgenos por receta (herencia automática desde materias primas y subrecetas)', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
+      ['Código', 'Receta', 'Categoría', 'Versión', 'Revisión', ...GRUPOS_ALERGENOS.map(g => g.nombre), 'Ingredientes', 'Trazas', 'Contaminación cruzada', 'Ausencia documentada', 'Sin declarar', 'Completo'],
+      ...recetas.map(r => [
+        r.codigo, r.nombre, r.categoria ?? '', `v${r.version}`, r.fechaRevision,
+        ...GRUPOS_ALERGENOS.map(g => ETIQUETA_ESTADO[r.mapa[g.codigo]]),
+        String(r.ingredientes), String(r.trazas), String(r.contaminacionCruzada), String(r.ausenciaDocumentada), String(r.sinDeclarar), r.completo ? 'Sí' : 'No',
+      ]),
+    ];
+    exportToCSV(filas.map(f => f.map(textoCSV)), 'matriz-alergenos-recetas.csv');
+    toast({ title: 'Matriz exportada', description: 'Se ha descargado la matriz de alérgenos por receta.' });
+  }, [recetas, toast]);
+
   const exportarProveedores = useCallback(() => {
     const filas: string[][] = [
       ['Informe de alérgenos por proveedor', '', '', '', '', '', '', ''],
-      ['Proveedor', 'Productos suministrados', 'Ingredientes', 'Trazas', 'Ausencia documentada', 'Sin declarar', 'Completo', 'Declaración del proveedor'],
+      ['Proveedor', 'Productos suministrados', 'Ingredientes', 'Trazas', 'Contaminación cruzada', 'Ausencia documentada', 'Sin declarar', 'Completo', 'Declaración del proveedor'],
       ...proveedores.map(p => [
-        p.proveedor.nombre, String(p.productos.length), String(p.ingredientes), String(p.trazas), String(p.ausenciaDocumentada), String(p.sinDeclarar),
+        p.proveedor.nombre, String(p.productos.length), String(p.ingredientes), String(p.trazas), String(p.contaminacionCruzada), String(p.ausenciaDocumentada), String(p.sinDeclarar),
         p.completo ? 'Sí' : 'No',
         (p.proveedor.declaracionesAlergenos ?? []).map(d => `${GRUPO_POR_CODIGO[d.grupo].nombre}: ${ETIQUETA_ESTADO[d.estado]}`).join('; ') || 'Sin declaración registrada',
       ]),
@@ -122,11 +141,12 @@ export default function Alergenos() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Control de alérgenos</h1>
-          <p className="text-sm text-muted-foreground">Los 14 grupos de declaración obligatoria (Reglamento (UE) 1169/2011). Se distingue presencia como ingrediente, posibles trazas y ausencia declarada documentalmente. Sin información documental, el grupo figura como «sin declarar»: nunca se infiere su ausencia.</p>
+          <p className="text-sm text-muted-foreground">Los 14 grupos de declaración obligatoria (Reglamento (UE) 1169/2011, Anexo II). Se distingue presencia como ingrediente, posibles trazas, riesgo de contaminación cruzada y ausencia declarada documentalmente. Sin información documental, el grupo figura como «sin declarar»: nunca se infiere su ausencia. Las recetas heredan automáticamente los alérgenos de sus ingredientes y subrecetas.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={exportarProductos} disabled={!visibles.length} className="rounded-xl"><Download className="mr-2 h-4 w-4" /> Por producto</Button>
           <Button variant="outline" onClick={exportarProveedores} disabled={!proveedores.length} className="rounded-xl"><Download className="mr-2 h-4 w-4" /> Por proveedor</Button>
+          <Button variant="outline" onClick={exportarRecetas} disabled={!recetas.length} className="rounded-xl"><Download className="mr-2 h-4 w-4" /> Matriz de recetas</Button>
         </div>
       </div>
 
@@ -151,7 +171,7 @@ export default function Alergenos() {
               </span>
             ))}
           </div>
-          <p className="mt-3 text-xs text-muted-foreground">La ausencia documentada exige indicar la fuente (ficha técnica o declaración del proveedor) y su fecha. Los productos terminados heredan ingredientes y trazas de su elaboración; la ausencia solo se hereda si todos los ingredientes la declaran.</p>
+          <p className="mt-3 text-xs text-muted-foreground">La ausencia documentada exige indicar la fuente (ficha técnica o declaración del proveedor) y su fecha. Los productos terminados y las recetas heredan ingredientes, trazas y contaminación cruzada de sus materias primas finales (incluidas las subrecetas); la ausencia solo se hereda si <strong>todas</strong> las materias primas finales la declaran documentalmente. Si cambia la ficha técnica de una materia prima, las recetas afectadas se actualizan automáticamente, pero las elaboraciones ya registradas conservan su foto histórica sin modificar.</p>
         </CardContent>
       </Card>
 
@@ -189,6 +209,7 @@ export default function Alergenos() {
                   <div className="mt-3 flex flex-wrap gap-2 text-xs">
                     <span className="rounded-full bg-red-100 px-2.5 py-1 font-medium text-red-900">Ingredientes: {p.ingredientes}</span>
                     <span className="rounded-full bg-amber-100 px-2.5 py-1 font-medium text-amber-900">Trazas: {p.trazas}</span>
+                    <span className="rounded-full bg-orange-100 px-2.5 py-1 font-medium text-orange-900">Contaminación cruzada: {p.contaminacionCruzada}</span>
                     <span className="rounded-full bg-emerald-100 px-2.5 py-1 font-medium text-emerald-900">Ausencia documentada: {p.ausenciaDocumentada}</span>
                     <span className="rounded-full bg-muted px-2.5 py-1 font-medium text-muted-foreground">Sin declarar: {p.sinDeclarar}</span>
                   </div>
@@ -214,13 +235,62 @@ export default function Alergenos() {
       </Card>
 
       <Card className="rounded-2xl">
+        <CardHeader><CardTitle>Matriz de alérgenos por receta</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-sm text-muted-foreground">Herencia automática desde todas las materias primas finales, incluidas las subrecetas. La ausencia solo aparece si todas las materias primas finales la declaran documentalmente; en caso contrario el grupo queda «sin declarar».</p>
+          {cargando ? <p className="text-sm text-muted-foreground">Cargando recetas…</p> : (
+            <div className="space-y-3">
+              {recetas.map(r => (
+                <div key={r.recetaId} className="rounded-2xl border p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p className="font-semibold">{r.nombre} <span className="text-xs font-normal text-muted-foreground">· {r.codigo} · v{r.version} · rev. {fechaCorta(r.fechaRevision)}{r.categoria ? ` · ${r.categoria}` : ''}</span></p>
+                      <p className="text-xs text-muted-foreground">
+                        {r.materiasFinales.length ? `Materias primas finales: ${r.materiasFinales.map(m => m.nombre).join(', ')}` : 'Sin materias primas finales resueltas'}
+                        {r.subrecetas.length ? ` · Subrecetas: ${r.subrecetas.map(s => `${s.codigo} ${s.nombre}`).join(', ')}` : ''}
+                      </p>
+                    </div>
+                    <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ${r.completo ? 'bg-emerald-100 text-emerald-900' : 'bg-amber-100 text-amber-900'}`}>
+                      {r.completo ? <CheckCircle2 className="h-3.5 w-3.5" /> : <AlertTriangle className="h-3.5 w-3.5" />}
+                      {r.completo ? 'Completo' : `${r.sinDeclarar} sin declarar`}
+                    </span>
+                  </div>
+                  <div className="mt-3"><FilaIconos mapa={r.mapa} /></div>
+                  <div className="mt-3 flex flex-wrap gap-2 text-xs">
+                    <span className="rounded-full bg-red-100 px-2.5 py-1 font-medium text-red-900">Ingredientes: {r.ingredientes}</span>
+                    <span className="rounded-full bg-amber-100 px-2.5 py-1 font-medium text-amber-900">Trazas: {r.trazas}</span>
+                    <span className="rounded-full bg-orange-100 px-2.5 py-1 font-medium text-orange-900">Contaminación cruzada: {r.contaminacionCruzada}</span>
+                    <span className="rounded-full bg-emerald-100 px-2.5 py-1 font-medium text-emerald-900">Ausencia documentada: {r.ausenciaDocumentada}</span>
+                    <span className="rounded-full bg-muted px-2.5 py-1 font-medium text-muted-foreground">Sin declarar: {r.sinDeclarar}</span>
+                  </div>
+                  <ul className="mt-3 space-y-1 text-xs text-muted-foreground">
+                    {r.detalle.filter(d => d.estado !== 'sin_declarar').map(d => (
+                      <li key={d.grupo} className="flex flex-wrap items-center gap-1.5">
+                        <AlergenoIcono grupo={d.grupo} className="h-4 w-4" />
+                        <span className="font-medium text-foreground">{d.nombre}:</span> {ETIQUETA_ESTADO[d.estado]}
+                        {d.estado === 'ingrediente' && d.comoIngrediente.length > 0 && <span>· en {d.comoIngrediente.map(c => `${c.nombre} (${c.ruta.join(' → ')})`).join('; ')}</span>}
+                        {d.estado === 'trazas' && d.conTrazas.length > 0 && <span>· en {d.conTrazas.map(c => `${c.nombre} (${c.ruta.join(' → ')})`).join('; ')}</span>}
+                        {d.estado === 'contaminacion_cruzada' && d.conContaminacionCruzada.length > 0 && <span>· en {d.conContaminacionCruzada.map(c => `${c.nombre} (${c.ruta.join(' → ')})`).join('; ')}</span>}
+                        {d.estado === 'ausencia_documentada' && d.fuentes.length > 0 && <span>· Fuentes: {d.fuentes.join('; ')}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+              {!recetas.length && <p className="py-8 text-center text-sm text-muted-foreground">Sin recetas maestras registradas.</p>}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className="rounded-2xl">
         <CardHeader><CardTitle>Informe por proveedor</CardTitle></CardHeader>
         <CardContent>
           {cargando ? <p className="text-sm text-muted-foreground">Cargando proveedores…</p> : (
             <div className="overflow-x-auto rounded-xl border">
               <Table>
                 <TableHeader><TableRow>
-                  <TableHead>Proveedor</TableHead><TableHead>Productos</TableHead><TableHead>Ingredientes</TableHead><TableHead>Trazas</TableHead><TableHead>Ausencia doc.</TableHead><TableHead>Sin declarar</TableHead><TableHead>Estado</TableHead><TableHead className="text-right">Acciones</TableHead>
+                  <TableHead>Proveedor</TableHead><TableHead>Productos</TableHead><TableHead>Ingredientes</TableHead><TableHead>Trazas</TableHead><TableHead>Contam. cruzada</TableHead><TableHead>Ausencia doc.</TableHead><TableHead>Sin declarar</TableHead><TableHead>Estado</TableHead><TableHead className="text-right">Acciones</TableHead>
                 </TableRow></TableHeader>
                 <TableBody>
                   {proveedores.map(p => (
@@ -229,13 +299,14 @@ export default function Alergenos() {
                       <TableCell>{p.productos.length}</TableCell>
                       <TableCell>{p.ingredientes}</TableCell>
                       <TableCell>{p.trazas}</TableCell>
+                      <TableCell>{p.contaminacionCruzada}</TableCell>
                       <TableCell>{p.ausenciaDocumentada}</TableCell>
                       <TableCell>{p.sinDeclarar}</TableCell>
                       <TableCell><span className={`rounded-full px-2 py-0.5 text-xs font-medium ${p.completo ? 'bg-emerald-100 text-emerald-900' : 'bg-amber-100 text-amber-900'}`}>{p.completo ? 'Completo' : 'Incompleto'}</span></TableCell>
                       <TableCell className="text-right"><Button size="sm" variant="outline" className="rounded-lg" onClick={() => setEditando(p.proveedor)}><Pencil className="mr-1 h-3.5 w-3.5" /> Declaración</Button></TableCell>
                     </TableRow>
                   ))}
-                  {!proveedores.length && <TableRow><TableCell colSpan={8} className="py-8 text-center text-muted-foreground">Sin proveedores registrados.</TableCell></TableRow>}
+                  {!proveedores.length && <TableRow><TableCell colSpan={9} className="py-8 text-center text-muted-foreground">Sin proveedores registrados.</TableCell></TableRow>}
                 </TableBody>
               </Table>
             </div>
@@ -249,13 +320,14 @@ export default function Alergenos() {
           <CardContent>
             <div className="overflow-x-auto rounded-xl border">
               <Table>
-                <TableHeader><TableRow><TableHead>Grupo</TableHead><TableHead>Ingrediente</TableHead><TableHead>Trazas</TableHead><TableHead>Ausencia documentada</TableHead><TableHead>Sin declarar</TableHead></TableRow></TableHeader>
+                <TableHeader><TableRow><TableHead>Grupo</TableHead><TableHead>Ingrediente</TableHead><TableHead>Trazas</TableHead><TableHead>Contaminación cruzada</TableHead><TableHead>Ausencia documentada</TableHead><TableHead>Sin declarar</TableHead></TableRow></TableHeader>
                 <TableBody>
                   {resumen.porGrupo.map(g => (
                     <TableRow key={g.grupo}>
                       <TableCell><span className="inline-flex items-center gap-2"><AlergenoIcono grupo={g.grupo} className="h-5 w-5" /> {g.nombre}</span></TableCell>
                       <TableCell>{g.ingredientes}</TableCell>
                       <TableCell>{g.trazas}</TableCell>
+                      <TableCell>{g.contaminacionCruzada}</TableCell>
                       <TableCell>{g.ausenciaDocumentada}</TableCell>
                       <TableCell>{g.sinDeclarar}</TableCell>
                     </TableRow>
@@ -317,7 +389,7 @@ function FormularioDeclaracion({ destino, onCerrar, onGuardado }: {
       <form onSubmit={guardar} className="space-y-4">
         <DialogHeader>
           <DialogTitle>Declaración de alérgenos</DialogTitle>
-          <DialogDescription>{esMateria ? 'Materia prima' : 'Proveedor'}: {nombre}. La ausencia solo puede declararse con fuente documental.</DialogDescription>
+          <DialogDescription>{esMateria ? 'Materia prima' : 'Proveedor'}: {nombre}. La ausencia solo puede declararse con fuente documental. La contaminación cruzada se marca cuando existe un riesgo identificado (p. ej., líneas compartidas).</DialogDescription>
         </DialogHeader>
         {error && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
         <label className="block space-y-1 text-sm font-medium">Responsable de la declaración<Input className="rounded-xl" value={responsable} onChange={e => setResponsable(e.target.value)} placeholder="Nombre de quien declara" /></label>
@@ -336,6 +408,7 @@ function FormularioDeclaracion({ destino, onCerrar, onGuardado }: {
                     <option value="sin_declarar">Sin declarar</option>
                     <option value="ingrediente">Presente como ingrediente</option>
                     <option value="trazas">Posibles trazas</option>
+                    <option value="contaminacion_cruzada">Riesgo de contaminación cruzada</option>
                     <option value="ausencia_documentada">Ausencia documentada</option>
                   </select>
                 </label>

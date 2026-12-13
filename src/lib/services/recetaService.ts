@@ -3,8 +3,8 @@ import type { ArchivoMateriaPrima, Elaboracion, MateriaPrima } from '@/db/schema
 import { ambitoInventario, getCurrentEmpresaId } from './empresaHelper';
 import { materiaPrimaService } from './materiaPrimaService';
 import { registrarAccion } from './auditoriaService';
-import { mapaDesdeDeclaraciones, combinarMapas } from './alergenoService';
-import type { MapaAlergenos } from './alergenoService';
+import { agregarAlergenosReceta } from './alergenoService';
+import type { DetalleGrupoAlergeno, MapaAlergenos } from './alergenoService';
 import { calcularNutricionReceta } from './nutricionService';
 import type { IngredienteReceta, ParametrosElaboracion, ResultadoNutricional } from './nutricionService';
 import type { ParametrosEconomicos } from '@/lib/escandallo';
@@ -535,6 +535,13 @@ export interface ResultadoRecetaMaestra {
   coste?: { total: number; porRacion?: number; por100g?: number; detalle: { materiaPrimaId: string; nombre: string; cantidad: number; unidad: string; precioUnitario?: number; coste?: number }[] };
   /** Mapa de alérgenos derivado recursivamente de las materias primas finales. */
   alergenos: MapaAlergenos;
+  /**
+   * Detalle por grupo de alérgenos (módulo 24): estado agregado y qué
+   * materias primas finales aportan cada estado, con fuente documental y
+   * ruta de subrecetas. La ausencia solo se afirma si todas las materias
+   * primas finales la declaran documentalmente.
+   */
+  alergenosDetalle: DetalleGrupoAlergeno[];
   /** Peso inicial bruto en la unidad de salida. */
   pesoInicial: number;
   unidadSalida: 'g' | 'ml';
@@ -592,12 +599,18 @@ export function calcularRecetaMaestra(
       }
     : undefined;
 
-  // Alérgenos: combinación recursiva desde las materias primas finales.
-  const mapas = resolucion.detalle.map(d => {
-    const materia = materiasPorId.get(d.materiaPrimaId);
-    return materia ? mapaDesdeDeclaraciones(materia.declaracionesAlergenos, materia) : mapaDesdeDeclaraciones(undefined);
-  });
-  const alergenos = combinarMapas(mapas);
+  // Alérgenos: herencia automática recursiva desde las materias primas
+  // finales (módulo 24), con detalle por grupo, fuentes y rutas. La ausencia
+  // solo se afirma si todas las materias primas finales la declaran
+  // documentalmente; cualquier grupo sin declarar queda como desconocido.
+  const { mapa: alergenos, detalle: alergenosDetalle } = agregarAlergenosReceta(
+    resolucion.detalle.map(d => ({
+      materiaPrimaId: d.materiaPrimaId,
+      nombre: d.nombre,
+      ruta: d.ruta,
+      materia: materiasPorId.get(d.materiaPrimaId),
+    })),
+  );
 
   const pesoInicial = resolucion.pesoInicial;
   const rendimiento = pesoInicial > 0 && nutricional.pesoFinal > 0 ? nutricional.pesoFinal / pesoInicial : undefined;
@@ -607,7 +620,7 @@ export function calcularRecetaMaestra(
   const porcentajeMerma = pesoInicial > 0 && mermasTotales > 0 ? (mermasTotales / pesoInicial) * 100 : undefined;
 
   return {
-    resolucion, nutricional, coste, alergenos,
+    resolucion, nutricional, coste, alergenos, alergenosDetalle,
     pesoInicial, unidadSalida: resolucion.unidadSalida,
     rendimiento, mermasTotales, porcentajeMerma,
     advertencias, bloqueantes, completa: bloqueantes.length === 0,

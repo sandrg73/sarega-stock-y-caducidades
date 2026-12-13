@@ -222,7 +222,7 @@ export function MateriaPrimaFicha({ materia, proveedores, onGuardar, onCerrar }:
           {conservacion.map(([k,label]) => <label className="space-y-1 text-sm font-medium" key={k}>{label}<Input className="rounded-xl" type="number" step={k === 'temperaturaConservacion' ? 'any' : 1} value={form[k] ?? ''} onChange={e => set(k,e.target.value === '' ? undefined : e.target.valueAsNumber)} /></label>)}
         </TabsContent>
         <TabsContent value="alergenos" className="space-y-3">
-          <p className="text-sm text-muted-foreground">«Sin declarar» no significa que el alérgeno esté ausente. La ausencia solo puede marcarse como <strong>ausencia documentada</strong> indicando la fuente (ficha técnica o declaración del proveedor).</p>
+          <p className="text-sm text-muted-foreground">«Sin declarar» no significa que el alérgeno esté ausente. La ausencia solo puede marcarse como <strong>ausencia documentada</strong> indicando la fuente (ficha técnica o declaración del proveedor). El <strong>riesgo de contaminación cruzada</strong> se marca cuando la ficha técnica o la evaluación interna lo identifica (p. ej., líneas compartidas), aunque el alérgeno no sea ingrediente. Al guardar, las recetas que usan esta materia prima se actualizan automáticamente; las elaboraciones ya registradas conservan su foto histórica.</p>
           <div className="grid gap-2 sm:grid-cols-2">{GRUPOS_ALERGENOS.map(g => {
             const estado = estadoGrupo(g.codigo);
             const declaracion = form.declaracionesAlergenos?.find(d => d.grupo === g.codigo);
@@ -231,8 +231,10 @@ export function MateriaPrimaFicha({ materia, proveedores, onGuardar, onCerrar }:
                 <AlergenoIcono grupo={g.codigo} className="h-9 w-9 shrink-0" />
                 <div className="min-w-0"><p className="text-sm font-medium">{g.nombre}</p><p className="truncate text-xs text-muted-foreground">{g.detalle}</p></div>
               </div>
-              <label className="block space-y-1 text-sm font-medium">Estado<select className={SELECT} value={estado} onChange={e => fijarGrupo(g.codigo, (e.target.value || '') as DeclaracionAlergeno['estado'] | '')}><option value="">Sin declarar</option><option value="ingrediente">Presente como ingrediente</option><option value="trazas">Posibles trazas</option><option value="ausencia_documentada">Ausencia documentada</option></select></label>
+              <label className="block space-y-1 text-sm font-medium">Estado<select className={SELECT} value={estado} onChange={e => fijarGrupo(g.codigo, (e.target.value || '') as DeclaracionAlergeno['estado'] | '')}><option value="">Sin declarar</option><option value="ingrediente">Presente como ingrediente</option><option value="trazas">Posibles trazas</option><option value="contaminacion_cruzada">Riesgo de contaminación cruzada</option><option value="ausencia_documentada">Ausencia documentada</option></select></label>
               {estado === 'ausencia_documentada' && <label className="block space-y-1 text-sm font-medium">Fuente documental *<Input className="rounded-xl" value={declaracion?.fuente ?? ''} onChange={e => setForm(prev => ({ ...prev, declaracionesAlergenos: (prev.declaracionesAlergenos ?? []).map(d => d.grupo === g.codigo ? { ...d, fuente: e.target.value } : d) }))} placeholder="Ej.: Ficha técnica del proveedor, rev. 2026-01" /></label>}
+              {estado === 'contaminacion_cruzada' && <label className="block space-y-1 text-sm font-medium">Fuente / evaluación<Input className="rounded-xl" value={declaracion?.fuente ?? ''} onChange={e => setForm(prev => ({ ...prev, declaracionesAlergenos: (prev.declaracionesAlergenos ?? []).map(d => d.grupo === g.codigo ? { ...d, fuente: e.target.value } : d) }))} placeholder="Ej.: Evaluación interna de contaminación cruzada, 2026-02" /></label>}
+              <p className="text-[11px] leading-snug text-muted-foreground">{g.particularidad}</p>
             </div>;
           })}</div>
         </TabsContent>

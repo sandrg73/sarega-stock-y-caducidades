@@ -28,6 +28,7 @@ import type {
   DatosRecetaMaestra, IngredienteReceta, Receta, SubrecetaRef,
 } from '@/lib/services/recetaService';
 import { stockService } from '@/services/stockService';
+import type { SnapshotAlergenos } from '@/lib/services/alergenoService';
 import { escandalloService } from '@/lib/services/escandalloService';
 import { calcularEscandallo, METODOS_PRECIO } from '@/lib/escandallo';
 import type { DatosPrecios, Escandallo, MetodoPrecio } from '@/lib/escandallo';
@@ -464,15 +465,23 @@ export default function Recetas() {
                 )}
               </div>
               <div className="space-y-2 rounded-xl border p-4">
-                <p className="text-sm font-semibold">Alérgenos (derivados recursivamente)</p>
+                <p className="text-sm font-semibold">Alérgenos (herencia automática desde ingredientes y subrecetas)</p>
                 <div className="flex flex-wrap gap-1.5">
                   {GRUPOS_ALERGENOS.map(g => {
                     const estado = resultado.alergenos[g.codigo];
                     if (estado === 'sin_declarar') return null;
+                    const etiqueta = estado === 'ingrediente' ? 'Ingrediente' : estado === 'trazas' ? 'Trazas' : estado === 'contaminacion_cruzada' ? 'Contaminación cruzada' : 'Ausencia doc.';
+                    const clase = estado === 'ingrediente'
+                      ? 'border-red-200 bg-red-50 text-red-900'
+                      : estado === 'trazas'
+                        ? 'border-amber-200 bg-amber-50 text-amber-900'
+                        : estado === 'contaminacion_cruzada'
+                          ? 'border-orange-200 bg-orange-50 text-orange-900'
+                          : 'border-emerald-200 bg-emerald-50 text-emerald-900';
                     return (
-                      <span key={g.codigo} className="inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-xs font-medium" title={`${g.nombre}: ${estado === 'ingrediente' ? 'Ingrediente' : estado === 'trazas' ? 'Trazas' : 'Ausencia documentada'}`}>
+                      <span key={g.codigo} className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-xs font-medium ${clase}`} title={`${g.nombre}: ${etiqueta}`}>
                         <AlergenoIcono grupo={g.codigo} className="h-4 w-4" />
-                        {g.nombre} · {estado === 'ingrediente' ? 'Ingrediente' : estado === 'trazas' ? 'Trazas' : 'Ausencia doc.'}
+                        {g.nombre} · {etiqueta}
                       </span>
                     );
                   })}
@@ -483,6 +492,19 @@ export default function Recetas() {
                 {GRUPOS_ALERGENOS.some(g => resultado.alergenos[g.codigo] === 'sin_declarar') && (
                   <p className="text-xs text-amber-700">Hay grupos sin declarar en alguna materia prima: el mapa es parcial y no equivale a ausencia.</p>
                 )}
+                <ul className="space-y-1 text-xs text-muted-foreground">
+                  {resultado.alergenosDetalle.filter(d => d.estado !== 'sin_declarar').map(d => (
+                    <li key={d.grupo} className="flex flex-wrap items-center gap-1.5">
+                      <AlergenoIcono grupo={d.grupo} className="h-4 w-4" />
+                      <span className="font-medium text-foreground">{d.nombre}:</span>
+                      {d.estado === 'ingrediente' && <span>como ingrediente en {d.comoIngrediente.map(c => `${c.nombre} (${c.ruta.join(' → ')})`).join('; ')}</span>}
+                      {d.estado === 'trazas' && <span>posibles trazas en {d.conTrazas.map(c => `${c.nombre} (${c.ruta.join(' → ')})`).join('; ')}</span>}
+                      {d.estado === 'contaminacion_cruzada' && <span>riesgo de contaminación cruzada en {d.conContaminacionCruzada.map(c => `${c.nombre} (${c.ruta.join(' → ')})`).join('; ')}</span>}
+                      {d.estado === 'ausencia_documentada' && <span>ausencia documentada en todas las materias primas finales{d.fuentes.length ? ` · Fuentes: ${d.fuentes.join('; ')}` : ''}</span>}
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-[11px] text-muted-foreground">La ausencia solo se afirma si todas las materias primas finales la declaran documentalmente. Si cambia la ficha técnica de una materia prima, esta receta se actualiza automáticamente; las elaboraciones ya registradas conservan su foto histórica.</p>
               </div>
             </div>
 
@@ -1147,6 +1169,22 @@ function FormularioElaboracionDesdeReceta({ receta, recetasPorId, materiasPorId,
             return calcularEscandallo(recetaEscalada, escalada.resolucion, materiasPorId, datosPrecios, { pesoFinal: escalada.pesoFinal });
           })()
         : undefined;
+      // Foto histórica de alérgenos (módulo 24): copia inmutable del mapa y
+      // del detalle por grupo en el momento de elaborar. Nunca se recalcula
+      // cuando cambian las fichas técnicas de las materias primas.
+      const calculoActual = calcularRecetaMaestra(receta, recetasPorId, materiasPorId);
+      const materiasFinalesMap = new Map<string, { materiaPrimaId: string; nombre: string; ruta: string[] }>();
+      for (const d of calculoActual.resolucion.detalle) {
+        if (!materiasFinalesMap.has(d.materiaPrimaId)) {
+          materiasFinalesMap.set(d.materiaPrimaId, { materiaPrimaId: d.materiaPrimaId, nombre: d.nombre, ruta: d.ruta });
+        }
+      }
+      const alergenosSnapshot: SnapshotAlergenos = {
+        fecha: new Date().toISOString(),
+        mapa: calculoActual.alergenos,
+        detalle: calculoActual.alergenosDetalle,
+        materiasFinales: [...materiasFinalesMap.values()],
+      };
       await stockService.registrarElaboracionAmbito({
         establecimientoId,
         nombreProducto: receta.nombre,
@@ -1163,6 +1201,7 @@ function FormularioElaboracionDesdeReceta({ receta, recetasPorId, materiasPorId,
         recetaFechaRevision: receta.fechaRevision,
         recetaSnapshot: JSON.parse(JSON.stringify(receta)) as unknown,
         escandalloSnapshot: escandalloHistorico ? JSON.parse(JSON.stringify(escandalloHistorico)) as unknown : undefined,
+        alergenosSnapshot: JSON.parse(JSON.stringify(alergenosSnapshot)) as unknown,
       });
       await onGuardado(`Elaboración registrada desde ${receta.codigo} v${receta.version}. Se han descontado las materias primas finales y creado el producto terminado.`);
     } catch (err) {

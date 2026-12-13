@@ -144,8 +144,15 @@ export type GrupoAlergeno =
   | 'altramuces'
   | 'moluscos';
 
-/** Estado de declaración de un grupo de alérgenos. `sin_declarar` nunca equivale a ausencia. */
-export type EstadoAlergeno = 'ingrediente' | 'trazas' | 'ausencia_documentada' | 'sin_declarar';
+/**
+ * Estado de declaración de un grupo de alérgenos (módulo 24).
+ * - `ingrediente`: presente como ingrediente.
+ * - `trazas`: posibles trazas declaradas en la ficha técnica.
+ * - `contaminacion_cruzada`: riesgo de contaminación cruzada identificado.
+ * - `ausencia_documentada`: ausencia declarada documentalmente (exige fuente).
+ * - `sin_declarar`: información desconocida; nunca equivale a ausencia.
+ */
+export type EstadoAlergeno = 'ingrediente' | 'trazas' | 'contaminacion_cruzada' | 'ausencia_documentada' | 'sin_declarar';
 
 /** Declaración documental de un grupo de alérgenos (fuente, fecha y responsable). */
 export interface DeclaracionAlergeno {
@@ -177,7 +184,7 @@ export interface MateriaPrima extends BaseEntity {
   vidaUtilTrasAperturaDias?: number;
   alergenos?: string[]; // legado: nombres de grupo presentes como ingrediente
   trazas?: string[]; // legado: nombres de grupo con posibles trazas
-  declaracionesAlergenos?: DeclaracionAlergeno[]; // declaración vigente (ingrediente/trazas/ausencia documentada)
+  declaracionesAlergenos?: DeclaracionAlergeno[]; // declaración vigente (ingrediente/trazas/contaminación cruzada/ausencia documentada)
   nutricion?: ValoracionNutricional;
   fichaTecnica?: ArchivoMateriaPrima;
   fotografia?: ArchivoMateriaPrima;
@@ -282,7 +289,7 @@ export interface ProductoTerminado extends BaseEntity {
   fechaCaducidad?: string; // ISO date
   elaboracionId?: string; // elaboración que lo generó
   cliente?: string; // destino habitual / último cliente conocido
-  declaracionesAlergenos?: DeclaracionAlergeno[]; // alérgenos heredados de la elaboración (ingredientes/trazas)
+  declaracionesAlergenos?: DeclaracionAlergeno[]; // alérgenos heredados de la elaboración (ingrediente/trazas/contaminación cruzada)
   estado: 'disponible' | 'vendido' | 'retirado';
   observaciones?: string;
 }
@@ -320,6 +327,14 @@ export interface Elaboracion extends BaseEntity {
   recetaSnapshot?: unknown;
   /** Escandallo económico histórico de esta elaboración (módulo 23): copia inmutable con precios y costes del momento de elaborar. */
   escandalloSnapshot?: unknown;
+  /**
+   * Foto histórica de alérgenos de esta elaboración (módulo 24): mapa de los
+   * 14 grupos con su estado y el detalle por materia prima final (fuente y
+   * ruta de subrecetas) en el momento de elaborar. Copia inmutable: nunca se
+   * recalcula ni se modifica retrospectivamente cuando cambia la ficha
+   * técnica de una materia prima.
+   */
+  alergenosSnapshot?: unknown;
 }
 
 export interface Documento extends BaseEntity {

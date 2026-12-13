@@ -141,6 +141,22 @@ const SECCIONES: SeccionAyuda[] = [
     ],
   },
   {
+    id: 'alergenos_recetas',
+    titulo: 'Alérgenos automáticos en recetas',
+    icono: ShieldAlert,
+    ruta: '/alergenos',
+    resumen: 'Herencia automática de los 14 grupos de alérgenos desde ingredientes y subrecetas, con matriz por receta y foto histórica en cada elaboración.',
+    pasos: [
+      'En la ficha de cada materia prima (pestaña «Alérgenos») declara cada grupo como presente como ingrediente, posibles trazas, riesgo de contaminación cruzada identificado, ausencia documentada (con fuente obligatoria) o sin declarar.',
+      'La ficha de la receta muestra el mapa heredado automáticamente desde todas las materias primas finales, incluidas las subrecetas, con el detalle de qué materia aporta cada estado, su fuente documental y la ruta de subrecetas.',
+      'La ausencia solo se afirma si todas las materias primas finales la declaran documentalmente. Si alguna no declara el grupo, la receta lo muestra como «sin declarar» (desconocido): nunca se infiere la ausencia.',
+      'Al cambiar la ficha técnica de una materia prima, todas las recetas afectadas (directas o a través de subrecetas) se actualizan automáticamente. Las elaboraciones ya registradas conservan su foto histórica de alérgenos sin modificar.',
+      'En «Control de alérgenos» encontrarás la matriz de alérgenos por receta y podrás exportarla en CSV. El informe «Alérgenos» de Informes y exportaciones incluye la matriz, el detalle por grupo y la sección histórica de elaboraciones.',
+      'Cada grupo muestra su particularidad del Anexo II (excepciones, umbral de sulfitos >10 mg/kg o mg/l, frutos de cáscara identificados por tipo…).',
+    ],
+    nota: 'Los cinco estados se distinguen por color: ingrediente (rojo), trazas (ámbar), contaminación cruzada (naranja), ausencia documentada (verde) y sin declarar (gris).',
+  },
+  {
     id: 'nutricion',
     titulo: 'Valoración nutricional',
     icono: Salad,

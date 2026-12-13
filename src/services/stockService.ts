@@ -2,7 +2,8 @@ import { getDB } from '../db/connection';
 import type { AuditLog, Elaboracion, EstadoSanitarioLote, IngredienteElaboracion, Lote, MateriaPrima, Movimiento, ProductoTerminado, SubtipoMovimiento } from '../db/schema';
 import { diaCalendario, diasHasta } from '@/lib/fechasLote';
 import { ambitoInventario } from '@/lib/services/empresaHelper';
-import { mapaDesdeDeclaraciones, combinarMapas } from '@/lib/services/alergenoService';
+import { mapaDesdeDeclaraciones, combinarMapas, agregarAlergenosReceta } from '@/lib/services/alergenoService';
+import type { SnapshotAlergenos } from '@/lib/services/alergenoService';
 import { GRUPOS_ALERGENOS } from '@/lib/alergenos';
 import { ubicacionValida } from '@/lib/ubicacionLote';
 
@@ -31,6 +32,12 @@ export interface ElaboracionRequest {
   recetaSnapshot?: unknown;
   /** Escandallo económico histórico (módulo 23): se conserva tal cual, sin recalcular. */
   escandalloSnapshot?: unknown;
+  /**
+   * Foto histórica de alérgenos (módulo 24): si la elaboración procede de una
+   * receta, se conserva el detalle calculado en el momento de elaborar. Si no
+   * se aporta, el servicio genera la foto desde las materias primas usadas.
+   */
+  alergenosSnapshot?: unknown;
 }
 
 export interface ElaboracionResult { elaboracion: Elaboracion; producto: ProductoTerminado; movimientos: Movimiento[] }
@@ -394,8 +401,12 @@ export class StockService {
           restante = redondear(restante - cantidad);
         }
       }
-      // Herencia de alérgenos: el producto hereda ingrediente/trazas de sus materias primas.
-      // La ausencia solo se hereda si TODOS los ingredientes la declaran documentalmente.
+      // Herencia de alérgenos (módulo 24): el producto hereda el estado
+      // agregado de sus materias primas finales (ingrediente, trazas,
+      // contaminación cruzada). La ausencia solo se hereda si TODOS los
+      // ingredientes la declaran documentalmente. Además se conserva una
+      // foto histórica inmutable en la elaboración: nunca se recalcula
+      // cuando cambia la ficha técnica de una materia prima.
       const materiasIngrediente = new Map<string, MateriaPrima>();
       for (const ing of ingredientes) {
         if (!materiasIngrediente.has(ing.materiaPrimaId)) {
@@ -404,8 +415,25 @@ export class StockService {
         }
       }
       const mapaHeredado = combinarMapas([...materiasIngrediente.values()].map(mp => mapaDesdeDeclaraciones(mp.declaracionesAlergenos, mp)));
-      const declaracionesHeredadas = GRUPOS_ALERGENOS.filter(g => mapaHeredado[g.codigo] === 'ingrediente' || mapaHeredado[g.codigo] === 'trazas')
-        .map(g => ({ grupo: g.codigo, estado: mapaHeredado[g.codigo] as 'ingrediente' | 'trazas', fuente: 'Herencia de elaboración', fecha: ahora.slice(0, 10), responsable: r.responsable.trim() }));
+      const declaracionesHeredadas = GRUPOS_ALERGENOS.filter(g => mapaHeredado[g.codigo] === 'ingrediente' || mapaHeredado[g.codigo] === 'trazas' || mapaHeredado[g.codigo] === 'contaminacion_cruzada')
+        .map(g => ({ grupo: g.codigo, estado: mapaHeredado[g.codigo] as 'ingrediente' | 'trazas' | 'contaminacion_cruzada', fuente: 'Herencia de elaboración', fecha: ahora.slice(0, 10), responsable: r.responsable.trim() }));
+      const snapshotAlergenos: SnapshotAlergenos = r.alergenosSnapshot
+        ? (r.alergenosSnapshot as SnapshotAlergenos)
+        : (() => {
+            const finales = [...materiasIngrediente.values()].map(mp => ({
+              materiaPrimaId: mp.id,
+              nombre: mp.nombre,
+              ruta: [r.nombreProducto.trim()],
+              materia: mp,
+            }));
+            const { mapa, detalle } = agregarAlergenosReceta(finales);
+            return {
+              fecha: ahora,
+              mapa,
+              detalle,
+              materiasFinales: finales.map(f => ({ materiaPrimaId: f.materiaPrimaId, nombre: f.nombre, ruta: f.ruta })),
+            };
+          })();
       const producto: ProductoTerminado = { id: productoId, empresaId: r.empresaId, establecimientoId: r.establecimientoId,
         nombre: r.nombreProducto.trim(), numeroLote: r.numeroLoteProducto.trim(), codigoInterno: generarCodigoInterno('PT'), unidad: r.unidadProducto.trim(),
         cantidadInicial: r.cantidadProducida, cantidadActual: r.cantidadProducida,
@@ -419,6 +447,7 @@ export class StockService {
         recetaId: r.recetaId, recetaCodigo: r.recetaCodigo, recetaVersion: r.recetaVersion,
         recetaFechaRevision: r.recetaFechaRevision, recetaSnapshot: r.recetaSnapshot,
         escandalloSnapshot: r.escandalloSnapshot,
+        alergenosSnapshot: snapshotAlergenos,
         createdAt: ahora, updatedAt: ahora };
       await Promise.all([tx.objectStore('productosTerminados').add(producto), tx.objectStore('elaboraciones').add(elaboracion)]);
       return { elaboracion, producto, movimientos };
