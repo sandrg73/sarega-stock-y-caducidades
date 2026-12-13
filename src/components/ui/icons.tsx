@@ -84,6 +84,10 @@ import {
   History,
   Image as ImageIcon,
   FileBarChart,
+  FlaskConical,
+  Play,
+  MinusCircle,
+  Circle,
 } from 'lucide-react';
 
 export {
@@ -172,4 +176,8 @@ export {
   History,
   ImageIcon,
   FileBarChart,
+  FlaskConical,
+  Play,
+  MinusCircle,
+  Circle,
 };

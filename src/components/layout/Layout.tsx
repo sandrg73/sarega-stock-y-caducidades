@@ -29,6 +29,7 @@ import {
   Tag,
   FolderOpen,
   FileBarChart,
+  FlaskConical,
   BookOpen
 } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
@@ -82,6 +83,7 @@ const navSecciones: NavSeccion[] = [
       { path: '/empresas', label: 'Empresas y establecimientos', icon: <Building2 className="h-5 w-5" /> },
       { path: '/seguridad', label: 'Seguridad y copias de respaldo', icon: <Database className="h-5 w-5" /> },
       { path: '/auditoria', label: 'Registro de auditoría', icon: <History className="h-5 w-5" /> },
+      { path: '/pruebas', label: 'Pruebas y validaciones', icon: <FlaskConical className="h-5 w-5" /> },
       { path: '/migracion', label: 'Migración', icon: <Database className="h-5 w-5" /> },
       { path: '/ayuda', label: 'Manual de usuario', icon: <BookOpen className="h-5 w-5" /> },
     ],

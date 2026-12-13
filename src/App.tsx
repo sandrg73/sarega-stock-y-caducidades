@@ -19,9 +19,9 @@ import MigrationPage from "@/pages/MigrationPage";
 import Seguridad from "@/pages/Seguridad";
 import Empresas from "@/pages/Empresas";
 import Auditoria from "@/pages/Auditoria";
+import Pruebas from "@/pages/Pruebas";
 import Ayuda from "@/pages/Ayuda";
 import NotFound from "./pages/NotFound";
-import { PWAUpdate } from "@/components/PWAUpdate";
 
 const queryClient = new QueryClient();
 
@@ -29,7 +29,6 @@ const App = () => (
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
       <Toaster />
-      <PWAUpdate onUpdate={() => window.location.reload()} />
       <BrowserRouter>
         <Routes>
           <Route element={<Layout />}>
@@ -47,6 +46,7 @@ const App = () => (
             <Route path="/alertas" element={<Alertas />} />
             <Route path="/seguridad" element={<Seguridad />} />
             <Route path="/auditoria" element={<Auditoria />} />
+            <Route path="/pruebas" element={<Pruebas />} />
             <Route path="/ayuda" element={<Ayuda />} />
             <Route path="/migracion" element={<MigrationPage />} />
             <Route path="/empresas" element={<Empresas />} />

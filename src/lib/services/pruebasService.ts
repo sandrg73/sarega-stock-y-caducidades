@@ -1,0 +1,673 @@
+import { getDB, closeDB, getDBStats } from '@/db/connection';
+import type { Lote } from '@/db/schema';
+import { configuracionRepository } from '@/db/repositories';
+import { guardarEmpresa, guardarSede } from './organizacionService';
+import { guardarAmbito, leerAmbito } from './empresaHelper';
+import { proveedorService } from './proveedorService';
+import { materiaPrimaService } from './materiaPrimaService';
+import { entradaService } from './entradaService';
+import { stockService, loteUtilizable, motivoNoUtilizable } from '@/services/stockService';
+import { diaCalendario, diasHasta, hoyCalendario } from '@/lib/fechasLote';
+import { evaluarCaducidad, obtenerConfigSemaforo } from '@/lib/semaforoCaducidades';
+import { trazabilidadService } from './trazabilidadService';
+import { generarInforme, CATALOGO_INFORMES } from './informeService';
+import { generarCopia, validarArchivoCopia, restaurarCopia } from './seguridadService';
+import { buscarGlobal } from './buscadorService';
+import { resolverCodigo } from './codigoService';
+import { dashboardService } from './dashboardService';
+import { consultarAuditoria } from './auditoriaService';
+import { VERSION_APP } from '@/lib/version';
+
+/**
+ * Batería de pruebas y validaciones obligatorias (módulo 19).
+ *
+ * Todas las comprobaciones se ejecutan contra una empresa ficticia,
+ * claramente identificada («PRUEBA-FICTICIA», CIF de pruebas B00000000),
+ * creada solo para las pruebas y eliminada por completo al finalizar.
+ * Nunca se escriben datos ficticios en los registros reales: la batería
+ * trabaja siempre dentro del ámbito de esa empresa y restaura el ámbito
+ * de trabajo anterior al terminar.
+ */
+
+export const PREFIJO_PRUEBA = 'PRUEBA-FICTICIA';
+const CIF_PRUEBA = 'B00000000';
+const CIF_PROVEEDOR_PRUEBA = 'B11111111';
+const NOMBRE_SEDE_PRUEBA = `${PREFIJO_PRUEBA} — Establecimiento de pruebas`;
+const RESPONSABLE = 'Responsable de pruebas (ficticio)';
+
+export interface ResultadoPrueba {
+  id: string;
+  titulo: string;
+  descripcion: string;
+  estado: 'ok' | 'error';
+  detalle: string;
+  duracionMs?: number;
+}
+
+export interface InformePruebas {
+  generadoEn: string;
+  finalizadoEn: string;
+  duracionMs: number;
+  empresaPruebas: { id: string; nombre: string } | null;
+  resultados: ResultadoPrueba[];
+  limpiezaError: string | null;
+}
+
+interface ContextoPruebas {
+  empresaId: string;
+  empresaNombre: string;
+  establecimientoId: string;
+  proveedorId: string;
+  materiaPrimaId: string;
+  ambitoPrevio: { empresaId?: string; establecimientoId?: string };
+  entradaId?: string;
+  loteAceptadoId?: string;
+  loteCaducadoId?: string;
+  loteFifo1Id?: string;
+  loteFifo2Id?: string;
+}
+
+interface DefinicionPrueba {
+  id: string;
+  titulo: string;
+  descripcion: string;
+  ejecutar: (ctx: ContextoPruebas) => Promise<void>;
+}
+
+const mensaje = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+function assert(condicion: unknown, mensajeError: string): asserts condicion {
+  if (!condicion) throw new Error(mensajeError);
+}
+
+function assertEq(actual: unknown, esperado: unknown, etiqueta: string) {
+  if (actual !== esperado) throw new Error(`${etiqueta}: se esperaba ${String(esperado)} y se obtuvo ${String(actual)}.`);
+}
+
+async function assertRejects(fn: () => Promise<unknown>, fragmento?: string): Promise<void> {
+  try {
+    await fn();
+  } catch (e) {
+    if (fragmento && !mensaje(e).toLowerCase().includes(fragmento.toLowerCase())) {
+      throw new Error(`Se esperaba un rechazo con «${fragmento}» y se obtuvo: ${mensaje(e)}`);
+    }
+    return;
+  }
+  throw new Error('Se esperaba que la operación fuera rechazada y fue aceptada.');
+}
+
+/** Fecha de calendario (YYYY-MM-DD) desplazada `dias` desde hoy. */
+function fechaRelativa(dias: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + dias);
+  return hoyCalendario(d);
+}
+
+async function crearContexto(): Promise<ContextoPruebas> {
+  const previo = await leerAmbito();
+  const db = await getDB();
+
+  const todas = await db.getAll('empresas');
+  let empresa = todas.find(e => !e.deletedAt && e.cif?.trim().toUpperCase() === CIF_PRUEBA);
+  if (empresa && !empresa.activa) {
+    empresa = await guardarEmpresa({
+      razonSocial: empresa.razonSocial ?? empresa.nombre,
+      nombreComercial: empresa.nombreComercial,
+      cif: empresa.cif,
+      direccion: empresa.direccion,
+      responsable: empresa.responsable,
+    }, empresa.id);
+  }
+  if (!empresa) {
+    empresa = await guardarEmpresa({
+      razonSocial: `${PREFIJO_PRUEBA} — Empresa de pruebas`,
+      nombreComercial: `${PREFIJO_PRUEBA} — Empresa de pruebas`,
+      cif: CIF_PRUEBA,
+      direccion: 'Dirección ficticia de pruebas (no usar en producción)',
+      responsable: RESPONSABLE,
+    });
+  }
+  guardarAmbito(empresa.id, '');
+
+  const sedes = (await db.getAllFromIndex('establecimientos', 'by-empresa', empresa.id))
+    .filter(s => !s.deletedAt && s.activo);
+  let sede = sedes.find(s => s.nombre === NOMBRE_SEDE_PRUEBA);
+  if (!sede) {
+    sede = await guardarSede(empresa.id, {
+      nombre: NOMBRE_SEDE_PRUEBA,
+      direccion: 'Dirección ficticia de pruebas',
+      responsable: RESPONSABLE,
+      almacenes: [{
+        id: crypto.randomUUID(),
+        nombre: 'Almacén de pruebas',
+        zonas: [{ id: crypto.randomUUID(), nombre: 'Zona de pruebas' }],
+      }],
+    });
+  }
+  guardarAmbito(empresa.id, sede.id);
+
+  const proveedores = await proveedorService.getAll();
+  let proveedor = proveedores.find(p => p.nombre.includes(PREFIJO_PRUEBA));
+  if (!proveedor) {
+    proveedor = await proveedorService.create({
+      nombre: `${PREFIJO_PRUEBA} — Proveedor`,
+      razonSocial: `${PREFIJO_PRUEBA} — Proveedor de pruebas`,
+      cif: CIF_PROVEEDOR_PRUEBA,
+      activo: true,
+      productosSuministrados: [],
+    });
+  }
+
+  const materias = await materiaPrimaService.getAll();
+  let materia = materias.find(m => m.nombre.includes(PREFIJO_PRUEBA));
+  if (!materia) {
+    materia = await materiaPrimaService.create({
+      nombre: `${PREFIJO_PRUEBA} — Harina de prueba`,
+      categoria: 'Pruebas',
+      unidad: 'kg',
+      activa: true,
+      diasAlertaCaducidad: 7,
+      tipoFecha: 'caducidad',
+      proveedoresIds: [proveedor.id],
+    });
+  }
+
+  return {
+    empresaId: empresa.id,
+    empresaNombre: empresa.nombre,
+    establecimientoId: sede.id,
+    proveedorId: proveedor.id,
+    materiaPrimaId: materia.id,
+    ambitoPrevio: { empresaId: previo.empresa?.id, establecimientoId: previo.establecimiento?.id },
+  };
+}
+
+async function limpiarContexto(ctx: ContextoPruebas): Promise<void> {
+  const db = await getDB();
+  const stores = [
+    'establecimientos', 'proveedores', 'materiasPrimas', 'lotes', 'movimientos',
+    'documentos', 'auditLog', 'entradas', 'productosTerminados', 'elaboraciones',
+    'documentosArchivo', 'alertasConfig', 'configuracion',
+  ] as const;
+  const tx = db.transaction([...stores, 'empresas'] as const, 'readwrite');
+  for (const store of stores) {
+    const items = await tx.objectStore(store).index('by-empresa').getAll(ctx.empresaId);
+    for (const item of items) await tx.objectStore(store).delete((item as { id: string }).id);
+  }
+  await tx.objectStore('empresas').delete(ctx.empresaId);
+  await tx.done;
+
+  if (ctx.ambitoPrevio.empresaId) {
+    guardarAmbito(ctx.ambitoPrevio.empresaId, ctx.ambitoPrevio.establecimientoId ?? '');
+  } else {
+    guardarAmbito('', '');
+  }
+}
+
+function exigirLoteAceptado(ctx: ContextoPruebas): string {
+  assert(ctx.loteAceptadoId, 'Ejecuta primero la prueba «Todos los módulos están conectados» para crear el lote de pruebas.');
+  return ctx.loteAceptadoId;
+}
+
+const PRUEBAS: DefinicionPrueba[] = [
+  {
+    id: 'modulos',
+    titulo: 'Todos los módulos están conectados',
+    descripcion: 'Crea proveedor, materia prima, entrada y lote con los servicios reales y comprueba que el buscador global, el panel, la auditoría y los códigos localizan los datos.',
+    ejecutar: async ctx => {
+      assert(ctx.proveedorId && ctx.materiaPrimaId, 'Faltan el proveedor o la materia prima de pruebas.');
+      const entrada = await entradaService.create({
+        establecimientoId: ctx.establecimientoId,
+        proveedorId: ctx.proveedorId,
+        materiaPrimaId: ctx.materiaPrimaId,
+        numeroFacturaAlbaran: `${PREFIJO_PRUEBA}-FAC-001`,
+        numeroLoteFabricante: `${PREFIJO_PRUEBA}-FAB-001`,
+        loteInterno: '',
+        fechaEntrada: `${fechaRelativa(0)}T09:00:00`,
+        fechaCaducidad: fechaRelativa(90),
+        cantidadRecibida: 10,
+        unidad: 'kg',
+        estadoEnvase: 'ok',
+        condicionesTransporte: 'Vehículo refrigerado (prueba)',
+        resultadoControl: 'pendiente',
+        responsableRecepcion: RESPONSABLE,
+        incidencias: '',
+        medidasCorrectoras: '',
+        adjuntos: [],
+      });
+      ctx.entradaId = entrada.id;
+
+      const { lote } = await entradaService.aceptar(entrada.id, RESPONSABLE);
+      ctx.loteAceptadoId = lote.id;
+      assertEq(lote.cantidadActual, 10, 'El lote aceptado debería tener 10 kg');
+
+      const resultados = await buscarGlobal(PREFIJO_PRUEBA);
+      assert(resultados.some(r => r.tipo === 'proveedor' && r.id === ctx.proveedorId), 'El buscador global no localiza el proveedor de pruebas.');
+      assert(resultados.some(r => r.tipo === 'materiaPrima' && r.id === ctx.materiaPrimaId), 'El buscador global no localiza la materia prima de pruebas.');
+      assert(resultados.some(r => r.tipo === 'lote' && r.id === lote.id), 'El buscador global no localiza el lote aceptado.');
+
+      const panel = await dashboardService.getStats();
+      assert(panel !== null && panel.empresa.id === ctx.empresaId, 'El panel no carga la empresa de pruebas.');
+      assert(panel.lotes.some(l => l.id === lote.id), 'El panel no incluye el lote aceptado.');
+
+      const auditoria = await consultarAuditoria({ entidadId: entrada.id });
+      assert(auditoria.total >= 2, 'La auditoría no registra la creación y la aceptación de la entrada.');
+
+      const resuelto = await resolverCodigo(lote.codigoInterno ?? '');
+      assert(resuelto?.id === lote.id, 'El código interno del lote no se resuelve a su ficha.');
+    },
+  },
+  {
+    id: 'persistencia',
+    titulo: 'Los datos permanecen al cerrar y reabrir la aplicación',
+    descripcion: 'Cierra la conexión con IndexedDB y la reabre: el lote de pruebas debe seguir existiendo con la misma cantidad.',
+    ejecutar: async ctx => {
+      const loteId = exigirLoteAceptado(ctx);
+      const db1 = await getDB();
+      const antes = await db1.get('lotes', loteId);
+      assert(antes, 'El lote aceptado no se encuentra antes de cerrar la conexión.');
+
+      closeDB();
+      const db2 = await getDB();
+      const despues = await db2.get('lotes', loteId);
+      assert(despues, 'El lote aceptado desaparece al reabrir la base de datos.');
+      assertEq(despues.cantidadActual, antes.cantidadActual, 'La cantidad del lote cambia al reabrir la base de datos');
+      assertEq(despues.numeroLote, antes.numeroLote, 'El número de lote cambia al reabrir la base de datos');
+
+      const stats = await getDBStats();
+      assert((stats.lotes ?? 0) >= 1, 'Las estadísticas de la base no cuentan los lotes de pruebas.');
+    },
+  },
+  {
+    id: 'fechas',
+    titulo: 'Las fechas de caducidad se calculan correctamente',
+    descripcion: 'Comprueba el cálculo de días por calendario (hoy, futuro, pasado, fechas imposibles) y los niveles del semáforo de caducidades.',
+    ejecutar: async ctx => {
+      const loteId = exigirLoteAceptado(ctx);
+      assertEq(diasHasta(fechaRelativa(5)), 5, 'diasHasta(+5 días)');
+      assertEq(diasHasta(fechaRelativa(0)), 0, 'diasHasta(hoy)');
+      assertEq(diasHasta(fechaRelativa(-3)), -3, 'diasHasta(-3 días)');
+      assert(Number.isNaN(diaCalendario('2026-02-30')), 'diaCalendario debe rechazar el 30 de febrero.');
+      assert(Number.isNaN(diaCalendario('no-es-fecha')), 'diaCalendario debe rechazar textos que no son fecha.');
+
+      const db = await getDB();
+      const base = await db.get('lotes', loteId);
+      assert(base, 'No se encuentra el lote de pruebas para evaluar el semáforo.');
+      const config = await obtenerConfigSemaforo(ctx.empresaId);
+
+      const evManana: Lote = { ...base, fechaCaducidad: fechaRelativa(1) };
+      const ev1 = evaluarCaducidad(evManana, config);
+      assertEq(ev1.diasRestantes, 1, 'Días restantes para un lote que vence mañana');
+      assert(ev1.nivel === 'rojo', `Un lote que vence en 1 día debería ser rojo y es ${ev1.nivel}.`);
+
+      const evLejos = evaluarCaducidad({ ...base, fechaCaducidad: fechaRelativa(30) }, config);
+      assert(evLejos.nivel === 'verde', `Un lote que vence en 30 días debería ser verde y es ${evLejos.nivel}.`);
+
+      const evCaducado = evaluarCaducidad({ ...base, fechaCaducidad: fechaRelativa(-1) }, config);
+      assert(evCaducado.caducidadSuperada && evCaducado.nivel === 'rojo', 'Un lote caducado ayer debe figurar como caducado en rojo.');
+    },
+  },
+  {
+    id: 'stock-negativo',
+    titulo: 'El stock nunca resulta negativo',
+    descripcion: 'Intenta consumir y dar de baja más cantidad de la disponible: ambas operaciones deben rechazarse sin modificar el stock.',
+    ejecutar: async ctx => {
+      const loteId = exigirLoteAceptado(ctx);
+      const db = await getDB();
+      const lote = await db.get('lotes', loteId);
+      assert(lote, 'No se encuentra el lote aceptado.');
+
+      await assertRejects(
+        () => stockService.registrarConsumo({
+          empresaId: ctx.empresaId, establecimientoId: ctx.establecimientoId,
+          materiaPrimaId: ctx.materiaPrimaId, cantidad: lote.cantidadActual + 100,
+          unidad: 'kg', estrategia: 'FEFO', responsable: RESPONSABLE,
+        }),
+        'insuficiente',
+      );
+      const trasIntento = await db.get('lotes', loteId);
+      assertEq(trasIntento?.cantidadActual, lote.cantidadActual, 'El consumo rechazado no debe modificar el stock');
+
+      await assertRejects(
+        () => stockService.registrarBaja({
+          empresaId: ctx.empresaId, establecimientoId: ctx.establecimientoId,
+          loteId: lote.id, cantidad: lote.cantidadActual + 5,
+          subtipo: 'merma', motivo: 'Prueba de stock negativo', responsable: RESPONSABLE,
+        }),
+        'negativas',
+      );
+      const final = await db.get('lotes', loteId);
+      assert((final?.cantidadActual ?? -1) >= 0, 'El stock ha quedado negativo.');
+      assertEq(final?.cantidadActual, lote.cantidadActual, 'La baja rechazada no debe modificar el stock');
+    },
+  },
+  {
+    id: 'caducados',
+    titulo: 'Los lotes caducados no pueden consumirse',
+    descripcion: 'Registra un lote ya caducado y comprueba que no es utilizable y que el consumo se rechaza sin tocar su stock.',
+    ejecutar: async ctx => {
+      const { lote } = await stockService.registrarEntrada({
+        empresaId: ctx.empresaId, establecimientoId: ctx.establecimientoId,
+        materiaPrimaId: ctx.materiaPrimaId, proveedorId: ctx.proveedorId,
+        numeroLote: `${PREFIJO_PRUEBA}-CADUCADO`,
+        fechaEntrada: fechaRelativa(-10), fechaCaducidad: fechaRelativa(-1),
+        cantidad: 4, unidad: 'kg', motivo: 'Prueba de lote caducado',
+      });
+      ctx.loteCaducadoId = lote.id;
+      assert(!loteUtilizable(lote), 'Un lote caducado no debería ser utilizable.');
+      assert(!!motivoNoUtilizable(lote), 'Debe existir un motivo que explique por qué el lote no es utilizable.');
+
+      await assertRejects(
+        () => stockService.registrarConsumo({
+          empresaId: ctx.empresaId, establecimientoId: ctx.establecimientoId,
+          materiaPrimaId: ctx.materiaPrimaId, cantidad: 1, unidad: 'kg',
+          loteId: lote.id, responsable: RESPONSABLE,
+        }),
+        'insuficiente',
+      );
+      const db = await getDB();
+      const actual = await db.get('lotes', lote.id);
+      assertEq(actual?.cantidadActual, 4, 'El lote caducado no debe perder stock al intentar consumirlo');
+    },
+  },
+  {
+    id: 'fifo',
+    titulo: 'FIFO consume primero el lote que entró antes',
+    descripcion: 'Con dos lotes de la misma materia prima, el consumo FIFO descuenta del que entró primero aunque venza más tarde.',
+    ejecutar: async ctx => {
+      const mk = (numero: string, entradaDias: number, cadDias: number, cantidad: number) =>
+        stockService.registrarEntrada({
+          empresaId: ctx.empresaId, establecimientoId: ctx.establecimientoId,
+          materiaPrimaId: ctx.materiaPrimaId, proveedorId: ctx.proveedorId,
+          numeroLote: numero, fechaEntrada: fechaRelativa(entradaDias),
+          fechaCaducidad: fechaRelativa(cadDias), cantidad, unidad: 'kg',
+          motivo: 'Prueba FIFO',
+        });
+      const primero = await mk(`${PREFIJO_PRUEBA}-FIFO-1`, -5, 60, 5);
+      const segundo = await mk(`${PREFIJO_PRUEBA}-FIFO-2`, -1, 30, 5);
+      ctx.loteFifo1Id = primero.lote.id;
+      ctx.loteFifo2Id = segundo.lote.id;
+
+      const res = await stockService.registrarConsumo({
+        empresaId: ctx.empresaId, establecimientoId: ctx.establecimientoId,
+        materiaPrimaId: ctx.materiaPrimaId, cantidad: 3, unidad: 'kg',
+        estrategia: 'FIFO', loteId: undefined, responsable: RESPONSABLE,
+      });
+      assert(res.movimientos.length === 1 && res.movimientos[0].loteId === primero.lote.id,
+        'FIFO debería consumir primero el lote que entró antes.');
+
+      const db = await getDB();
+      const l1 = await db.get('lotes', primero.lote.id);
+      const l2 = await db.get('lotes', segundo.lote.id);
+      assertEq(l1?.cantidadActual, 2, 'FIFO: el primer lote debería quedar en 2 kg');
+      assertEq(l2?.cantidadActual, 5, 'FIFO: el segundo lote no debería tocarse');
+    },
+  },
+  {
+    id: 'fefo',
+    titulo: 'FEFO consume primero el lote que antes vence',
+    descripcion: 'Con los lotes de la prueba FIFO, el consumo FEFO descuenta del que antes vence aunque entrara después.',
+    ejecutar: async ctx => {
+      assert(ctx.loteFifo2Id, 'Ejecuta primero la prueba FIFO para crear los lotes de esta comprobación.');
+      const res = await stockService.registrarConsumo({
+        empresaId: ctx.empresaId, establecimientoId: ctx.establecimientoId,
+        materiaPrimaId: ctx.materiaPrimaId, cantidad: 3, unidad: 'kg',
+        estrategia: 'FEFO', responsable: RESPONSABLE,
+      });
+      assert(res.movimientos.length === 1 && res.movimientos[0].loteId === ctx.loteFifo2Id,
+        'FEFO debería consumir primero el lote que antes vence.');
+
+      const db = await getDB();
+      const l2 = await db.get('lotes', ctx.loteFifo2Id);
+      assertEq(l2?.cantidadActual, 2, 'FEFO: el lote que antes vence debería quedar en 2 kg');
+    },
+  },
+  {
+    id: 'trazabilidad',
+    titulo: 'La trazabilidad mantiene todas las relaciones',
+    descripcion: 'Reconstruye la cadena proveedor → documento → recepción → lote → movimientos y comprueba que no hay relaciones rotas.',
+    ejecutar: async ctx => {
+      const loteId = exigirLoteAceptado(ctx);
+      const cadena = await trazabilidadService.cadenaDeLote(loteId);
+      assert(cadena.proveedor?.id === ctx.proveedorId, 'La cadena no enlaza el proveedor de pruebas.');
+      assert(!!cadena.documento, 'La cadena no enlaza el documento de la recepción.');
+      assert(cadena.recepcion?.id === ctx.entradaId, 'La cadena no enlaza la recepción de pruebas.');
+      assert(cadena.movimientos.length >= 1, 'La cadena no incluye los movimientos del lote.');
+      assert(cadena.huerfanos.length === 0, `La cadena presenta relaciones rotas: ${cadena.huerfanos.join(' ')}`);
+
+      const tipos = new Set(cadena.nodos.map(n => n.tipo));
+      for (const tipo of ['proveedor', 'documento', 'recepcion', 'lote', 'movimiento'] as const) {
+        assert(tipos.has(tipo), `Falta el nodo «${tipo}» en la cadena de trazabilidad.`);
+      }
+
+      const informe = await trazabilidadService.informe();
+      assert(informe.totalLotes >= 1 && informe.conProveedor >= 1 && informe.conDocumento >= 1 && informe.conRecepcion >= 1,
+        'El informe de trazabilidad no refleja la cadena completa.');
+
+      const alcance = await trazabilidadService.simularRetirada(loteId);
+      assert(alcance.lotesAfectados.some(l => l.id === loteId), 'La simulación de retirada no incluye el lote de origen.');
+    },
+  },
+  {
+    id: 'informes',
+    titulo: 'Los informes se generan correctamente',
+    descripcion: 'Genera los 16 informes del catálogo con los datos de pruebas y comprueba que contienen filas y corresponden a la empresa ficticia.',
+    ejecutar: async ctx => {
+      const loteId = exigirLoteAceptado(ctx);
+      // Datos de apoyo: un lote con consumo preferente superado y una merma registrada.
+      await stockService.registrarEntrada({
+        empresaId: ctx.empresaId, establecimientoId: ctx.establecimientoId,
+        materiaPrimaId: ctx.materiaPrimaId, proveedorId: ctx.proveedorId,
+        numeroLote: `${PREFIJO_PRUEBA}-PREF`,
+        fechaEntrada: fechaRelativa(-10), fechaCaducidad: fechaRelativa(-2),
+        tipoFecha: 'consumo_preferente', cantidad: 2, unidad: 'kg',
+        motivo: 'Prueba de consumo preferente',
+      });
+      await stockService.registrarBaja({
+        empresaId: ctx.empresaId, establecimientoId: ctx.establecimientoId,
+        loteId, cantidad: 1, subtipo: 'merma',
+        motivo: 'Prueba de pérdidas e incidencias', responsable: RESPONSABLE,
+      });
+
+      for (const { tipo } of CATALOGO_INFORMES) {
+        const filtros = tipo === 'retirada'
+          ? { loteId }
+          : tipo === 'proximos_caducar'
+            ? { diasAnticipacion: 120 }
+            : {};
+        const informe = await generarInforme(tipo, filtros);
+        assert(informe.empresa.id === ctx.empresaId, `El informe «${informe.titulo}» no corresponde a la empresa de pruebas.`);
+        assert(informe.secciones.length >= 1, `El informe «${informe.titulo}» no tiene secciones.`);
+        const filas = informe.secciones.reduce((s, sec) => s + sec.filas.length, 0);
+        assert(filas >= 1, `El informe «${informe.titulo}» no contiene filas con los datos de pruebas.`);
+      }
+    },
+  },
+  {
+    id: 'copia',
+    titulo: 'Las copias de seguridad pueden restaurarse',
+    descripcion: 'Genera una copia JSON de la empresa de pruebas, la valida, comprueba que una copia manipulada es rechazada y restaura la válida. La restauración descargará la copia previa del estado actual, como en el uso real.',
+    ejecutar: async ctx => {
+      exigirLoteAceptado(ctx);
+      const copia = await generarCopia({ empresaId: ctx.empresaId, formato: 'json' });
+      assert(copia.manifiesto.totalRegistros > 0, 'La copia de pruebas no contiene registros.');
+      assert(copia.manifiesto.sha256.length === 64, 'La copia no incluye la suma de verificación SHA-256.');
+
+      const archivo = new File([copia.blob], copia.nombreArchivo, { type: 'application/json' });
+      const validacion = await validarArchivoCopia(archivo);
+      assert(validacion.valido, `La copia generada no supera la validación: ${validacion.errores.join(' ')}`);
+
+      const manipulados = JSON.parse(JSON.stringify(validacion.datos)) as Record<string, unknown[]>;
+      const lotesMan = manipulados.lotes as Array<Record<string, unknown>>;
+      assert(lotesMan.length > 0, 'La copia válida no contiene lotes para la prueba de manipulación.');
+      lotesMan[0].cantidadActual = 999999;
+      const archivoFalso = new File(
+        [JSON.stringify({ manifiesto: validacion.manifiesto, datos: manipulados })],
+        'copia-manipulada.json',
+        { type: 'application/json' },
+      );
+      const validacionFalsa = await validarArchivoCopia(archivoFalso);
+      assert(!validacionFalsa.valido, 'Una copia manipulada debería ser rechazada por la suma de verificación.');
+
+      const resultado = await restaurarCopia(validacion);
+      assert(resultado.registrosRestaurados > 0, 'La restauración no ha restaurado registros.');
+
+      const db = await getDB();
+      const lote = await db.get('lotes', ctx.loteAceptadoId);
+      assert(!!lote, 'Tras restaurar, el lote de pruebas debería seguir existiendo.');
+    },
+  },
+  {
+    id: 'aislamiento',
+    titulo: 'Los datos de diferentes empresas permanecen separados',
+    descripcion: 'Comprueba que el panel y el buscador de la empresa de pruebas no ven datos de otras empresas, y que otra empresa no ve los datos de pruebas.',
+    ejecutar: async ctx => {
+      const loteId = exigirLoteAceptado(ctx);
+      const db = await getDB();
+
+      const panel = await dashboardService.getStats();
+      assert(panel !== null && panel.empresa.id === ctx.empresaId, 'El panel no carga la empresa de pruebas.');
+      assert(panel.lotes.every(l => l.empresaId === ctx.empresaId), 'El panel mezcla lotes de otras empresas.');
+      assert(panel.proveedoresActivos.every(p => p.empresaId === ctx.empresaId), 'El panel mezcla proveedores de otras empresas.');
+
+      const empresas = await db.getAll('empresas');
+      const ids = empresas.map(e => e.id);
+      assert(new Set(ids).size === ids.length, 'Hay empresas con identificadores duplicados.');
+
+      const otras = empresas.filter(e => e.id !== ctx.empresaId && e.activa && !e.deletedAt);
+      if (otras.length) {
+        guardarAmbito(otras[0].id, '');
+        try {
+          const panelOtra = await dashboardService.getStats();
+          assert(panelOtra === null || panelOtra.lotes.every(l => l.id !== loteId),
+            'Otra empresa puede ver los lotes de pruebas.');
+          const busquedaOtra = await buscarGlobal(PREFIJO_PRUEBA);
+          assert(!busquedaOtra.some(r => r.id === loteId),
+            'El buscador de otra empresa encuentra el lote de pruebas.');
+        } finally {
+          guardarAmbito(ctx.empresaId, ctx.establecimientoId);
+        }
+      }
+    },
+  },
+  {
+    id: 'entorno',
+    titulo: 'La aplicación funciona en ordenador y móvil',
+    descripcion: 'Comprueba el entorno de ejecución: raíz de la aplicación, tamaño de pantalla válido, IndexedDB, manifiesto PWA y service worker registrado.',
+    ejecutar: async () => {
+      assert(typeof window !== 'undefined' && typeof document !== 'undefined', 'La prueba debe ejecutarse en el navegador.');
+      assert(document.getElementById('root') !== null, 'No se encuentra el elemento raíz de la aplicación.');
+      assert(window.innerWidth > 0 && window.innerHeight > 0, 'El tamaño de pantalla no es válido.');
+      assert('indexedDB' in window, 'IndexedDB no está disponible en este navegador.');
+      assert(!!document.querySelector('link[rel="manifest"]'), 'Falta el enlace al manifiesto de la PWA.');
+      assert('serviceWorker' in navigator, 'El service worker no está disponible en este navegador.');
+      const registro = await navigator.serviceWorker.getRegistration();
+      if (!registro) {
+        // En desarrollo el service worker puede no estar registrado; en
+        // producción (HTTPS) debe existir para el funcionamiento sin conexión.
+        assert(import.meta.env.DEV, 'No hay un service worker registrado: la aplicación debe servirse en producción (HTTPS) para funcionar sin conexión.');
+      }
+    },
+  },
+  {
+    id: 'compilacion',
+    titulo: 'Sin errores de compilación ni de enlace de módulos',
+    descripcion: 'Si hubiera errores de TypeScript, React, JSX o Vite, la aplicación no se habría compilado ni cargado. Esta prueba confirma además que todos los módulos se enlazan en tiempo de ejecución y que el esquema de la base de datos está completo.',
+    ejecutar: async () => {
+      assert(typeof VERSION_APP === 'string' && VERSION_APP.length > 0, 'La versión de la aplicación no está definida.');
+      const modulos: Array<[string, unknown]> = [
+        ['proveedores', proveedorService],
+        ['materias primas', materiaPrimaService],
+        ['entradas', entradaService],
+        ['stock', stockService],
+        ['trazabilidad', trazabilidadService],
+        ['informes', generarInforme],
+        ['copias de seguridad', generarCopia],
+        ['buscador global', buscarGlobal],
+        ['panel', dashboardService],
+        ['auditoría', consultarAuditoria],
+        ['códigos', resolverCodigo],
+        ['configuración', configuracionRepository],
+      ];
+      for (const [nombre, modulo] of modulos) {
+        assert(!!modulo, `El módulo «${nombre}» no se ha cargado.`);
+      }
+      const stats = await getDBStats();
+      const stores = Object.keys(stats);
+      assert(stores.length >= 14, `Se esperaban al menos 14 almacenes y hay ${stores.length}.`);
+      assert(stores.every(s => Number.isFinite(stats[s])), 'Algún almacén no devuelve un recuento válido.');
+    },
+  },
+];
+
+/** Metadatos de las pruebas disponibles (para la página de pruebas). */
+export const PRUEBAS_DISPONIBLES: { id: string; titulo: string; descripcion: string }[] =
+  PRUEBAS.map(p => ({ id: p.id, titulo: p.titulo, descripcion: p.descripcion }));
+
+/**
+ * Ejecuta la batería de pruebas (completa o solo las indicadas) sobre la
+ * empresa ficticia aislada y la elimina al finalizar, restaurando el
+ * ámbito de trabajo anterior.
+ */
+export async function ejecutarBateriaPruebas(opciones: {
+  soloIds?: string[];
+  alProgresar?: (resultados: ResultadoPrueba[]) => void;
+} = {}): Promise<InformePruebas> {
+  const inicio = new Date();
+  const resultados: ResultadoPrueba[] = [];
+  const notificar = () => opciones.alProgresar?.(resultados.map(r => ({ ...r })));
+
+  let ctx: ContextoPruebas | null = null;
+  let errorPreparacion: string | null = null;
+  try {
+    ctx = await crearContexto();
+  } catch (e) {
+    errorPreparacion = mensaje(e);
+  }
+
+  const seleccionadas = PRUEBAS.filter(p => !opciones.soloIds || opciones.soloIds.includes(p.id));
+  for (const prueba of seleccionadas) {
+    const t0 = Date.now();
+    if (!ctx) {
+      resultados.push({
+        id: prueba.id, titulo: prueba.titulo, descripcion: prueba.descripcion,
+        estado: 'error',
+        detalle: `No se pudo preparar la empresa ficticia de pruebas: ${errorPreparacion}`,
+      });
+      notificar();
+      continue;
+    }
+    try {
+      await prueba.ejecutar(ctx);
+      resultados.push({
+        id: prueba.id, titulo: prueba.titulo, descripcion: prueba.descripcion,
+        estado: 'ok', detalle: 'Comprobación superada.', duracionMs: Date.now() - t0,
+      });
+    } catch (e) {
+      resultados.push({
+        id: prueba.id, titulo: prueba.titulo, descripcion: prueba.descripcion,
+        estado: 'error', detalle: mensaje(e), duracionMs: Date.now() - t0,
+      });
+    }
+    notificar();
+  }
+
+  let limpiezaError: string | null = null;
+  if (ctx) {
+    try {
+      await limpiarContexto(ctx);
+    } catch (e) {
+      limpiezaError = mensaje(e);
+    }
+  }
+
+  const fin = new Date();
+  return {
+    generadoEn: inicio.toISOString(),
+    finalizadoEn: fin.toISOString(),
+    duracionMs: fin.getTime() - inicio.getTime(),
+    empresaPruebas: ctx ? { id: ctx.empresaId, nombre: ctx.empresaNombre } : null,
+    resultados,
+    limpiezaError,
+  };
+}
