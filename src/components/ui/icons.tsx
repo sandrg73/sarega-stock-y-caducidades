@@ -100,6 +100,7 @@ import {
   PackageCheck,
   UtensilsCrossed,
   History as HistoryIcon,
+  ReceiptText,
 } from 'lucide-react';
 
 export {
@@ -204,4 +205,5 @@ export {
   PackageCheck,
   UtensilsCrossed,
   HistoryIcon,
+  ReceiptText,
 };

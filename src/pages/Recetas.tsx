@@ -16,6 +16,7 @@ import { useToast } from '@/components/ui/use-toast';
 import { ConfirmacionDialog, type SolicitudConfirmacion } from '@/components/ConfirmacionDialog';
 import { AyudaContextual } from '@/components/AyudaContextual';
 import { NutricionResultados, filasExportacionNutricional } from '@/components/NutricionResultados';
+import { EscandalloEconomico } from '@/components/EscandalloEconomico';
 import { AlergenoIcono } from '@/components/AlergenoIcono';
 import { exportToCSV } from '@/lib/services/csvExport';
 import { GRUPOS_ALERGENOS } from '@/lib/alergenos';
@@ -27,6 +28,9 @@ import type {
   DatosRecetaMaestra, IngredienteReceta, Receta, SubrecetaRef,
 } from '@/lib/services/recetaService';
 import { stockService } from '@/services/stockService';
+import { escandalloService } from '@/lib/services/escandalloService';
+import { calcularEscandallo, METODOS_PRECIO } from '@/lib/escandallo';
+import type { DatosPrecios, Escandallo, MetodoPrecio } from '@/lib/escandallo';
 
 const SELECT = 'h-10 w-full rounded-xl border border-input bg-background px-3 text-sm';
 const numero = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 2 });
@@ -72,6 +76,7 @@ function urlFoto(foto?: ArchivoMateriaPrima): string | undefined {
 export default function Recetas() {
   const [materias, setMaterias] = useState<MateriaPrima[]>([]);
   const [recetas, setRecetas] = useState<Receta[]>([]);
+  const [datosPrecios, setDatosPrecios] = useState<DatosPrecios | null>(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
   const [busqueda, setBusqueda] = useState('');
@@ -87,8 +92,8 @@ export default function Recetas() {
   const cargar = useCallback(async () => {
     setCargando(true); setError('');
     try {
-      const [m, r] = await Promise.all([recetaService.materias(), recetaService.listarRecetas()]);
-      setMaterias(m); setRecetas(r);
+      const [m, r, dp] = await Promise.all([recetaService.materias(), recetaService.listarRecetas(), escandalloService.datosPrecios()]);
+      setMaterias(m); setRecetas(r); setDatosPrecios(dp);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudieron cargar las recetas maestras.');
     } finally { setCargando(false); }
@@ -122,6 +127,12 @@ export default function Recetas() {
     () => seleccionada ? calcularRecetaMaestra(seleccionada, recetasPorId, materiasPorId) : null,
     [seleccionada, recetasPorId, materiasPorId],
   );
+
+  // Escandallo económico vigente (módulo 23): se deriva de los precios actuales.
+  const escandallo = useMemo<Escandallo | null>(() => {
+    if (!seleccionada || !resultado || !datosPrecios) return null;
+    return calcularEscandallo(seleccionada, resultado.resolucion, materiasPorId, datosPrecios);
+  }, [seleccionada, resultado, materiasPorId, datosPrecios]);
 
   function pedirConfirmacion(solicitud: SolicitudConfirmacion, accion: (texto: string) => Promise<void>) {
     setConfirmacion(solicitud);
@@ -430,6 +441,8 @@ export default function Recetas() {
               </p>
             </div>
 
+            {escandallo && <EscandalloEconomico escandallo={escandallo} />}
+
             <div className="grid gap-4 lg:grid-cols-2">
               <div className="space-y-2 rounded-xl border p-4">
                 <p className="text-sm font-semibold">Coste estimado (desde materias primas)</p>
@@ -536,6 +549,7 @@ export default function Recetas() {
             receta={seleccionada}
             recetasPorId={recetasPorId}
             materiasPorId={materiasPorId}
+            datosPrecios={datosPrecios}
             onCerrar={() => setElaborando(false)}
             onGuardado={async mensaje => {
               toast({ title: mensaje });
@@ -729,6 +743,18 @@ function FormularioRecetaMaestra({ receta, materias, recetas, onCerrar, onGuarda
   const [fotografia, setFotografia] = useState<ArchivoMateriaPrima | undefined>(receta?.fotografia);
   const [responsable, setResponsable] = useState('');
   const [motivo, setMotivo] = useState('');
+  // Escandallo económico (módulo 23).
+  const [metodoPrecio, setMetodoPrecio] = useState<MetodoPrecio>(receta?.economia?.metodoPrecio ?? 'ficha');
+  const [metodosPorMateria, setMetodosPorMateria] = useState<Record<string, string>>(receta?.economia?.metodosPorMateria ?? {});
+  const [manoObra, setManoObra] = useState(receta?.economia?.manoObra !== undefined ? String(receta.economia.manoObra) : '');
+  const [costeEnergetico, setCosteEnergetico] = useState(receta?.economia?.costeEnergetico !== undefined ? String(receta.economia.costeEnergetico) : '');
+  const [costeEnvases, setCosteEnvases] = useState(receta?.economia?.costeEnvases !== undefined ? String(receta.economia.costeEnvases) : '');
+  const [otrosDirectos, setOtrosDirectos] = useState(receta?.economia?.otrosDirectos !== undefined ? String(receta.economia.otrosDirectos) : '');
+  const [otrosIndirectos, setOtrosIndirectos] = useState(receta?.economia?.otrosIndirectos !== undefined ? String(receta.economia.otrosIndirectos) : '');
+  const [precioVenta, setPrecioVenta] = useState(receta?.economia?.precioVentaSinIva !== undefined ? String(receta.economia.precioVentaSinIva) : '');
+  const [ivaPorcentaje, setIvaPorcentaje] = useState(receta?.economia?.ivaPorcentaje !== undefined ? String(receta.economia.ivaPorcentaje) : '');
+  const [unidadesVendibles, setUnidadesVendibles] = useState(receta?.economia?.unidadesVendibles !== undefined ? String(receta.economia.unidadesVendibles) : '');
+  const [notasEconomicas, setNotasEconomicas] = useState(receta?.economia?.notas ?? '');
   const [ingredientes, setIngredientes] = useState<IngredienteForm[]>(
     receta?.ingredientes.length
       ? receta.ingredientes.map(i => ({
@@ -803,6 +829,21 @@ function FormularioRecetaMaestra({ receta, materias, recetas, onCerrar, onGuarda
             notas: mermaNotas.trim() || undefined,
           }
         : undefined;
+      const metodosLimpios = Object.fromEntries(
+        Object.entries(metodosPorMateria).filter(([, m]) => m && m !== metodoPrecio),
+      ) as Record<string, MetodoPrecio>;
+      const economia = [manoObra, costeEnergetico, costeEnvases, otrosDirectos, otrosIndirectos, precioVenta, ivaPorcentaje, unidadesVendibles]
+        .some(v => v.trim() !== '') || notasEconomicas.trim() || Object.keys(metodosLimpios).length > 0 || metodoPrecio !== 'ficha'
+        ? {
+            metodoPrecio,
+            metodosPorMateria: Object.keys(metodosLimpios).length ? metodosLimpios : undefined,
+            manoObra: num(manoObra), costeEnergetico: num(costeEnergetico), costeEnvases: num(costeEnvases),
+            otrosDirectos: num(otrosDirectos), otrosIndirectos: num(otrosIndirectos),
+            precioVentaSinIva: num(precioVenta), ivaPorcentaje: num(ivaPorcentaje),
+            unidadesVendibles: num(unidadesVendibles),
+            notas: notasEconomicas.trim() || undefined,
+          }
+        : undefined;
       const datos: DatosRecetaMaestra = {
         nombre: nombre.trim(),
         categoria: categoria.trim() || undefined,
@@ -829,6 +870,7 @@ function FormularioRecetaMaestra({ receta, materias, recetas, onCerrar, onGuarda
         formatoEnvasado: formatoEnvasado.trim() || undefined,
         instruccionesUtilizacion: instrucciones.trim() || undefined,
         fotografia,
+        economia,
         observaciones: observaciones.trim() || undefined,
         productoTerminadoId: receta?.productoTerminadoId,
         elaboracionId: receta?.elaboracionId,
@@ -957,6 +999,41 @@ function FormularioRecetaMaestra({ receta, materias, recetas, onCerrar, onGuarda
           <label className="space-y-1 text-sm font-medium sm:col-span-2">Observaciones<Textarea className="rounded-xl" value={observaciones} onChange={e => setObservaciones(e.target.value)} rows={2} placeholder="Observaciones de la receta…" /></label>
         </div>
 
+        <div className="space-y-3 rounded-xl border p-3">
+          <p className="text-sm font-semibold">Escandallo económico (módulo 23)</p>
+          <p className="text-xs text-muted-foreground">
+            El escandallo vigente se recalcula automáticamente con los precios actuales. Elige el método de precio de las materias primas (por lote, último precio de compra, coste medio ponderado o precio de ficha); el método usado se identifica en cada línea. Los importes de mano de obra, energía, envases y otros costes se imputan a una elaboración completa de esta receta.
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="space-y-1 text-xs font-medium">Método de precio (global)
+              <select className={SELECT} value={metodoPrecio} onChange={e => setMetodoPrecio(e.target.value as MetodoPrecio)}>
+                {METODOS_PRECIO.map(m => <option key={m.id} value={m.id}>{m.etiqueta}</option>)}
+              </select>
+            </label>
+            <label className="space-y-1 text-xs font-medium">Unidades vendibles por elaboración<Input type="number" min="0" step="any" className="rounded-xl" value={unidadesVendibles} onChange={e => setUnidadesVendibles(e.target.value)} placeholder="Si se omite: peso final ÷ peso por unidad, o raciones" /></label>
+            <label className="space-y-1 text-xs font-medium">Mano de obra (€ por elaboración)<Input type="number" min="0" step="any" className="rounded-xl" value={manoObra} onChange={e => setManoObra(e.target.value)} /></label>
+            <label className="space-y-1 text-xs font-medium">Coste energético (€ por elaboración)<Input type="number" min="0" step="any" className="rounded-xl" value={costeEnergetico} onChange={e => setCosteEnergetico(e.target.value)} /></label>
+            <label className="space-y-1 text-xs font-medium">Coste de envases (€ por elaboración)<Input type="number" min="0" step="any" className="rounded-xl" value={costeEnvases} onChange={e => setCosteEnvases(e.target.value)} /></label>
+            <label className="space-y-1 text-xs font-medium">Otros costes directos (€)<Input type="number" min="0" step="any" className="rounded-xl" value={otrosDirectos} onChange={e => setOtrosDirectos(e.target.value)} /></label>
+            <label className="space-y-1 text-xs font-medium">Otros costes indirectos (€)<Input type="number" min="0" step="any" className="rounded-xl" value={otrosIndirectos} onChange={e => setOtrosIndirectos(e.target.value)} /></label>
+            <label className="space-y-1 text-xs font-medium">Precio de venta sin IVA (€ por unidad)<Input type="number" min="0" step="any" className="rounded-xl" value={precioVenta} onChange={e => setPrecioVenta(e.target.value)} /></label>
+            <label className="space-y-1 text-xs font-medium">Tipo de IVA (%)<Input type="number" min="0" max="100" step="any" className="rounded-xl" value={ivaPorcentaje} onChange={e => setIvaPorcentaje(e.target.value)} placeholder="Ej.: 10" /></label>
+          </div>
+          <label className="block space-y-1 text-xs font-medium">Notas del escandallo<Input className="rounded-xl" value={notasEconomicas} onChange={e => setNotasEconomicas(e.target.value)} placeholder="Ej.: mano de obra estimada con cronómetro en la prueba de cocina" /></label>
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium">Método de precio por materia prima (opcional; vacío = método global)</p>
+            {materias.map(m => (
+              <div key={m.id} className="grid items-center gap-2 sm:grid-cols-[1fr_auto]">
+                <span className="text-xs text-muted-foreground">{m.nombre} ({m.unidad})</span>
+                <select className={`${SELECT} sm:w-64`} aria-label={`Método de precio de ${m.nombre}`} value={metodosPorMateria[m.id] ?? ''} onChange={e => setMetodosPorMateria(prev => ({ ...prev, [m.id]: e.target.value }))}>
+                  <option value="">Método global</option>
+                  {METODOS_PRECIO.map(mm => <option key={mm.id} value={mm.id}>{mm.etiqueta}</option>)}
+                </select>
+              </div>
+            ))}
+          </div>
+        </div>
+
         <div className="space-y-2 rounded-xl border p-3">
           <p className="flex items-center gap-2 text-sm font-semibold"><Camera className="size-4 text-primary" aria-hidden="true" />Fotografía (hasta 5 MB)</p>
           <Input type="file" accept="image/jpeg,image/png,image/webp" className="rounded-xl" onChange={e => { void adjuntarFoto(e.target.files?.[0]); e.target.value = ''; }} />
@@ -987,10 +1064,11 @@ function FormularioRecetaMaestra({ receta, materias, recetas, onCerrar, onGuarda
 
 /* ------------------------------ Elaboración desde receta ------------------------------ */
 
-function FormularioElaboracionDesdeReceta({ receta, recetasPorId, materiasPorId, onCerrar, onGuardado }: {
+function FormularioElaboracionDesdeReceta({ receta, recetasPorId, materiasPorId, datosPrecios, onCerrar, onGuardado }: {
   receta: Receta;
   recetasPorId: Map<string, Receta>;
   materiasPorId: Map<string, MateriaPrima>;
+  datosPrecios: DatosPrecios | null;
   onCerrar: () => void;
   onGuardado: (mensaje: string) => Promise<void>;
 }) {
@@ -1048,6 +1126,27 @@ function FormularioElaboracionDesdeReceta({ receta, recetasPorId, materiasPorId,
         cantidad: i.cantidad,
         estrategia: 'FEFO' as const,
       }));
+      // Escandallo histórico (módulo 23): copia inmutable de los costes del
+      // momento de elaborar, escalada a la cantidad producida. Los costes
+      // fijos de elaboración se prorratean por el factor de escalado.
+      const escandalloHistorico = datosPrecios
+        ? (() => {
+            const factor = escalada.factor;
+            const recetaEscalada: Receta = {
+              ...receta,
+              economia: receta.economia ? {
+                ...receta.economia,
+                manoObra: receta.economia.manoObra !== undefined ? receta.economia.manoObra * factor : undefined,
+                costeEnergetico: receta.economia.costeEnergetico !== undefined ? receta.economia.costeEnergetico * factor : undefined,
+                costeEnvases: receta.economia.costeEnvases !== undefined ? receta.economia.costeEnvases * factor : undefined,
+                otrosDirectos: receta.economia.otrosDirectos !== undefined ? receta.economia.otrosDirectos * factor : undefined,
+                otrosIndirectos: receta.economia.otrosIndirectos !== undefined ? receta.economia.otrosIndirectos * factor : undefined,
+                unidadesVendibles: receta.economia.unidadesVendibles !== undefined ? receta.economia.unidadesVendibles * factor : undefined,
+              } : undefined,
+            };
+            return calcularEscandallo(recetaEscalada, escalada.resolucion, materiasPorId, datosPrecios, { pesoFinal: escalada.pesoFinal });
+          })()
+        : undefined;
       await stockService.registrarElaboracionAmbito({
         establecimientoId,
         nombreProducto: receta.nombre,
@@ -1063,6 +1162,7 @@ function FormularioElaboracionDesdeReceta({ receta, recetasPorId, materiasPorId,
         recetaVersion: receta.version,
         recetaFechaRevision: receta.fechaRevision,
         recetaSnapshot: JSON.parse(JSON.stringify(receta)) as unknown,
+        escandalloSnapshot: escandalloHistorico ? JSON.parse(JSON.stringify(escandalloHistorico)) as unknown : undefined,
       });
       await onGuardado(`Elaboración registrada desde ${receta.codigo} v${receta.version}. Se han descontado las materias primas finales y creado el producto terminado.`);
     } catch (err) {

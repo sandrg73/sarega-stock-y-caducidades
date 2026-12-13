@@ -318,6 +318,8 @@ export interface Elaboracion extends BaseEntity {
   recetaFechaRevision?: string;
   /** Composición exacta aplicada (copia inmutable de la receta en esta elaboración). */
   recetaSnapshot?: unknown;
+  /** Escandallo económico histórico de esta elaboración (módulo 23): copia inmutable con precios y costes del momento de elaborar. */
+  escandalloSnapshot?: unknown;
 }
 
 export interface Documento extends BaseEntity {

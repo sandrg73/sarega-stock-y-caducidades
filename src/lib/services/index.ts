@@ -17,6 +17,7 @@ export * from './auditoriaService';
 export * from './nutricionService';
 export * from './nutricionImportService';
 export * from './recetaService';
+export * from './escandalloService';
 export * from './pruebasService';
 export * from './initializeData';
 export * from './csvExport';

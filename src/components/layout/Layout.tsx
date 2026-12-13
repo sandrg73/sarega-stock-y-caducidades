@@ -32,7 +32,8 @@ import {
   FlaskConical,
   BookOpen,
   Salad,
-  ChefHat
+  ChefHat,
+  ReceiptText
 } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -75,6 +76,7 @@ const navSecciones: NavSeccion[] = [
       { path: '/trazabilidad', label: 'Trazabilidad sanitaria', icon: <Link2 className="h-5 w-5" /> },
       { path: '/nutricion', label: 'Valoración nutricional', icon: <Salad className="h-5 w-5" /> },
       { path: '/recetas', label: 'Recetas maestras', icon: <ChefHat className="h-5 w-5" /> },
+      { path: '/recetas', label: 'Escandallos económicos', icon: <ReceiptText className="h-5 w-5" /> },
       { path: '/alergenos', label: 'Control de alérgenos', icon: <ShieldAlert className="h-5 w-5" /> },
       { path: '/alertas', label: 'Alertas', icon: <AlertTriangle className="h-5 w-5" /> },
       { path: '/documentos', label: 'Gestión documental', icon: <FolderOpen className="h-5 w-5" /> },

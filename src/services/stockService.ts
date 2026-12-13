@@ -29,6 +29,8 @@ export interface ElaboracionRequest {
   recetaVersion?: number;
   recetaFechaRevision?: string;
   recetaSnapshot?: unknown;
+  /** Escandallo económico histórico (módulo 23): se conserva tal cual, sin recalcular. */
+  escandalloSnapshot?: unknown;
 }
 
 export interface ElaboracionResult { elaboracion: Elaboracion; producto: ProductoTerminado; movimientos: Movimiento[] }
@@ -416,6 +418,7 @@ export class StockService {
         costeTotal: hayCoste ? redondear(costeTotal) : undefined, observaciones: r.observaciones?.trim() || undefined,
         recetaId: r.recetaId, recetaCodigo: r.recetaCodigo, recetaVersion: r.recetaVersion,
         recetaFechaRevision: r.recetaFechaRevision, recetaSnapshot: r.recetaSnapshot,
+        escandalloSnapshot: r.escandalloSnapshot,
         createdAt: ahora, updatedAt: ahora };
       await Promise.all([tx.objectStore('productosTerminados').add(producto), tx.objectStore('elaboraciones').add(elaboracion)]);
       return { elaboracion, producto, movimientos };

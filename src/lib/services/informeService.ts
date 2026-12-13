@@ -19,11 +19,14 @@ import { ETIQUETA_CATEGORIA } from './documentoService';
 import { estadoNutricional, etiquetaProcedencia, validarComposicion } from '@/lib/nutricion';
 import { calcularNutricionElaboracion } from './nutricionService';
 import { calcularRecetaMaestra, recetaService } from './recetaService';
+import { escandalloService } from './escandalloService';
+import { etiquetaMetodo } from '@/lib/escandallo';
+import type { Escandallo } from '@/lib/escandallo';
 
 /**
  * Informes y exportaciones (módulo 14).
  *
- * Recopila los datos de los 18 informes del ámbito actual (empresa y
+ * Recopila los datos de los 19 informes del ámbito actual (empresa y
  * establecimientos seleccionados) y los normaliza en un modelo común
  * (`InformeGenerado`) que consumen los exportadores PDF, Excel y CSV.
  * Los informes describen los registros existentes; no acreditan por sí
@@ -48,7 +51,8 @@ export type TipoInforme =
   | 'perdidas'
   | 'incidencias'
   | 'nutricion'
-  | 'recetas';
+  | 'recetas'
+  | 'escandallos';
 
 export interface FiltrosInforme {
   establecimientoId?: string;
@@ -1157,6 +1161,140 @@ async function informeRecetas(d: DatosInforme, f: FiltrosInforme): Promise<Infor
     ['Las referencias circulares están bloqueadas: ninguna receta puede contenerse a sí misma, ni directa ni indirectamente.']);
 }
 
+async function informeEscandallos(d: DatosInforme, f: FiltrosInforme): Promise<InformeGenerado> {
+  const escandallos = await escandalloService.escandallosVigentes();
+  const porReceta = new Map(escandallos.map(e => [e.recetaId, e]));
+  const recetas = await recetaService.listarRecetas();
+
+  const columnas: ColumnaInforme[] = [
+    { clave: 'codigo', titulo: 'Código', ancho: 14 },
+    { clave: 'nombre', titulo: 'Denominación', ancho: 34 },
+    { clave: 'version', titulo: 'Versión', ancho: 12, alineacion: 'right', formato: 'numero' },
+    { clave: 'metodo', titulo: 'Método de precio', ancho: 26 },
+    { clave: 'materiasPrimas', titulo: 'Materias primas (€)', ancho: 20, alineacion: 'right', formato: 'moneda' },
+    { clave: 'mermas', titulo: 'Mermas imputadas (€)', ancho: 22, alineacion: 'right', formato: 'moneda' },
+    { clave: 'manoObra', titulo: 'Mano de obra (€)', ancho: 18, alineacion: 'right', formato: 'moneda' },
+    { clave: 'energia', titulo: 'Energía (€)', ancho: 16, alineacion: 'right', formato: 'moneda' },
+    { clave: 'envases', titulo: 'Envases (€)', ancho: 16, alineacion: 'right', formato: 'moneda' },
+    { clave: 'otros', titulo: 'Otros costes (€)', ancho: 18, alineacion: 'right', formato: 'moneda' },
+    { clave: 'costeTotal', titulo: 'Coste total (€)', ancho: 18, alineacion: 'right', formato: 'moneda' },
+    { clave: 'costeKg', titulo: 'Coste/kg (€)', ancho: 16, alineacion: 'right', formato: 'moneda' },
+    { clave: 'costeUnidad', titulo: 'Coste/unidad (€)', ancho: 18, alineacion: 'right', formato: 'moneda' },
+    { clave: 'costeRacion', titulo: 'Coste/ración (€)', ancho: 18, alineacion: 'right', formato: 'moneda' },
+    { clave: 'precioSinIva', titulo: 'Precio sin IVA (€)', ancho: 18, alineacion: 'right', formato: 'moneda' },
+    { clave: 'iva', titulo: 'IVA (%)', ancho: 12, alineacion: 'right', formato: 'numero' },
+    { clave: 'precioConIva', titulo: 'Precio con IVA (€)', ancho: 18, alineacion: 'right', formato: 'moneda' },
+    { clave: 'beneficio', titulo: 'Beneficio estimado (€)', ancho: 22, alineacion: 'right', formato: 'moneda' },
+    { clave: 'margen', titulo: 'Margen s/ventas (%)', ancho: 20, alineacion: 'right', formato: 'numero' },
+    { clave: 'recargo', titulo: 'Recargo s/costes (%)', ancho: 20, alineacion: 'right', formato: 'numero' },
+    { clave: 'estado', titulo: 'Estado', ancho: 14 },
+  ];
+  const filas = recetas.map(r => {
+    const e = porReceta.get(r.id);
+    const otros = e ? (e.otrosDirectos ?? 0) + (e.otrosIndirectos ?? 0) : undefined;
+    return {
+      codigo: r.codigo || '—',
+      nombre: r.nombre,
+      version: r.version,
+      metodo: e ? etiquetaMetodo(e.metodoGlobal) : '—',
+      materiasPrimas: e?.costeMateriasPrimas !== undefined ? redondear(e.costeMateriasPrimas) : null,
+      mermas: e?.costeMermas !== undefined ? redondear(e.costeMermas) : null,
+      manoObra: e?.costeManoObra !== undefined ? redondear(e.costeManoObra) : null,
+      energia: e?.costeEnergetico !== undefined ? redondear(e.costeEnergetico) : null,
+      envases: e?.costeEnvases !== undefined ? redondear(e.costeEnvases) : null,
+      otros: otros !== undefined && (e?.otrosDirectos !== undefined || e?.otrosIndirectos !== undefined) ? redondear(otros) : null,
+      costeTotal: e?.costeTotal !== undefined ? redondear(e.costeTotal) : null,
+      costeKg: e?.costePorKg !== undefined ? redondear(e.costePorKg) : null,
+      costeUnidad: e?.costePorUnidad !== undefined ? redondear(e.costePorUnidad) : null,
+      costeRacion: e?.costePorRacion !== undefined ? redondear(e.costePorRacion) : null,
+      precioSinIva: e?.precioVentaSinIva !== undefined ? redondear(e.precioVentaSinIva) : null,
+      iva: e?.ivaPorcentaje ?? null,
+      precioConIva: e?.precioVentaConIva !== undefined ? redondear(e.precioVentaConIva) : null,
+      beneficio: e?.beneficioEstimado !== undefined ? redondear(e.beneficioEstimado) : null,
+      margen: e?.margenSobreVentas !== undefined ? redondear(e.margenSobreVentas * 100) : null,
+      recargo: e?.recargoSobreCostes !== undefined ? redondear(e.recargoSobreCostes * 100) : null,
+      estado: e ? (e.completo ? 'Completo' : 'Incompleto') : '—',
+    };
+  });
+  const secciones: SeccionInforme[] = [{
+    titulo: 'Escandallos económicos vigentes',
+    columnas,
+    filas,
+    resumen: [
+      { etiqueta: 'Recetas con escandallo', valor: String(recetas.length) },
+      { etiqueta: 'Escandallos completos', valor: String(escandallos.filter(e => e.completo).length) },
+      { etiqueta: 'Con precio de venta', valor: String(escandallos.filter(e => e.precioVentaSinIva !== undefined).length) },
+    ],
+  }];
+
+  // Detalle por materia prima final, con el método y la fuente del precio.
+  const detalleFilas: Record<string, string | number | null>[] = [];
+  for (const e of escandallos) {
+    for (const l of e.lineas) {
+      detalleFilas.push({
+        receta: `${e.codigo} · ${e.nombre}`,
+        materiaPrima: l.nombre,
+        cantidad: redondear(l.cantidad),
+        unidad: l.unidad,
+        precioUnitario: l.precioUnitario !== undefined ? redondear(l.precioUnitario) : null,
+        metodo: l.metodo ? etiquetaMetodo(l.metodo) : '—',
+        fuente: l.fuentePrecio ?? '—',
+        coste: l.coste !== undefined ? redondear(l.coste) : null,
+        ruta: l.ruta.join(' → '),
+      });
+    }
+  }
+  if (detalleFilas.length) {
+    secciones.push({
+      titulo: 'Detalle por materia prima (precio unitario y método)',
+      columnas: [
+        { clave: 'receta', titulo: 'Receta', ancho: 34 },
+        { clave: 'materiaPrima', titulo: 'Materia prima final', ancho: 32 },
+        { clave: 'cantidad', titulo: 'Cantidad', ancho: 14, alineacion: 'right', formato: 'numero' },
+        { clave: 'unidad', titulo: 'Unidad', ancho: 12 },
+        { clave: 'precioUnitario', titulo: 'Precio unitario (€)', ancho: 18, alineacion: 'right', formato: 'moneda' },
+        { clave: 'metodo', titulo: 'Método', ancho: 26 },
+        { clave: 'fuente', titulo: 'Fuente del precio', ancho: 40 },
+        { clave: 'coste', titulo: 'Coste (€)', ancho: 16, alineacion: 'right', formato: 'moneda' },
+        { clave: 'ruta', titulo: 'Ruta de subrecetas', ancho: 40 },
+      ],
+      filas: detalleFilas,
+    });
+  }
+
+  // Histórico: escandallos conservados en las elaboraciones ya realizadas.
+  const historicos = d.elaboraciones.filter(e => e.escandalloSnapshot);
+  if (historicos.length) {
+    secciones.push({
+      titulo: 'Escandallos históricos de elaboraciones (conservados)',
+      columnas: [
+        { clave: 'receta', titulo: 'Receta aplicada', ancho: 34 },
+        { clave: 'lote', titulo: 'Lote producto', ancho: 22 },
+        { clave: 'fecha', titulo: 'Fecha', ancho: 24, formato: 'fechaHora' },
+        { clave: 'responsable', titulo: 'Responsable', ancho: 26 },
+        { clave: 'costeTotal', titulo: 'Coste total histórico (€)', ancho: 26, alineacion: 'right', formato: 'moneda' },
+        { clave: 'costeUnidad', titulo: 'Coste/unidad histórico (€)', ancho: 28, alineacion: 'right', formato: 'moneda' },
+        { clave: 'metodo', titulo: 'Método aplicado', ancho: 26 },
+      ],
+      filas: historicos.map(el => {
+        const snap = el.escandalloSnapshot as Escandallo;
+        return {
+          receta: `${el.recetaCodigo ?? snap.codigo ?? ''} v${el.recetaVersion ?? snap.version ?? ''}`.trim(),
+          lote: el.numeroLoteProducto,
+          fecha: el.fecha,
+          responsable: el.responsable,
+          costeTotal: snap.costeTotal !== undefined ? redondear(snap.costeTotal) : null,
+          costeUnidad: snap.costePorUnidad !== undefined ? redondear(snap.costePorUnidad) : null,
+          metodo: snap.metodoGlobal ? etiquetaMetodo(snap.metodoGlobal) : '—',
+        };
+      }),
+    });
+  }
+
+  return baseInforme(d, 'escandallos', 'Escandallos económicos', 'Coste completo de cada receta maestra calculado con los precios actuales: materias primas (con el método de precio identificado), mermas imputadas, mano de obra, energía, envases y otros costes, con coste por kg, por unidad y por ración, precio de venta, IVA, beneficio estimado, margen sobre ventas y recargo sobre costes. Los escandallos históricos de las elaboraciones ya realizadas se conservan sin recalcular.', f, secciones,
+    ['El margen sobre ventas (beneficio ÷ ingreso sin IVA) y el recargo sobre costes (beneficio ÷ coste total) son porcentajes distintos. El IVA no forma parte del beneficio.']);
+}
+
 /** Genera el informe solicitado con los filtros indicados. */
 export async function generarInforme(tipo: TipoInforme, filtros: FiltrosInforme = {}): Promise<InformeGenerado> {
   const d = await cargarDatos();
@@ -1179,6 +1317,7 @@ export async function generarInforme(tipo: TipoInforme, filtros: FiltrosInforme 
     case 'incidencias': return informeIncidencias(d, filtros);
     case 'nutricion': return informeNutricion(d, filtros);
     case 'recetas': return await informeRecetas(d, filtros);
+    case 'escandallos': return await informeEscandallos(d, filtros);
   }
 }
 
@@ -1201,4 +1340,5 @@ export const CATALOGO_INFORMES: { tipo: TipoInforme; titulo: string; descripcion
   { tipo: 'incidencias', titulo: 'Incidencias y medidas correctoras', descripcion: 'Incidencias de proveedores, recepciones, movimientos y documentos.', grupo: 'Proveedores y calidad' },
   { tipo: 'nutricion', titulo: 'Valoración nutricional', descripcion: 'Composición por 100 g/ml con procedencia y cálculo de elaboraciones.', grupo: 'Proveedores y calidad' },
   { tipo: 'recetas', titulo: 'Recetas maestras y subrecetas', descripcion: 'Composición recursiva, rendimiento, mermas, raciones y coste de las recetas maestras.', grupo: 'Proveedores y calidad' },
+  { tipo: 'escandallos', titulo: 'Escandallos económicos', descripcion: 'Coste completo por receta con método de precio identificado, precio de venta, IVA, beneficio, margen y recargo.', grupo: 'Economía' },
 ];

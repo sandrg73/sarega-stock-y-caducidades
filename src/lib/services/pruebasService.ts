@@ -20,6 +20,9 @@ import { nutricionService, calcularNutricionReceta } from './nutricionService';
 import {
   recetaService, calcularRecetaMaestra, escalarReceta, resolverReceta, detectarCiclo,
 } from './recetaService';
+import { escandalloService } from './escandalloService';
+import { calcularEscandallo } from '@/lib/escandallo';
+import type { Escandallo } from '@/lib/escandallo';
 import { normalizarNutricion, validarComposicion, energiaDesdeMacros } from '@/lib/nutricion';
 import { VERSION_APP } from '@/lib/version';
 
@@ -456,7 +459,7 @@ const PRUEBAS: DefinicionPrueba[] = [
   {
     id: 'informes',
     titulo: 'Los informes se generan correctamente',
-    descripcion: 'Genera los 18 informes del catálogo con los datos de pruebas y comprueba que contienen filas y corresponden a la empresa ficticia.',
+    descripcion: 'Genera los 19 informes del catálogo con los datos de pruebas y comprueba que contienen filas y corresponden a la empresa ficticia.',
     ejecutar: async ctx => {
       const loteId = exigirLoteAceptado(ctx);
       // Datos de apoyo: un lote con consumo preferente superado y una merma registrada.
@@ -800,6 +803,142 @@ const PRUEBAS: DefinicionPrueba[] = [
     },
   },
   {
+    id: 'escandallos',
+    titulo: 'Escandallos económicos: métodos de precio, costes, margen y recargo',
+    descripcion: 'Comprueba el cálculo automático del escandallo (precio unitario por método identificado, coste por ingrediente y de subrecetas, mermas, mano de obra, energía, envases, otros costes, coste total, por kg/unidad/ración, precio de venta, IVA, beneficio, margen sobre ventas frente a recargo sobre costes), la actualización automática al cambiar los precios y la conservación del escandallo histórico de las elaboraciones. Todo con datos ficticios de la empresa de pruebas.',
+    ejecutar: async ctx => {
+      const db = await getDB();
+      const materiaPrueba = await db.get('materiasPrimas', ctx.materiaPrimaId);
+      assert(materiaPrueba, 'No se encuentra la materia prima de pruebas.');
+
+      // Precio de ficha ficticio de partida: 2 €/kg.
+      await db.put('materiasPrimas', { ...materiaPrueba, precioUnitario: 2, updatedAt: new Date().toISOString() });
+
+      // Receta económica de prueba: 1 kg de materia prima → 1000 g, 4 raciones,
+      // merma de preparación de 100 g, costes de elaboración y precio de venta.
+      const recetaEco = await recetaService.guardarReceta({
+        nombre: `${PREFIJO_PRUEBA} — Receta económica`,
+        categoria: 'Pruebas',
+        ingredientes: [{ materiaPrimaId: ctx.materiaPrimaId, cantidad: 1, unidad: 'kg' }],
+        subrecetas: [],
+        pesoFinal: 1000, unidadFinal: 'g', raciones: 4, pesoRacion: 250,
+        mermas: { preparacion: 100, coccion: 0, envasado: 0, otras: 0 },
+        economia: {
+          metodoPrecio: 'ficha',
+          manoObra: 1, costeEnergetico: 0.5, costeEnvases: 0.25,
+          otrosDirectos: 0.1, otrosIndirectos: 0.15,
+          precioVentaSinIva: 2, ivaPorcentaje: 10, unidadesVendibles: 2,
+        },
+      }, undefined, { responsable: RESPONSABLE, motivo: 'Alta de prueba económica' });
+
+      const recetas = await recetaService.listarRecetas();
+      const porId = new Map(recetas.map(r => [r.id, r]));
+      const materias = await recetaService.materias();
+      const materiasPorId = new Map(materias.map(m => [m.id, m]));
+      const datos = await escandalloService.datosPrecios();
+      const resolucion = resolverReceta(recetaEco, porId, materiasPorId);
+
+      // 1) Escandallo por precio de ficha: materias 2 € + 1 + 0,5 + 0,25 + 0,1 + 0,15 = 4 €.
+      const escFicha = calcularEscandallo(recetaEco, resolucion, materiasPorId, datos);
+      assert(escFicha.completo, 'El escandallo por ficha debería ser completo.');
+      assert(Math.abs((escFicha.costeMateriasPrimas ?? -1) - 2) < 1e-9, `El coste de materias primas debería ser 2 € y es ${escFicha.costeMateriasPrimas}.`);
+      assert(Math.abs((escFicha.costeTotal ?? -1) - 4) < 1e-9, `El coste total debería ser 4 € y es ${escFicha.costeTotal}.`);
+      assert(Math.abs((escFicha.costeMermas ?? -1) - 0.2) < 1e-9, `El coste imputable a mermas debería ser 0,20 € (10 % de 2 €) y es ${escFicha.costeMermas}.`);
+      assert(Math.abs((escFicha.costePorKg ?? -1) - 4) < 1e-9, `El coste por kg debería ser 4 € y es ${escFicha.costePorKg}.`);
+      assert(Math.abs((escFicha.costePorUnidad ?? -1) - 2) < 1e-9, `El coste por unidad debería ser 2 € y es ${escFicha.costePorUnidad}.`);
+      assert(Math.abs((escFicha.costePorRacion ?? -1) - 1) < 1e-9, `El coste por ración debería ser 1 € y es ${escFicha.costePorRacion}.`);
+      assert(escFicha.lineas[0]?.metodo === 'ficha', 'La línea debería identificar el método «ficha».');
+
+      // 2) Precio de venta, IVA, beneficio, margen sobre ventas y recargo sobre costes.
+      //    Ingreso sin IVA: 2 € × 2 uds. = 4 €; IVA 10 % = 0,40 €; beneficio = 0 €.
+      assert(Math.abs((escFicha.precioVentaConIva ?? -1) - 2.2) < 1e-9, `El precio con IVA debería ser 2,20 € y es ${escFicha.precioVentaConIva}.`);
+      assert(Math.abs((escFicha.importeIva ?? -1) - 0.4) < 1e-9, `El importe de IVA debería ser 0,40 € y es ${escFicha.importeIva}.`);
+      assert(Math.abs((escFicha.beneficioEstimado ?? -1) - 0) < 1e-9, `El beneficio debería ser 0 € y es ${escFicha.beneficioEstimado}.`);
+      assert(Math.abs((escFicha.margenSobreVentas ?? -1) - 0) < 1e-9, 'El margen sobre ventas debería ser 0 %.');
+      assert(Math.abs((escFicha.recargoSobreCostes ?? -1) - 0) < 1e-9, 'El recargo sobre costes debería ser 0 %.');
+
+      // 3) Métodos por lote, último precio y coste medio ponderado con datos ficticios.
+      //    Recepción aprobada real con precio de compra de 3 €/kg: crea el lote
+      //    con ese coste y alimenta los métodos «último» y «medio».
+      const entradaEco = await entradaService.create({
+        establecimientoId: ctx.establecimientoId,
+        proveedorId: ctx.proveedorId,
+        materiaPrimaId: ctx.materiaPrimaId,
+        numeroFacturaAlbaran: `${PREFIJO_PRUEBA}-ECO-FAC-001`,
+        numeroLoteFabricante: `${PREFIJO_PRUEBA}-ECO-FAB-001`,
+        loteInterno: '',
+        fechaEntrada: `${fechaRelativa(-1)}T09:00:00`,
+        fechaCaducidad: fechaRelativa(90),
+        cantidadRecibida: 10,
+        unidad: 'kg',
+        precioUnitario: 3,
+        estadoEnvase: 'ok',
+        condicionesTransporte: 'Vehículo refrigerado (prueba)',
+        resultadoControl: 'pendiente',
+        responsableRecepcion: RESPONSABLE,
+        incidencias: '',
+        medidasCorrectoras: '',
+        adjuntos: [],
+      });
+      const { lote: loteEco } = await entradaService.aceptar(entradaEco.id, RESPONSABLE);
+      assert(loteEco.costeUnitario === 3, 'El lote de prueba no conserva su coste de compra.');
+
+      const datos2 = await escandalloService.datosPrecios();
+      const escLote = calcularEscandallo(recetaEco, resolucion, materiasPorId, datos2, { metodoGlobal: 'lote' });
+      assert(escLote.lineas[0]?.metodo === 'lote', 'La línea debería identificar el método «lote».');
+      assert(Math.abs((escLote.costeMateriasPrimas ?? -1) - 3) < 1e-9, `Con el lote a 3 €/kg el coste de materias primas debería ser 3 € y es ${escLote.costeMateriasPrimas}.`);
+      assert(Math.abs((escLote.beneficioEstimado ?? 99) - -1) < 1e-9, `El beneficio con lote debería ser −1 € y es ${escLote.beneficioEstimado}.`);
+      assert(Math.abs((escLote.margenSobreVentas ?? 99) - -0.25) < 1e-9, `El margen sobre ventas debería ser −25 % y es ${escLote.margenSobreVentas}.`);
+      assert(Math.abs((escLote.recargoSobreCostes ?? 99) - -0.2) < 1e-9, `El recargo sobre costes debería ser −20 % y es ${escLote.recargoSobreCostes}.`);
+      assert(Math.abs((escLote.margenSobreVentas ?? 0) - (escLote.recargoSobreCostes ?? 0)) > 0.01, 'Margen sobre ventas y recargo sobre costes deben diferenciarse.');
+
+      const escUltimo = calcularEscandallo(recetaEco, resolucion, materiasPorId, datos2, { metodoGlobal: 'ultimo' });
+      assert(escUltimo.lineas[0]?.metodo === 'ultimo', 'La línea debería identificar el método «ultimo».');
+      assert(Math.abs((escUltimo.costeMateriasPrimas ?? -1) - 3) < 1e-9, `Con último precio 3 €/kg el coste debería ser 3 € y es ${escUltimo.costeMateriasPrimas}.`);
+
+      const escMedio = calcularEscandallo(recetaEco, resolucion, materiasPorId, datos2, { metodoGlobal: 'medio' });
+      assert(escMedio.lineas[0]?.metodo === 'medio', 'La línea debería identificar el método «medio».');
+      assert(Math.abs((escMedio.costeMateriasPrimas ?? -1) - 3) < 1e-9, `Con coste medio 3 €/kg el coste debería ser 3 € y es ${escMedio.costeMateriasPrimas}.`);
+
+      // 4) Actualización automática: al cambiar el precio de ficha, el escandallo vigente cambia.
+      const materiaActual = await db.get('materiasPrimas', ctx.materiaPrimaId);
+      assert(materiaActual, 'No se encuentra la materia prima de pruebas tras el lote económico.');
+      await db.put('materiasPrimas', { ...materiaActual, precioUnitario: 5, updatedAt: new Date().toISOString() });
+      const materias2 = await recetaService.materias();
+      const materiasPorId2 = new Map(materias2.map(m => [m.id, m]));
+      const escActualizado = calcularEscandallo(recetaEco, resolucion, materiasPorId2, datos2);
+      assert(Math.abs((escActualizado.costeMateriasPrimas ?? -1) - 5) < 1e-9, `Tras subir la ficha a 5 €/kg el escandallo vigente debería ser 5 € y es ${escActualizado.costeMateriasPrimas}.`);
+
+      // 5) Histórico inmutable: la elaboración conserva su escandallo aunque cambien los precios.
+      const snapshotHistorico = JSON.parse(JSON.stringify(escFicha)) as Escandallo;
+      const { elaboracion } = await stockService.registrarElaboracionAmbito({
+        establecimientoId: ctx.establecimientoId,
+        nombreProducto: recetaEco.nombre,
+        numeroLoteProducto: `${PREFIJO_PRUEBA}-ECO-001`,
+        unidadProducto: 'g',
+        cantidadProducida: 1000,
+        ingredientes: [{ materiaPrimaId: ctx.materiaPrimaId, cantidad: 1, estrategia: 'FEFO' }],
+        responsable: RESPONSABLE,
+        recetaId: recetaEco.id,
+        recetaCodigo: recetaEco.codigo,
+        recetaVersion: recetaEco.version,
+        recetaFechaRevision: recetaEco.fechaRevision,
+        recetaSnapshot: JSON.parse(JSON.stringify(recetaEco)) as unknown,
+        escandalloSnapshot: snapshotHistorico as unknown,
+      });
+      const guardado = elaboracion.escandalloSnapshot as Escandallo | undefined;
+      assert(guardado && Math.abs((guardado.costeTotal ?? -1) - 4) < 1e-9, 'La elaboración no conserva el coste total histórico (4 €).');
+      assert(guardado && Math.abs((guardado.costeMateriasPrimas ?? -1) - 2) < 1e-9, 'El histórico no debe cambiar al subir el precio de ficha a 5 €.');
+
+      // 6) Informe de escandallos generado con el histórico conservado.
+      const informe = await generarInforme('escandallos');
+      assert(informe.empresa.id === ctx.empresaId, 'El informe de escandallos no corresponde a la empresa de pruebas.');
+      assert(informe.secciones.length >= 1, 'El informe de escandallos no tiene secciones.');
+      const filas = informe.secciones.reduce((s, sec) => s + sec.filas.length, 0);
+      assert(filas >= 1, 'El informe de escandallos no contiene filas con los datos de pruebas.');
+    },
+  },
+  {
     id: 'entorno',
     titulo: 'La aplicación funciona en ordenador y móvil',
     descripcion: 'Comprueba el entorno de ejecución: raíz de la aplicación, tamaño de pantalla válido, IndexedDB, manifiesto PWA y service worker registrado.',
@@ -837,6 +976,7 @@ const PRUEBAS: DefinicionPrueba[] = [
         ['auditoría', consultarAuditoria],
         ['valoración nutricional', nutricionService],
         ['recetas maestras', recetaService],
+        ['escandallos económicos', escandalloService],
         ['códigos', resolverCodigo],
         ['configuración', configuracionRepository],
       ];

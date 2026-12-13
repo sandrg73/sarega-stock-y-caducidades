@@ -7,6 +7,7 @@ import { mapaDesdeDeclaraciones, combinarMapas } from './alergenoService';
 import type { MapaAlergenos } from './alergenoService';
 import { calcularNutricionReceta } from './nutricionService';
 import type { IngredienteReceta, ParametrosElaboracion, ResultadoNutricional } from './nutricionService';
+import type { ParametrosEconomicos } from '@/lib/escandallo';
 
 /**
  * Recetas maestras y subrecetas (módulo 22).
@@ -112,6 +113,8 @@ export interface Receta extends ParametrosElaboracion {
   fotografia?: ArchivoMateriaPrima;
   /** Observaciones. */
   observaciones?: string;
+  /** Parámetros del escandallo económico (módulo 23): método de precio, mano de obra, energía, envases, otros costes, precio de venta e IVA. */
+  economia?: ParametrosEconomicos;
   /** Versión actual de la receta (entero ≥ 1). */
   version: number;
   /** Fecha de revisión de la versión actual (YYYY-MM-DD). */
@@ -669,6 +672,31 @@ function validarDatosReceta(datos: DatosRecetaMaestra, recetas: Receta[], receta
   if (datos.fotografia && datos.fotografia.datos.length > 7_000_000) {
     throw new Error('La fotografía no puede superar aproximadamente 5 MB.');
   }
+  // Escandallo económico (módulo 23): importes no negativos y métodos válidos.
+  if (datos.economia) {
+    const eco = datos.economia;
+    const metodosValidos = ['lote', 'ultimo', 'medio', 'ficha'];
+    if (eco.metodoPrecio !== undefined && !metodosValidos.includes(eco.metodoPrecio)) {
+      throw new Error('El método de precio del escandallo no es válido.');
+    }
+    for (const [materiaId, metodo] of Object.entries(eco.metodosPorMateria ?? {})) {
+      if (!metodosValidos.includes(metodo)) throw new Error(`El método de precio de la materia prima ${materiaId} no es válido.`);
+    }
+    const importes: Array<[number | undefined, string]> = [
+      [eco.manoObra, 'Mano de obra'], [eco.costeEnergetico, 'Coste energético'], [eco.costeEnvases, 'Coste de envases'],
+      [eco.otrosDirectos, 'Otros costes directos'], [eco.otrosIndirectos, 'Otros costes indirectos'],
+      [eco.precioVentaSinIva, 'Precio de venta sin IVA'],
+    ];
+    for (const [valor, etiqueta] of importes) {
+      if (valor !== undefined && (!Number.isFinite(valor) || valor < 0)) throw new Error(`${etiqueta}: introduce un importe igual o mayor que cero.`);
+    }
+    if (eco.ivaPorcentaje !== undefined && (!Number.isFinite(eco.ivaPorcentaje) || eco.ivaPorcentaje < 0 || eco.ivaPorcentaje > 100)) {
+      throw new Error('El tipo de IVA debe estar entre el 0 % y el 100 %.');
+    }
+    if (eco.unidadesVendibles !== undefined && (!Number.isFinite(eco.unidadesVendibles) || eco.unidadesVendibles <= 0)) {
+      throw new Error('El número de unidades vendibles debe ser mayor que cero.');
+    }
+  }
   return {
     ...datos,
     nombre: datos.nombre.trim(),
@@ -717,6 +745,8 @@ export class RecetaService {
     const validados = validarDatosReceta(datos, recetas, id);
     // La edición rápida (Nutrición) no incluye subrecetas: se conservan las existentes.
     if (datos.subrecetas === undefined && anterior) validados.subrecetas = anterior.subrecetas ?? [];
+    // La edición rápida tampoco incluye la economía: se conserva la existente.
+    if (datos.economia === undefined && anterior) validados.economia = anterior.economia;
     const ahora = new Date().toISOString();
 
     const version = anterior ? anterior.version + 1 : 1;
