@@ -7,6 +7,8 @@ import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { LoteFicha } from '@/components/LoteFicha';
+import { ConfirmacionDialog, type SolicitudConfirmacion } from '@/components/ConfirmacionDialog';
+import { AyudaContextual } from '@/components/AyudaContextual';
 import type { ModoLote } from '@/components/LoteFicha';
 import { exportToCSV } from '@/lib/services/csvExport';
 import { ESTADO_SANITARIO_LABEL, estadoLote, loteService } from '@/lib/services/loteService';
@@ -35,6 +37,8 @@ export default function Lotes() {
   const [estado, setEstado] = useState('');
   const [orden, setOrden] = useState('vencimiento');
   const [dialogo, setDialogo] = useState<{ modo: ModoLote; lote?: Lote }>();
+  const [confirmacion, setConfirmacion] = useState<SolicitudConfirmacion | null>(null);
+  const [loteAArchivar, setLoteAArchivar] = useState<Lote | null>(null);
   const [configSemaforo, setConfigSemaforo] = useState<ConfigSemaforo>();
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -66,8 +70,16 @@ export default function Lotes() {
     .sort((a,b) => orden === 'producto' ? a.producto.localeCompare(b.producto, 'es') : orden === 'entrada' ? b.lote.fechaEntrada.localeCompare(a.lote.fechaEntrada) : a.lote.fechaCaducidad.localeCompare(b.lote.fechaCaducidad));
   const estados = [...new Set(filas.map(f => f.estado.texto))].sort((a,b) => a.localeCompare(b,'es'));
 
-  async function archivar(lote: Lote) {
-    if (!window.confirm(`¿Archivar el lote ${lote.numeroLote}? Sus movimientos se conservarán.`)) return;
+  function archivar(lote: Lote) {
+    setLoteAArchivar(lote);
+    setConfirmacion({
+      titulo: 'Archivar lote',
+      descripcion: `¿Archivar el lote ${lote.numeroLote}? Sus movimientos se conservarán.`,
+      textoConfirmar: 'Archivar',
+      destructivo: true,
+    });
+  }
+  async function ejecutarArchivar(lote: Lote) {
     try { await loteService.delete(lote.id); toast({ title: 'Lote archivado' }); await cargar(); }
     catch (e) { toast({ title: 'No se pudo archivar', description: e instanceof Error ? e.message : undefined, variant: 'destructive' }); }
   }
@@ -77,7 +89,7 @@ export default function Lotes() {
 
   return <div className="space-y-5">
     <header className="flex flex-col gap-4 rounded-2xl border bg-card p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
-      <div className="flex items-start gap-3"><span className="rounded-xl bg-primary/10 p-2.5 text-primary"><Box className="size-6" aria-hidden="true" /></span><div><h1 className="text-2xl font-bold tracking-tight">Lotes y caducidades</h1><p className="mt-1 text-sm text-muted-foreground">Existencias por lote, vencimientos y movimientos de almacén.</p></div></div>
+      <div className="flex items-start gap-3"><span className="rounded-xl bg-primary/10 p-2.5 text-primary"><Box className="size-6" aria-hidden="true" /></span><div><h1 className="flex items-center gap-1.5 text-2xl font-bold tracking-tight">Lotes y caducidades<AyudaContextual texto="Existencias por lote con semáforo de vencimiento. Solo los lotes aptos y no bloqueados cuentan como disponibles para consumo. Desde la ficha puedes registrar movimientos e imprimir la etiqueta QR." /></h1><p className="mt-1 text-sm text-muted-foreground">Existencias por lote, vencimientos y movimientos de almacén.</p></div></div>
       <div className="flex flex-wrap gap-2"><Button variant="outline" className="rounded-xl" onClick={exportar} disabled={cargando || !!error || !visibles.length}><Download className="mr-2 size-4" />Exportar CSV</Button><Button className="rounded-xl" onClick={() => setDialogo({ modo: 'alta' })} disabled={cargando || !!error}><Plus className="mr-2 size-4" />Nuevo lote</Button></div>
     </header>
     {!cargando && !error && <div className="grid grid-cols-3 gap-2 sm:gap-4">{[['Lotes registrados', filas.length], ['Aptos para consumo', filas.filter(f => f.disponible > 0).length], ['Con existencias no aptas', filas.filter(f => f.lote.cantidadActual > 0 && !f.disponible).length]].map(([label, total]) => <div key={label} className="rounded-2xl border bg-card p-3 sm:p-4"><p className="text-xs font-medium text-muted-foreground sm:text-sm">{label}</p><p className="mt-1 text-2xl font-bold tabular-nums">{total}</p></div>)}</div>}
@@ -107,5 +119,15 @@ export default function Lotes() {
         onUbicacionCreada={sede => setCatalogo(actual => actual && { ...actual, establecimientos: actual.establecimientos.map(s => s.id === sede.id && s.empresaId === sede.empresaId ? sede : s) })}
         onGuardar={mensaje => { toast({ title: mensaje }); cerrarFicha(); void cargar(); }} />}
     </Dialog>
+    <ConfirmacionDialog
+      solicitud={confirmacion}
+      onCancelar={() => { setConfirmacion(null); setLoteAArchivar(null); }}
+      onConfirmar={() => {
+        const lote = loteAArchivar;
+        setConfirmacion(null);
+        setLoteAArchivar(null);
+        if (lote) void ejecutarArchivar(lote);
+      }}
+    />
   </div>;
 }

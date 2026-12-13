@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Download, Pencil, Plus, Search, Trash2, Truck } from 'lucide-react';
 import { ProveedorFicha } from '@/components/ProveedorFicha';
+import { ConfirmacionDialog, type SolicitudConfirmacion } from '@/components/ConfirmacionDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -31,6 +32,8 @@ export default function Proveedores() {
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
   const [ficha, setFicha] = useState<Proveedor | 'nuevo' | null>(null);
+  const [confirmacion, setConfirmacion] = useState<SolicitudConfirmacion | null>(null);
+  const [proveedorAEliminar, setProveedorAEliminar] = useState<Proveedor | null>(null);
   const { toast } = useToast();
 
   const cargar = useCallback(async () => {
@@ -74,8 +77,17 @@ export default function Proveedores() {
     })), 'proveedores');
   }
 
+  function solicitarEliminar(p: Proveedor) {
+    setProveedorAEliminar(p);
+    setConfirmacion({
+      titulo: 'Eliminar proveedor',
+      descripcion: `¿Eliminar a ${razonSocial(p)} del listado de proveedores? Esta acción no se puede deshacer desde esta pantalla.`,
+      textoConfirmar: 'Eliminar',
+      destructivo: true,
+    });
+  }
+
   async function eliminar(p: Proveedor) {
-    if (!window.confirm(`¿Eliminar a ${razonSocial(p)} del listado de proveedores?`)) return;
     try {
       if (!await proveedorService.delete(p.id)) throw new Error('No se encontró el proveedor.');
       toast({ title: 'Proveedor eliminado' });
@@ -120,7 +132,7 @@ export default function Proveedores() {
                 <TableCell className="min-w-32"><div>{p.contacto || p.telefono || p.email || '—'}</div>{p.contacto && (p.telefono || p.email) && <div className="text-xs text-muted-foreground">{p.telefono || p.email}</div>}</TableCell>
                 <TableCell className="min-w-36"><span title={suministros.join(', ')}>{suministros.slice(0, 2).join(', ') || '—'}</span>{suministros.length > 2 && <span className="ml-1 text-xs text-muted-foreground">+{suministros.length - 2}</span>}</TableCell>
                 <TableCell><Badge variant="outline" className={p.activo ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-muted text-muted-foreground'}>{p.activo ? 'Activo' : 'Inactivo'}</Badge><div className="mt-1 whitespace-nowrap text-xs text-muted-foreground">{HOMOLOGACION[p.homologacion?.estado ?? 'pendiente']}</div></TableCell>
-                <TableCell><div className="flex items-center gap-1"><Button variant="ghost" size="icon" aria-label={`Editar ${razonSocial(p)}`} onClick={() => setFicha(p)}><Pencil className="size-4" /></Button><Button variant="ghost" size="icon" className="text-muted-foreground hover:text-destructive" aria-label={`Eliminar ${razonSocial(p)}`} onClick={() => { void eliminar(p); }}><Trash2 className="size-4" /></Button></div></TableCell>
+                <TableCell><div className="flex items-center gap-1"><Button variant="ghost" size="icon" aria-label={`Editar ${razonSocial(p)}`} onClick={() => setFicha(p)}><Pencil className="size-4" /></Button><Button variant="ghost" size="icon" className="text-muted-foreground hover:text-destructive" aria-label={`Eliminar ${razonSocial(p)}`} onClick={() => solicitarEliminar(p)}><Trash2 className="size-4" /></Button></div></TableCell>
               </TableRow>;
             })}</TableBody>
           </Table>}
@@ -131,6 +143,16 @@ export default function Proveedores() {
       <Dialog open={!!vista} onOpenChange={open => { if (!open) cerrarFicha(); }}>
         {vista && <ProveedorFicha key={vista === 'nuevo' ? 'nuevo' : vista.id} proveedor={vista === 'nuevo' ? null : vista} productos={productos} onCerrar={cerrarFicha} onGuardado={() => { toast({ title: vista === 'nuevo' ? 'Proveedor creado' : 'Ficha actualizada' }); cerrarFicha(); void cargar(); }} />}
       </Dialog>
+      <ConfirmacionDialog
+        solicitud={confirmacion}
+        onCancelar={() => { setConfirmacion(null); setProveedorAEliminar(null); }}
+        onConfirmar={() => {
+          const p = proveedorAEliminar;
+          setConfirmacion(null);
+          setProveedorAEliminar(null);
+          if (p) void eliminar(p);
+        }}
+      />
     </div>
   );
 }

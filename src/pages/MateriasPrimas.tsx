@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, Download, Package, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { MateriaPrimaFicha } from '@/components/MateriaPrimaFicha';
+import { ConfirmacionDialog, type SolicitudConfirmacion } from '@/components/ConfirmacionDialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Dialog } from '@/components/ui/dialog';
@@ -22,6 +23,8 @@ export default function MateriasPrimas() {
   const [materias, setMaterias] = useState<MateriaPrima[]>([]);
   const [proveedores, setProveedores] = useState<Proveedor[]>([]);
   const [ficha, setFicha] = useState<MateriaPrima | 'nueva' | null>(null);
+  const [confirmacion, setConfirmacion] = useState<SolicitudConfirmacion | null>(null);
+  const [materiaAEliminar, setMateriaAEliminar] = useState<MateriaPrima | null>(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
   const [busqueda, setBusqueda] = useState('');
@@ -72,8 +75,16 @@ export default function MateriasPrimas() {
       return [clave, typeof texto === 'string' && (/^\s*[=+@-]|^[\t\n]/.test(texto) || (clave === 'EAN' && texto)) ? `'${texto}` : texto];
     }))), 'materias_primas');
   }
-  async function eliminar(m: MateriaPrima) {
-    if (!window.confirm(`¿Quitar «${m.nombre}» del catálogo? Sus lotes históricos se conservan.`)) return;
+  function eliminar(m: MateriaPrima) {
+    setMateriaAEliminar(m);
+    setConfirmacion({
+      titulo: 'Quitar del catálogo',
+      descripcion: `¿Quitar «${m.nombre}» del catálogo? Sus lotes históricos se conservan.`,
+      textoConfirmar: 'Quitar',
+      destructivo: true,
+    });
+  }
+  async function ejecutarEliminar(m: MateriaPrima) {
     try {
       if (!await materiaPrimaService.delete(m.id)) throw new Error('No se encontró la ficha.');
       toast({ title: 'Materia prima eliminada del catálogo' });
@@ -98,5 +109,15 @@ export default function MateriasPrimas() {
     </CardContent></Card>
     {enlace.noEncontrado && <p role="status" className="rounded-xl border bg-card p-4 text-sm">La materia prima enlazada no está disponible en este catálogo.</p>}
     <Dialog open={!!vista} onOpenChange={open => { if (!open) cerrarFicha(); }}>{vista && <MateriaPrimaFicha key={vista === 'nueva' ? 'nueva' : vista.id} materia={vista === 'nueva' ? null : vista} proveedores={proveedores} onCerrar={cerrarFicha} onGuardar={() => { toast({ title: vista === 'nueva' ? 'Materia prima creada' : 'Ficha actualizada' }); cerrarFicha(); void cargar(); }} />}</Dialog>
+    <ConfirmacionDialog
+      solicitud={confirmacion}
+      onCancelar={() => { setConfirmacion(null); setMateriaAEliminar(null); }}
+      onConfirmar={() => {
+        const m = materiaAEliminar;
+        setConfirmacion(null);
+        setMateriaAEliminar(null);
+        if (m) void ejecutarEliminar(m);
+      }}
+    />
   </div>;
 }

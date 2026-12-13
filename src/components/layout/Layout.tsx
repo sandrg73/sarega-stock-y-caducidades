@@ -1,12 +1,15 @@
 'use client';
 
-import { Fragment, ReactNode, useState, useEffect } from 'react';
+import { Fragment, ReactNode, useState, useEffect, useCallback } from 'react';
 import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { Building2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { SelectorOrganizacion, type Ambito } from '@/components/SelectorOrganizacion';
 import { leerAmbito, guardarAmbito } from '@/lib/services/empresaHelper';
 import { CAMBIO_ORGANIZACION } from '@/lib/services/organizacionService';
+import { dashboardService } from '@/lib/services/dashboardService';
+import { VERSION_APP } from '@/lib/version';
+import { BuscadorGlobal } from '@/components/BuscadorGlobal';
 import {
   LayoutDashboard,
   Truck,
@@ -25,7 +28,8 @@ import {
   ScanBarcode,
   Tag,
   FolderOpen,
-  FileBarChart
+  FileBarChart,
+  BookOpen
 } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -38,24 +42,53 @@ interface NavItem {
   badge?: number;
 }
 
-const navItems: NavItem[] = [
-  { path: '/', label: 'Panel', icon: <LayoutDashboard className="h-5 w-5" /> },
-  { path: '/proveedores', label: 'Proveedores', icon: <Truck className="h-5 w-5" /> },
-  { path: '/materias-primas', label: 'Materias Primas', icon: <Package className="h-5 w-5" /> },
-  { path: '/entradas', label: 'Entradas de mercancías', icon: <ClipboardCheck className="h-5 w-5" /> },
-  { path: '/lotes', label: 'Lotes', icon: <Box className="h-5 w-5" /> },
-  { path: '/movimientos', label: 'Movimientos de almacén', icon: <ArrowRightLeft className="h-5 w-5" /> },
-  { path: '/trazabilidad', label: 'Trazabilidad sanitaria', icon: <Link2 className="h-5 w-5" /> },
-  { path: '/alergenos', label: 'Control de alérgenos', icon: <ShieldAlert className="h-5 w-5" /> },
-  { path: '/etiquetas', label: 'Etiquetas y códigos QR', icon: <Tag className="h-5 w-5" /> },
-  { path: '/documentos', label: 'Gestión documental', icon: <FolderOpen className="h-5 w-5" /> },
-  { path: '/informes', label: 'Informes y exportaciones', icon: <FileBarChart className="h-5 w-5" /> },
-  { path: '/alertas', label: 'Alertas', icon: <AlertTriangle className="h-5 w-5" /> },
-  { path: '/empresas', label: 'Empresas y establecimientos', icon: <Building2 className="h-5 w-5" /> },
-  { path: '/seguridad', label: 'Seguridad y copias de respaldo', icon: <Database className="h-5 w-5" /> },
-  { path: '/auditoria', label: 'Registro de auditoría', icon: <History className="h-5 w-5" /> },
-  { path: '/migracion', label: 'Migración', icon: <Database className="h-5 w-5" /> },
+interface NavSeccion {
+  titulo: string;
+  items: NavItem[];
+}
+
+/** Menú lateral organizado por secciones (módulo 18). */
+const navSecciones: NavSeccion[] = [
+  {
+    titulo: 'Operaciones',
+    items: [
+      { path: '/', label: 'Panel', icon: <LayoutDashboard className="h-5 w-5" /> },
+      { path: '/entradas', label: 'Entradas de mercancías', icon: <ClipboardCheck className="h-5 w-5" /> },
+      { path: '/movimientos', label: 'Movimientos de almacén', icon: <ArrowRightLeft className="h-5 w-5" /> },
+    ],
+  },
+  {
+    titulo: 'Inventario',
+    items: [
+      { path: '/lotes', label: 'Lotes', icon: <Box className="h-5 w-5" /> },
+      { path: '/materias-primas', label: 'Materias Primas', icon: <Package className="h-5 w-5" /> },
+      { path: '/proveedores', label: 'Proveedores', icon: <Truck className="h-5 w-5" /> },
+      { path: '/etiquetas', label: 'Etiquetas y códigos QR', icon: <Tag className="h-5 w-5" /> },
+    ],
+  },
+  {
+    titulo: 'Sanidad y trazabilidad',
+    items: [
+      { path: '/trazabilidad', label: 'Trazabilidad sanitaria', icon: <Link2 className="h-5 w-5" /> },
+      { path: '/alergenos', label: 'Control de alérgenos', icon: <ShieldAlert className="h-5 w-5" /> },
+      { path: '/alertas', label: 'Alertas', icon: <AlertTriangle className="h-5 w-5" /> },
+      { path: '/documentos', label: 'Gestión documental', icon: <FolderOpen className="h-5 w-5" /> },
+    ],
+  },
+  {
+    titulo: 'Administración',
+    items: [
+      { path: '/informes', label: 'Informes y exportaciones', icon: <FileBarChart className="h-5 w-5" /> },
+      { path: '/empresas', label: 'Empresas y establecimientos', icon: <Building2 className="h-5 w-5" /> },
+      { path: '/seguridad', label: 'Seguridad y copias de respaldo', icon: <Database className="h-5 w-5" /> },
+      { path: '/auditoria', label: 'Registro de auditoría', icon: <History className="h-5 w-5" /> },
+      { path: '/migracion', label: 'Migración', icon: <Database className="h-5 w-5" /> },
+      { path: '/ayuda', label: 'Manual de usuario', icon: <BookOpen className="h-5 w-5" /> },
+    ],
+  },
 ];
+
+const navItems: NavItem[] = navSecciones.flatMap(s => s.items);
 
 export function Layout({ children }: { children?: ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -65,6 +98,20 @@ export function Layout({ children }: { children?: ReactNode }) {
   const [ambito, setAmbito] = useState<Ambito>();
   const [errorAmbito, setErrorAmbito] = useState(false);
   const [lectorAbierto, setLectorAbierto] = useState(false);
+  const [alertasCount, setAlertasCount] = useState(0);
+
+  const cargarAlertas = useCallback(async () => {
+    try {
+      const datos = await dashboardService.getStats();
+      setAlertasCount(datos.alertas.length);
+    } catch {
+      setAlertasCount(0);
+    }
+  }, []);
+
+  useEffect(() => {
+    void cargarAlertas();
+  }, [cargarAlertas, location.pathname]);
   useEffect(() => {
     let revision = 0;
     function actualizar() {
@@ -135,27 +182,42 @@ export function Layout({ children }: { children?: ReactNode }) {
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto" role="navigation" aria-label="Navegación principal">
-          {navItems.map((item) => (
-            <NavLink
-              key={item.path}
-              to={item.path}
-              onClick={() => setSidebarOpen(false)}
-              className={({ isActive }) => cn(
-                'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors',
-                isActive
-                  ? 'bg-primary text-primary-foreground shadow-sm'
-                  : 'text-muted-foreground hover:bg-accent hover:text-foreground'
-              )}
-            >
-              <span className="flex-shrink-0">{item.icon}</span>
-              <span>{item.label}</span>
-              {item.badge && item.badge > 0 && (
-                <span className="ml-auto px-2 py-0.5 text-xs font-semibold bg-primary/20 text-primary rounded-full">
-                  {item.badge}
-                </span>
-              )}
-            </NavLink>
+        <nav className="flex-1 p-3 space-y-4 overflow-y-auto" role="navigation" aria-label="Navegación principal">
+          {navSecciones.map(seccion => (
+            <div key={seccion.titulo}>
+              <p className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">
+                {seccion.titulo}
+              </p>
+              <div className="space-y-1">
+                {seccion.items.map(item => {
+                  const badge = item.path === '/alertas' ? alertasCount : item.badge;
+                  return (
+                    <NavLink
+                      key={item.path}
+                      to={item.path}
+                      onClick={() => setSidebarOpen(false)}
+                      className={({ isActive }) => cn(
+                        'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors',
+                        isActive
+                          ? 'bg-primary text-primary-foreground shadow-sm'
+                          : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                      )}
+                    >
+                      <span className="flex-shrink-0">{item.icon}</span>
+                      <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                      {badge && badge > 0 && (
+                        <span
+                          className="ml-auto shrink-0 rounded-full bg-red-600 px-2 py-0.5 text-xs font-semibold text-white"
+                          aria-label={`${badge} alertas vigentes`}
+                        >
+                          {badge}
+                        </span>
+                      )}
+                    </NavLink>
+                  );
+                })}
+              </div>
+            </div>
           ))}
         </nav>
 
@@ -165,7 +227,7 @@ export function Layout({ children }: { children?: ReactNode }) {
             <ScanBarcode className="mr-2 h-5 w-5" />Escanear código
           </Button>
           <p className="text-xs text-muted-foreground text-center">
-            SAREGA STOCKS Y CADUCIDADES v1.0
+            SAREGA STOCKS Y CADUCIDADES · v{VERSION_APP}
           </p>
         </div>
       </aside>
@@ -197,7 +259,15 @@ export function Layout({ children }: { children?: ReactNode }) {
             <ScanBarcode className="h-6 w-6" />
           </button>
         </header>
+        <div className="border-b bg-card px-4 py-2.5 lg:hidden">
+          <BuscadorGlobal />
+        </div>
 
+        <div className="hidden border-b bg-card px-4 py-2.5 lg:block">
+          <div className="flex items-center justify-end">
+            <BuscadorGlobal />
+          </div>
+        </div>
         <SelectorOrganizacion ambito={errorAmbito ? undefined : ambito} cambiar={cambiarAmbito} />
         <div className="flex-1 p-4 md:p-6 lg:p-8 pb-24 lg:pb-8">
           {errorAmbito && <p role="alert" className="mb-4 text-sm text-destructive">No se pudo consultar la organización local.</p>}

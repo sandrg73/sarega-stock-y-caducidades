@@ -19,6 +19,7 @@ import MigrationPage from "@/pages/MigrationPage";
 import Seguridad from "@/pages/Seguridad";
 import Empresas from "@/pages/Empresas";
 import Auditoria from "@/pages/Auditoria";
+import Ayuda from "@/pages/Ayuda";
 import NotFound from "./pages/NotFound";
 import { PWAUpdate } from "@/components/PWAUpdate";
 
@@ -46,6 +47,7 @@ const App = () => (
             <Route path="/alertas" element={<Alertas />} />
             <Route path="/seguridad" element={<Seguridad />} />
             <Route path="/auditoria" element={<Auditoria />} />
+            <Route path="/ayuda" element={<Ayuda />} />
             <Route path="/migracion" element={<MigrationPage />} />
             <Route path="/empresas" element={<Empresas />} />
             <Route path="*" element={<NotFound />} />

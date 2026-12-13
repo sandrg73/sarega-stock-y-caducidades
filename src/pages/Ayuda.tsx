@@ -1,0 +1,324 @@
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  AlertTriangle,
+  ArrowRightLeft,
+  BookOpen,
+  Box,
+  ClipboardCheck,
+  Database,
+  FileBarChart,
+  FolderOpen,
+  History,
+  Link2,
+  Package,
+  ScanBarcode,
+  Search,
+  ShieldAlert,
+  Tag,
+  Truck,
+} from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { NOMBRE_APP, VERSION_APP } from '@/lib/version';
+
+interface SeccionAyuda {
+  id: string;
+  titulo: string;
+  icono: typeof Truck;
+  ruta?: string;
+  resumen: string;
+  pasos: string[];
+  nota?: string;
+}
+
+const SECCIONES: SeccionAyuda[] = [
+  {
+    id: 'primeros-pasos',
+    titulo: 'Primeros pasos: empresas y establecimientos',
+    icono: BookOpen,
+    ruta: '/empresas',
+    resumen: 'SAREGA trabaja por empresa y establecimiento. Antes de registrar inventario, crea tu empresa y al menos un establecimiento.',
+    pasos: [
+      'Abre «Empresas y establecimientos» y crea tu empresa (razón social y CIF/NIF).',
+      'Añade uno o más establecimientos (cocina, almacén, obrador…).',
+      'En la barra superior, selecciona la empresa y el establecimiento con los que vas a trabajar; o «Todos los establecimientos» para consultar el inventario completo.',
+      'Todo lo que registres (proveedores, lotes, entradas…) queda asociado a la empresa seleccionada.',
+    ],
+    nota: 'Si vienes de la versión anterior, abre «Migración» para importar tus datos existentes sin perderlos.',
+  },
+  {
+    id: 'proveedores',
+    titulo: 'Proveedores',
+    icono: Truck,
+    ruta: '/proveedores',
+    resumen: 'Fichas completas de cada proveedor: datos fiscales, registro sanitario, homologación, incidencias y productos que suministra.',
+    pasos: [
+      'Pulsa «Nuevo proveedor» y completa razón social, CIF/NIF y registro sanitario si lo tiene.',
+      'Marca los productos que suministra y su estado de homologación (pendiente, homologado o no homologado).',
+      'Registra incidencias con fecha, descripción y medida correctiva; ciérralas cuando se resuelvan.',
+      'Usa el buscador y el filtro de estado para localizar proveedores rápidamente.',
+    ],
+  },
+  {
+    id: 'materias-primas',
+    titulo: 'Materias primas (catálogo)',
+    icono: Package,
+    ruta: '/materias-primas',
+    resumen: 'Catálogo de productos con unidad de medida, stock mínimo/máximo, precio, conservación, vida útil y alérgenos.',
+    pasos: [
+      'Crea cada materia prima con su denominación, categoría y unidad (kg, litros, unidades…).',
+      'Define el stock mínimo para recibir avisos cuando baje de ese nivel.',
+      'Indica el tipo de fecha (caducidad o consumo preferente) y la vida útil en días: se usará para calcular vencimientos.',
+      'Declara alérgenos y trazas solo cuando dispongas de información documental; la ausencia de datos nunca se interpreta como «sin alérgenos».',
+    ],
+  },
+  {
+    id: 'entradas',
+    titulo: 'Entradas de mercancías',
+    icono: ClipboardCheck,
+    ruta: '/entradas',
+    resumen: 'Control de recepción: cada entrada queda pendiente hasta que se acepta, rechaza o bloquea. Solo las aceptadas entran en el inventario.',
+    pasos: [
+      'Pulsa «Nueva entrada» e indica establecimiento, proveedor, producto, factura/albarán y lote del fabricante.',
+      'Completa fecha de entrada, fecha de caducidad o consumo preferente, cantidad y unidad.',
+      'Registra temperatura, estado del envase, condiciones del transporte y responsable de recepción.',
+      'Al aceptar una entrada pendiente, el lote se incorpora automáticamente al stock disponible. Las rechazadas o bloqueadas nunca suman existencias.',
+    ],
+    nota: 'Aceptar, rechazar o bloquear pide siempre el responsable o el motivo, y queda registrado en la auditoría.',
+  },
+  {
+    id: 'lotes',
+    titulo: 'Lotes y caducidades',
+    icono: Box,
+    ruta: '/lotes',
+    resumen: 'Existencias por lote con semáforo de vencimiento, ubicación visible y movimientos de almacén.',
+    pasos: [
+      'Consulta los lotes ordenados por vencimiento; el semáforo indica días restantes hasta la fecha límite.',
+      'Abre la ficha de un lote para ver su historial completo de movimientos.',
+      'Registra movimientos (consumo, merma, ajuste, devolución, transferencia) desde la ficha del lote: nunca se permite consumir por encima de lo disponible ni dejar el stock negativo.',
+      'Los lotes bloqueados o retirados no cuentan como disponibles ni consumibles.',
+      'Imprime la etiqueta con código QR desde el botón de etiqueta de cada lote.',
+    ],
+  },
+  {
+    id: 'movimientos',
+    titulo: 'Movimientos de almacén',
+    icono: ArrowRightLeft,
+    ruta: '/movimientos',
+    resumen: 'Historial completo de entradas y salidas de stock, con cantidad anterior y posterior, motivo y responsable.',
+    pasos: [
+      'Filtra por tipo de movimiento, lote, producto o fechas.',
+      'Cada movimiento conserva el antes/después para poder reconstruir el inventario en cualquier momento.',
+    ],
+  },
+  {
+    id: 'trazabilidad',
+    titulo: 'Trazabilidad sanitaria',
+    icono: Link2,
+    ruta: '/trazabilidad',
+    resumen: 'Cadena completa proveedor → entrada → lote → movimiento → producto terminado, lista para inspecciones.',
+    pasos: [
+      'Busca por lote, producto o proveedor para ver toda la cadena hacia adelante y hacia atrás.',
+      'Exporta el informe de trazabilidad cuando lo necesites para una auditoría o inspección.',
+    ],
+  },
+  {
+    id: 'alergenos',
+    titulo: 'Control de alérgenos',
+    icono: ShieldAlert,
+    ruta: '/alergenos',
+    resumen: 'Declaración de alérgenos y trazas por materia prima y producto terminado, siempre con fuente documental.',
+    pasos: [
+      'Declara cada alérgeno como presente, posible traza o ausencia documentada.',
+      'La ausencia solo puede marcarse con una fuente documental (ficha técnica, declaración del proveedor…).',
+      'Si no hay información, el producto aparece como «sin declarar»: nunca se afirma que está libre de alérgenos sin evidencia.',
+    ],
+  },
+  {
+    id: 'etiquetas',
+    titulo: 'Etiquetas y códigos QR',
+    icono: Tag,
+    ruta: '/etiquetas',
+    resumen: 'Genera e imprime etiquetas con código QR único por lote o producto terminado.',
+    pasos: [
+      'Selecciona los lotes o productos terminados a etiquetar.',
+      'Imprime las etiquetas y colócalas en el envase o la ubicación del lote.',
+      'Al escanear el QR con la cámara o un escáner USB se abre directamente la ficha correspondiente.',
+    ],
+  },
+  {
+    id: 'documentos',
+    titulo: 'Gestión documental',
+    icono: FolderOpen,
+    ruta: '/documentos',
+    resumen: 'Archivo de documentos (facturas, certificados, fichas técnicas…) vinculado a proveedores, materias primas y lotes.',
+    pasos: [
+      'Sube documentos indicando tipo, número y fecha; se guardan en el propio navegador.',
+      'Vincula cada documento a los registros relacionados para encontrarlo desde su ficha.',
+    ],
+  },
+  {
+    id: 'informes',
+    titulo: 'Informes y exportaciones',
+    icono: FileBarChart,
+    ruta: '/informes',
+    resumen: 'Informes de inventario, caducidades, trazabilidad y alérgenos, con exportación a CSV, Excel y PDF.',
+    pasos: [
+      'Elige el informe y el ámbito (empresa/establecimiento) y genera la vista previa.',
+      'Descarga el resultado en el formato que necesites.',
+      'Los informes describen los datos registrados; no certifican por sí solos el cumplimiento legal.',
+    ],
+  },
+  {
+    id: 'alertas',
+    titulo: 'Alertas',
+    icono: AlertTriangle,
+    ruta: '/alertas',
+    resumen: 'Avisos de caducidad próxima, stock mínimo, consumo preferente superado y otras condiciones configurables.',
+    pasos: [
+      'Configura los umbrales de aviso por empresa (días hasta caducidad, stock mínimo…).',
+      'Las alertas vigentes se muestran también en el panel de control y en el menú lateral.',
+    ],
+  },
+  {
+    id: 'escanear',
+    titulo: 'Escanear códigos',
+    icono: ScanBarcode,
+    resumen: 'Lee códigos QR de etiquetas con la cámara, con escáner USB/Bluetooth o mediante búsqueda manual.',
+    pasos: [
+      'Pulsa «Escanear código» en el menú lateral (o el icono de la barra superior en móvil).',
+      'Con la cámara: concede el permiso y apunta al QR de la etiqueta.',
+      'Con escáner USB: escanea en cualquier pantalla; la ficha se abre automáticamente.',
+      'Manual: escribe el código interno (SG-LT-…), el EAN o el número de lote.',
+    ],
+    nota: 'La cámara requiere conexión segura (HTTPS). El escáner USB funciona como teclado y no necesita permisos.',
+  },
+  {
+    id: 'buscador',
+    titulo: 'Buscador rápido (Ctrl+K)',
+    icono: Search,
+    resumen: 'Localiza cualquier proveedor, materia prima, lote o entrada sin navegar por los menús.',
+    pasos: [
+      'Pulsa Ctrl+K (o ⌘K en Mac) o el campo «Buscar…» de la barra superior.',
+      'Escribe al menos 2 caracteres: nombre, código, CIF/NIF, EAN o número de lote.',
+      'Si escribes un código completo, se abre directamente su ficha.',
+    ],
+  },
+  {
+    id: 'seguridad',
+    titulo: 'Seguridad y copias de respaldo',
+    icono: Database,
+    ruta: '/seguridad',
+    resumen: 'Copia de seguridad completa de los datos locales y restauración controlada.',
+    pasos: [
+      'Genera una copia de seguridad periódicamente y guárdala en un lugar seguro.',
+      'Para restaurar, selecciona el archivo y escribe RESTAURAR para confirmar.',
+      'La exportación/importación es manual: no hay sincronización automática entre dispositivos.',
+    ],
+    nota: 'Los datos se guardan en este navegador (IndexedDB). Si borras los datos del sitio, se pierden: haz copias con regularidad.',
+  },
+  {
+    id: 'auditoria',
+    titulo: 'Registro de auditoría',
+    icono: History,
+    ruta: '/auditoria',
+    resumen: 'Historial local de altas, modificaciones, bajas, cambios de stock, fechas, lotes, restauraciones, incidencias y retiradas.',
+    pasos: [
+      'Filtra por empresa, entidad, acción, responsable y rango de fechas.',
+      'Cada registro muestra el valor anterior y el nuevo, el motivo y el responsable declarado.',
+      'Los registros no se pueden eliminar individualmente.',
+    ],
+    nota: 'Este registro local no es un sistema de auditoría inalterable ni una autenticación segura multiusuario.',
+  },
+];
+
+const normalizar = (s: string) => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+
+export default function Ayuda() {
+  const [busqueda, setBusqueda] = useState('');
+
+  const visibles = useMemo(() => {
+    const termino = normalizar(busqueda.trim());
+    if (!termino) return SECCIONES;
+    return SECCIONES.filter(s =>
+      normalizar(`${s.titulo} ${s.resumen} ${s.pasos.join(' ')} ${s.nota ?? ''}`).includes(termino),
+    );
+  }, [busqueda]);
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-5">
+      <header className="flex items-start gap-4 rounded-2xl border bg-card p-5 sm:p-7">
+        <div className="rounded-2xl bg-primary/10 p-3 text-primary">
+          <BookOpen className="size-6" aria-hidden="true" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <h1 className="text-2xl font-bold tracking-tight">Manual de usuario</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Guía integrada de {NOMBRE_APP}. Busca un tema o desplázate por las secciones.
+          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Badge variant="outline" className="rounded-full">Versión {VERSION_APP}</Badge>
+            <span className="text-xs text-muted-foreground">Aplicación instalable (PWA): funciona sin conexión una vez instalada.</span>
+          </div>
+        </div>
+      </header>
+
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+        <Input
+          className="h-11 rounded-xl pl-9"
+          aria-label="Buscar en el manual"
+          placeholder="Buscar en el manual… (p. ej. «caducidad», «respaldo», «escanear»)"
+          value={busqueda}
+          onChange={e => setBusqueda(e.target.value)}
+        />
+      </div>
+
+      {visibles.length === 0 ? (
+        <p role="status" className="rounded-2xl border bg-card p-6 text-sm text-muted-foreground">
+          No se han encontrado secciones para «{busqueda.trim()}». Prueba con otra palabra.
+        </p>
+      ) : (
+        <div className="space-y-4">
+          {visibles.map(s => {
+            const Icono = s.icono;
+            return (
+              <Card key={s.id} id={s.id} className="scroll-mt-24 rounded-2xl">
+                <CardHeader className="pb-2">
+                  <CardTitle className="flex flex-wrap items-center gap-2 text-lg">
+                    <span className="rounded-xl bg-primary/10 p-2 text-primary"><Icono className="size-5" aria-hidden="true" /></span>
+                    <span className="min-w-0 flex-1">{s.titulo}</span>
+                    {s.ruta && (
+                      <Button asChild variant="outline" size="sm" className="rounded-xl">
+                        <Link to={s.ruta}>Abrir sección</Link>
+                      </Button>
+                    )}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <p className="text-sm text-muted-foreground">{s.resumen}</p>
+                  <ol className="list-decimal space-y-1.5 pl-5 text-sm">
+                    {s.pasos.map((paso, i) => <li key={i}>{paso}</li>)}
+                  </ol>
+                  {s.nota && (
+                    <p className="flex gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+                      <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                      <span>{s.nota}</span>
+                    </p>
+                  )}
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      <p className="text-xs text-muted-foreground">
+        {NOMBRE_APP} · Versión {VERSION_APP}. Los datos se almacenan localmente en este navegador; haz copias de respaldo periódicas desde «Seguridad y copias de respaldo».
+      </p>
+    </div>
+  );
+}

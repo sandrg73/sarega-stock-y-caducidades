@@ -9,6 +9,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/use-toast';
+import { ConfirmacionDialog, type SolicitudConfirmacion } from '@/components/ConfirmacionDialog';
+import { AyudaContextual } from '@/components/AyudaContextual';
 import { entradaService } from '@/lib/services/entradaService';
 import { proveedorService } from '@/lib/services/proveedorService';
 import { materiaPrimaService } from '@/lib/services/materiaPrimaService';
@@ -48,6 +50,8 @@ export default function Entradas() {
   const [error, setError] = useState('');
   const [abierta, setAbierta] = useState<'nuevo' | 'editar' | null>(null);
   const [entradaEdicion, setEntradaEdicion] = useState<Entrada | null>(null);
+  const [confirmacion, setConfirmacion] = useState<SolicitudConfirmacion | null>(null);
+  const [accionPendiente, setAccionPendiente] = useState<{ tipo: 'aceptar' | 'rechazar' | 'bloquear' | 'eliminar'; entrada: Entrada } | null>(null);
   const { toast } = useToast();
 
   const cargar = useCallback(async () => {
@@ -87,50 +91,81 @@ export default function Entradas() {
 
   const pendientes = visibles.filter(e => e.resultadoControl === 'pendiente');
 
-  async function aceptar(e: Entrada) {
-    const responsable = window.confirm(`¿Aceptar la entrada ${e.loteInterno}?\nIndica el nombre del responsable de la aceptación.`) ? prompt('Responsable de la aceptación:', e.responsableRecepcion) : null;
-    if (!responsable?.trim()) return;
-    try {
-      await entradaService.aceptar(e.id, responsable.trim());
-      toast({ title: 'Entrada aceptada', description: 'El lote se ha añadido al inventario disponible.' });
-      await cargar();
-    } catch (err) {
-      toast({ title: 'No se pudo aceptar', description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
-    }
+  function aceptar(e: Entrada) {
+    setAccionPendiente({ tipo: 'aceptar', entrada: e });
+    setConfirmacion({
+      titulo: 'Aceptar entrada',
+      descripcion: `¿Aceptar la entrada ${e.loteInterno}? El lote se añadirá al inventario disponible.`,
+      etiquetaCampo: 'Responsable de la aceptación',
+      valorInicial: e.responsableRecepcion,
+      textoConfirmar: 'Aceptar entrada',
+      obligatorio: true,
+    });
   }
 
-  async function rechazar(e: Entrada) {
-    const motivo = prompt(`Motivo del rechazo para ${e.loteInterno}:`);
-    if (!motivo?.trim()) return;
-    try {
-      await entradaService.rechazar(e.id, motivo.trim(), e.responsableRecepcion);
-      toast({ title: 'Entrada rechazada', description: 'La mercancía no se ha incorporado al stock.' });
-      await cargar();
-    } catch (err) {
-      toast({ title: 'No se pudo rechazar', description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
-    }
+  function rechazar(e: Entrada) {
+    setAccionPendiente({ tipo: 'rechazar', entrada: e });
+    setConfirmacion({
+      titulo: 'Rechazar entrada',
+      descripcion: `La mercancía de la entrada ${e.loteInterno} no se incorporará al stock.`,
+      etiquetaCampo: 'Motivo del rechazo',
+      textoConfirmar: 'Rechazar entrada',
+      destructivo: true,
+      obligatorio: true,
+    });
   }
 
-  async function bloquear(e: Entrada) {
-    const motivo = prompt(`Motivo del bloqueo para ${e.loteInterno}:`);
-    if (!motivo?.trim()) return;
-    try {
-      await entradaService.bloquear(e.id, motivo.trim(), e.responsableRecepcion);
-      toast({ title: 'Entrada bloqueada', description: 'La mercancía queda en cuarentena, sin entrar al stock disponible.' });
-      await cargar();
-    } catch (err) {
-      toast({ title: 'No se pudo bloquear', description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
-    }
+  function bloquear(e: Entrada) {
+    setAccionPendiente({ tipo: 'bloquear', entrada: e });
+    setConfirmacion({
+      titulo: 'Bloquear entrada',
+      descripcion: `La mercancía de la entrada ${e.loteInterno} quedará en cuarentena, sin entrar al stock disponible.`,
+      etiquetaCampo: 'Motivo del bloqueo',
+      textoConfirmar: 'Bloquear entrada',
+      destructivo: true,
+      obligatorio: true,
+    });
   }
 
-  async function eliminar(e: Entrada) {
-    if (!window.confirm(`¿Eliminar la entrada ${e.loteInterno}?`)) return;
+  function eliminar(e: Entrada) {
+    setAccionPendiente({ tipo: 'eliminar', entrada: e });
+    setConfirmacion({
+      titulo: 'Eliminar entrada',
+      descripcion: `¿Eliminar la entrada ${e.loteInterno}?`,
+      textoConfirmar: 'Eliminar',
+      destructivo: true,
+    });
+  }
+
+  async function ejecutarAccion(texto: string) {
+    const accion = accionPendiente;
+    setConfirmacion(null);
+    setAccionPendiente(null);
+    if (!accion) return;
+    const e = accion.entrada;
     try {
-      if (!await entradaService.eliminar(e.id)) throw new Error('No se encontró la entrada.');
-      toast({ title: 'Entrada eliminada' });
+      if (accion.tipo === 'aceptar') {
+        await entradaService.aceptar(e.id, texto);
+        toast({ title: 'Entrada aceptada', description: 'El lote se ha añadido al inventario disponible.' });
+      } else if (accion.tipo === 'rechazar') {
+        await entradaService.rechazar(e.id, texto, e.responsableRecepcion);
+        toast({ title: 'Entrada rechazada', description: 'La mercancía no se ha incorporado al stock.' });
+      } else if (accion.tipo === 'bloquear') {
+        await entradaService.bloquear(e.id, texto, e.responsableRecepcion);
+        toast({ title: 'Entrada bloqueada', description: 'La mercancía queda en cuarentena, sin entrar al stock disponible.' });
+      } else {
+        if (!await entradaService.eliminar(e.id)) throw new Error('No se encontró la entrada.');
+        toast({ title: 'Entrada eliminada' });
+      }
       await cargar();
     } catch (err) {
-      toast({ title: 'No se pudo eliminar', description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
+      const titulos: Record<typeof accion.tipo, string> = {
+        aceptar: 'No se pudo aceptar',
+        rechazar: 'No se pudo rechazar',
+        bloquear: 'No se pudo bloquear',
+        eliminar: 'No se pudo eliminar',
+      };
+      toast({ title: titulos[accion.tipo], description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
     }
   }
 
@@ -279,7 +314,7 @@ export default function Entradas() {
         <div className="flex items-start gap-3">
           <span className="rounded-xl bg-primary/10 p-2.5 text-primary"><Truck className="size-6" aria-hidden="true" /></span>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Entradas de mercancías</h1>
+            <h1 className="flex items-center gap-1.5 text-2xl font-bold tracking-tight">Entradas de mercancías<AyudaContextual texto="Cada entrada queda pendiente de control. Al aceptarla, el lote se incorpora automáticamente al inventario disponible; las rechazadas o bloqueadas nunca suman existencias." /></h1>
             <p className="mt-1 text-sm text-muted-foreground">Recepción y control de materias primas. Actualiza el inventario al aceptar.</p>
           </div>
         </div>
@@ -573,6 +608,12 @@ export default function Entradas() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <ConfirmacionDialog
+        solicitud={confirmacion}
+        onCancelar={() => { setConfirmacion(null); setAccionPendiente(null); }}
+        onConfirmar={texto => { void ejecutarAccion(texto); }}
+      />
     </div>
   );
 }

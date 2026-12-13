@@ -4,6 +4,7 @@ import { Activity, AlertTriangle, ArrowDownToLine, ArrowRight, ArrowUpRight, Box
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { PanelGraficos } from '@/components/PanelGraficos';
+import { AyudaContextual } from '@/components/AyudaContextual';
 import { dashboardService, tieneCoste, type PanelDatos } from '@/lib/services/dashboardService';
 import { estadoLote } from '@/lib/services/loteService';
 import { conUbicacionVisible } from '@/lib/ubicacionLote';
@@ -68,7 +69,7 @@ export default function Dashboard() {
   const abierta = tarjetas.find(t => t.id === detalle);
   return <div className="space-y-6">
     <header className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border bg-card p-5 sm:p-7">
-      <div className="flex items-start gap-4"><span className="rounded-2xl bg-primary/10 p-3 text-primary"><Activity className="size-6" aria-hidden="true" /></span><div><p className="text-xs font-semibold uppercase tracking-widest text-primary">SAREGA · Inventario</p><h1 className="mt-1 text-2xl font-bold tracking-tight sm:text-3xl">Panel de control</h1><p className="mt-1 text-sm text-muted-foreground">{datos?.empresa?.nombre ?? 'Resumen de stock y caducidades'}</p></div></div>
+      <div className="flex items-start gap-4"><span className="rounded-2xl bg-primary/10 p-3 text-primary"><Activity className="size-6" aria-hidden="true" /></span><div><p className="text-xs font-semibold uppercase tracking-widest text-primary">SAREGA · Inventario</p><h1 className="mt-1 flex items-center gap-1.5 text-2xl font-bold tracking-tight sm:text-3xl">Panel de control<AyudaContextual texto="Resumen del inventario del ámbito seleccionado: proveedores, lotes disponibles, caducidades próximas, stock mínimo, valor y últimas entradas y salidas. Pulsa cualquier tarjeta para ver el detalle." /></h1><p className="mt-1 text-sm text-muted-foreground">{datos?.empresa?.nombre ?? 'Resumen de stock y caducidades'}</p></div></div>
       <Button className="rounded-xl" variant="outline" disabled={cargando} onClick={() => void cargar()}><RefreshCw className="mr-2 size-4" />Actualizar</Button>
     </header>
     {cargando ? <p role="status" className="rounded-2xl border bg-card p-5 text-sm">Cargando indicadores…</p> : error ? <p role="alert" className="rounded-2xl border bg-card p-5 text-sm text-destructive">{error}</p> : !datos ? <section className="space-y-3 rounded-2xl border bg-card p-5"><h2 className="font-semibold">No hay una empresa configurada</h2><p className="text-sm text-muted-foreground">Crea tu primera empresa y su establecimiento para empezar. Si tienes registros de la versión anterior, abre Migración.</p><div className="flex flex-wrap gap-2"><Button asChild className="rounded-xl"><Link to="/empresas">Gestionar empresas</Link></Button><Button asChild variant="outline" className="rounded-xl"><Link to="/migracion">Abrir migración</Link></Button></div></section> : <>
