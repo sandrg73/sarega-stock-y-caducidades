@@ -290,6 +290,14 @@ export interface ProductoTerminado extends BaseEntity {
   elaboracionId?: string; // elaboración que lo generó
   cliente?: string; // destino habitual / último cliente conocido
   declaracionesAlergenos?: DeclaracionAlergeno[]; // alérgenos heredados de la elaboración (ingrediente/trazas/contaminación cruzada)
+  /** Condiciones de conservación del lote (de la orden de elaboración o de la receta). */
+  condicionesConservacion?: string;
+  /** Tipo de fecha del lote: caducidad o consumo preferente. */
+  tipoFecha?: 'caducidad' | 'consumo_preferente';
+  /** Justificación documentada de la fecha asignada (módulo 25). */
+  justificacionVidaUtil?: string;
+  /** Fuente/criterio documentado de la vida útil. */
+  fuenteVidaUtil?: string;
   estado: 'disponible' | 'vendido' | 'retirado';
   observaciones?: string;
 }
@@ -335,6 +343,24 @@ export interface Elaboracion extends BaseEntity {
    * técnica de una materia prima.
    */
   alergenosSnapshot?: unknown;
+  /**
+   * Foto histórica nutricional de esta elaboración (módulo 25): composición
+   * calculada con las cantidades REALES consumidas y el peso real producido.
+   * Copia inmutable: nunca se recalcula cuando cambian las fichas técnicas.
+   */
+  nutricionSnapshot?: unknown;
+  /** Orden de elaboración (módulo 25) que originó esta elaboración, si procede. */
+  ordenElaboracionId?: string;
+  /** Código de la orden de elaboración (ORD-…) en el momento de elaborar. */
+  ordenCodigo?: string;
+  /** Condiciones de conservación aplicadas a este lote (de la orden o de la receta). */
+  condicionesConservacion?: string;
+  /** Tipo de fecha del producto terminado: caducidad o consumo preferente. */
+  tipoFechaProducto?: 'caducidad' | 'consumo_preferente';
+  /** Justificación documentada de la fecha de caducidad/consumo preferente (módulo 25). */
+  justificacionVidaUtil?: string;
+  /** Fuente/criterio documentado de la vida útil (estudio, ficha, criterio interno…). */
+  fuenteVidaUtil?: string;
 }
 
 export interface Documento extends BaseEntity {

@@ -762,6 +762,19 @@ function FormularioRecetaMaestra({ receta, materias, recetas, onCerrar, onGuarda
   const [formatoEnvasado, setFormatoEnvasado] = useState(receta?.formatoEnvasado ?? '');
   const [instrucciones, setInstrucciones] = useState(receta?.instruccionesUtilizacion ?? '');
   const [observaciones, setObservaciones] = useState(receta?.observaciones ?? '');
+  // Ficha técnica manual (módulo 26).
+  const [ftDenominacionLegal, setFtDenominacionLegal] = useState(receta?.fichaTecnicaManual?.denominacionLegal ?? '');
+  const [ftDescripcion, setFtDescripcion] = useState(receta?.fichaTecnicaManual?.descripcion ?? '');
+  const [ftIngredientesCompuestos, setFtIngredientesCompuestos] = useState(receta?.fichaTecnicaManual?.ingredientesCompuestos ?? '');
+  const [ftOrganolepticas, setFtOrganolepticas] = useState(receta?.fichaTecnicaManual?.caracteristicasOrganolepticas ?? '');
+  const [ftFisicoquimicas, setFtFisicoquimicas] = useState(receta?.fichaTecnicaManual?.caracteristicasFisicoquimicas ?? '');
+  const [ftMicrobiologicos, setFtMicrobiologicos] = useState(receta?.fichaTecnicaManual?.criteriosMicrobiologicos ?? '');
+  const [ftFuenteMicrobiologica, setFtFuenteMicrobiologica] = useState(receta?.fichaTecnicaManual?.fuenteMicrobiologica ?? '');
+  const [ftTransporte, setFtTransporte] = useState(receta?.fichaTecnicaManual?.condicionesTransporte ?? '');
+  const [ftPoblacion, setFtPoblacion] = useState(receta?.fichaTecnicaManual?.poblacionDestinataria ?? '');
+  const [ftResponsableTecnico, setFtResponsableTecnico] = useState(receta?.fichaTecnicaManual?.responsableTecnico ?? '');
+  const [ftFirma, setFtFirma] = useState(receta?.fichaTecnicaManual?.firmaResponsableTecnico ?? '');
+  const [ftFechaRevision, setFtFechaRevision] = useState(receta?.fichaTecnicaManual?.fechaRevisionFicha ?? '');
   const [fotografia, setFotografia] = useState<ArchivoMateriaPrima | undefined>(receta?.fotografia);
   const [responsable, setResponsable] = useState('');
   const [motivo, setMotivo] = useState('');
@@ -893,6 +906,22 @@ function FormularioRecetaMaestra({ receta, materias, recetas, onCerrar, onGuarda
         instruccionesUtilizacion: instrucciones.trim() || undefined,
         fotografia,
         economia,
+        fichaTecnicaManual: [ftDenominacionLegal, ftDescripcion, ftIngredientesCompuestos, ftOrganolepticas, ftFisicoquimicas, ftMicrobiologicos, ftFuenteMicrobiologica, ftTransporte, ftPoblacion, ftResponsableTecnico, ftFirma, ftFechaRevision].some(v => v.trim())
+          ? {
+              denominacionLegal: ftDenominacionLegal.trim() || undefined,
+              descripcion: ftDescripcion.trim() || undefined,
+              ingredientesCompuestos: ftIngredientesCompuestos.trim() || undefined,
+              caracteristicasOrganolepticas: ftOrganolepticas.trim() || undefined,
+              caracteristicasFisicoquimicas: ftFisicoquimicas.trim() || undefined,
+              criteriosMicrobiologicos: ftMicrobiologicos.trim() || undefined,
+              fuenteMicrobiologica: ftFuenteMicrobiologica.trim() || undefined,
+              condicionesTransporte: ftTransporte.trim() || undefined,
+              poblacionDestinataria: ftPoblacion.trim() || undefined,
+              responsableTecnico: ftResponsableTecnico.trim() || undefined,
+              firmaResponsableTecnico: ftFirma.trim() || undefined,
+              fechaRevisionFicha: ftFechaRevision || undefined,
+            }
+          : undefined,
         observaciones: observaciones.trim() || undefined,
         productoTerminadoId: receta?.productoTerminadoId,
         elaboracionId: receta?.elaboracionId,
@@ -1053,6 +1082,27 @@ function FormularioRecetaMaestra({ receta, materias, recetas, onCerrar, onGuarda
                 </select>
               </div>
             ))}
+          </div>
+        </div>
+
+        <div className="space-y-3 rounded-xl border p-3">
+          <p className="text-sm font-semibold">Ficha técnica manual (módulo 26)</p>
+          <p className="text-xs text-muted-foreground">
+            Datos que introduce el responsable técnico y que se distinguen de los calculados automáticamente en la ficha técnica. Los criterios microbiológicos exigen fuente documental: nunca se inventan límites ni resultados analíticos.
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="space-y-1 text-xs font-medium">Denominación legal<Input className="rounded-xl" value={ftDenominacionLegal} onChange={e => setFtDenominacionLegal(e.target.value)} placeholder={nombre || 'Denominación de la receta'} /></label>
+            <label className="space-y-1 text-xs font-medium">Fecha de revisión de la ficha<Input type="date" className="rounded-xl" value={ftFechaRevision} onChange={e => setFtFechaRevision(e.target.value)} /></label>
+            <label className="space-y-1 text-xs font-medium sm:col-span-2">Descripción<Textarea className="rounded-xl" value={ftDescripcion} onChange={e => setFtDescripcion(e.target.value)} rows={2} /></label>
+            <label className="space-y-1 text-xs font-medium sm:col-span-2">Ingredientes compuestos<Textarea className="rounded-xl" value={ftIngredientesCompuestos} onChange={e => setFtIngredientesCompuestos(e.target.value)} rows={2} placeholder="Composición documentada, si los hay…" /></label>
+            <label className="space-y-1 text-xs font-medium">Características organolépticas<Textarea className="rounded-xl" value={ftOrganolepticas} onChange={e => setFtOrganolepticas(e.target.value)} rows={3} placeholder="Aspecto, olor, sabor, textura…" /></label>
+            <label className="space-y-1 text-xs font-medium">Características fisicoquímicas<Textarea className="rounded-xl" value={ftFisicoquimicas} onChange={e => setFtFisicoquimicas(e.target.value)} rows={3} placeholder="pH, aw, °Brix… con su fuente" /></label>
+            <label className="space-y-1 text-xs font-medium">Criterios microbiológicos (solo documentados)<Textarea className="rounded-xl" value={ftMicrobiologicos} onChange={e => setFtMicrobiologicos(e.target.value)} rows={3} placeholder="Criterios aplicables con respaldo documental…" /></label>
+            <label className="space-y-1 text-xs font-medium">Fuente de los criterios microbiológicos<Input className="rounded-xl" value={ftFuenteMicrobiologica} onChange={e => setFtFuenteMicrobiologica(e.target.value)} placeholder="Documento / norma que los respalda" /></label>
+            <label className="space-y-1 text-xs font-medium">Condiciones de transporte<Input className="rounded-xl" value={ftTransporte} onChange={e => setFtTransporte(e.target.value)} placeholder="Ej.: refrigerado 0-4 °C" /></label>
+            <label className="space-y-1 text-sm font-medium">Población destinataria<Input className="rounded-xl" value={ftPoblacion} onChange={e => setFtPoblacion(e.target.value)} placeholder="Cuando proceda…" /></label>
+            <label className="space-y-1 text-xs font-medium">Responsable técnico (identificación)<Input className="rounded-xl" value={ftResponsableTecnico} onChange={e => setFtResponsableTecnico(e.target.value)} placeholder="Nombre y cargo" /></label>
+            <label className="space-y-1 text-xs font-medium">Firma del responsable técnico<Input className="rounded-xl" value={ftFirma} onChange={e => setFtFirma(e.target.value)} placeholder="Texto de la firma" /></label>
           </div>
         </div>
 

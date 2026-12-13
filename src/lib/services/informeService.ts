@@ -21,6 +21,10 @@ import { estadoNutricional, etiquetaProcedencia, validarComposicion } from '@/li
 import { calcularNutricionElaboracion } from './nutricionService';
 import { calcularRecetaMaestra, recetaService } from './recetaService';
 import { escandalloService } from './escandalloService';
+import { ordenElaboracionService, etiquetaEstadoOrden } from './ordenElaboracionService';
+import { menuService, valorarMenu, etiquetaTipoMenu } from './menuService';
+import { construirFichaTecnica } from './fichaTecnicaService';
+import { construirEtiquetaAlimentaria } from './etiquetadoService';
 import { etiquetaMetodo } from '@/lib/escandallo';
 import type { Escandallo } from '@/lib/escandallo';
 
@@ -53,7 +57,10 @@ export type TipoInforme =
   | 'incidencias'
   | 'nutricion'
   | 'recetas'
-  | 'escandallos';
+  | 'escandallos'
+  | 'ordenes_elaboracion'
+  | 'fichas_etiquetas'
+  | 'menus';
 
 export interface FiltrosInforme {
   establecimientoId?: string;
@@ -1397,6 +1404,287 @@ async function informeEscandallos(d: DatosInforme, f: FiltrosInforme): Promise<I
     ['El margen sobre ventas (beneficio ÷ ingreso sin IVA) y el recargo sobre costes (beneficio ÷ coste total) son porcentajes distintos. El IVA no forma parte del beneficio.']);
 }
 
+async function informeOrdenes(d: DatosInforme, f: FiltrosInforme): Promise<InformeGenerado> {
+  const ordenes = (await ordenElaboracionService.listarOrdenes())
+    .filter(o => (!f.establecimientoId || o.establecimientoId === f.establecimientoId) && enRango(o.fechaPrevista, f));
+  const columnas: ColumnaInforme[] = [
+    { clave: 'codigo', titulo: 'Orden', ancho: 14 },
+    { clave: 'receta', titulo: 'Receta (versión)', ancho: 30 },
+    { clave: 'estado', titulo: 'Estado', ancho: 16 },
+    { clave: 'fechaPrevista', titulo: 'Fecha prevista', ancho: 22, formato: 'fechaHora' },
+    { clave: 'fechaReal', titulo: 'Fecha real', ancho: 22, formato: 'fechaHora' },
+    { clave: 'responsable', titulo: 'Responsable', ancho: 24 },
+    { clave: 'prevista', titulo: 'Cantidad prevista', ancho: 20, alineacion: 'right', formato: 'numero' },
+    { clave: 'real', titulo: 'Cantidad real', ancho: 20, alineacion: 'right', formato: 'numero' },
+    { clave: 'unidad', titulo: 'Unidad', ancho: 12 },
+    { clave: 'lote', titulo: 'Lote producto', ancho: 22 },
+    { clave: 'estrategia', titulo: 'Estrategia', ancho: 14 },
+    { clave: 'mermas', titulo: 'Mermas reales', ancho: 18, alineacion: 'right', formato: 'numero' },
+  ];
+  const filas = ordenes.map(o => ({
+    codigo: o.codigo,
+    receta: `${o.recetaCodigo} v${o.recetaVersion} · ${o.recetaNombre}`,
+    estado: etiquetaEstadoOrden(o.estado),
+    fechaPrevista: o.fechaPrevista,
+    fechaReal: o.fechaReal ?? null,
+    responsable: o.responsable,
+    prevista: redondear(o.cantidadPrevista),
+    real: o.cantidadReal !== undefined ? redondear(o.cantidadReal) : null,
+    unidad: o.unidadReal ?? o.unidadPrevista,
+    lote: o.loteProductoTerminado ?? '—',
+    estrategia: o.estrategia,
+    mermas: o.mermasReales ? redondear(o.mermasReales.cantidad) : null,
+  }));
+  const secciones: SeccionInforme[] = [{
+    titulo: 'Órdenes de elaboración',
+    columnas, filas,
+    resumen: [
+      { etiqueta: 'Órdenes', valor: String(ordenes.length) },
+      { etiqueta: 'Completadas', valor: String(ordenes.filter(o => o.estado === 'completada').length) },
+      { etiqueta: 'Planificadas / en curso', valor: String(ordenes.filter(o => o.estado === 'planificada' || o.estado === 'en_curso').length) },
+      { etiqueta: 'Canceladas', valor: String(ordenes.filter(o => o.estado === 'cancelada').length) },
+    ],
+  }];
+
+  const consumoFilas: Record<string, string | number | null>[] = [];
+  for (const o of ordenes) {
+    for (const c of o.consumosReales ?? []) {
+      consumoFilas.push({
+        orden: o.codigo, lote: c.numeroLote, materiaPrima: c.nombre,
+        cantidad: redondear(c.cantidad), unidad: c.unidad,
+      });
+    }
+  }
+  if (consumoFilas.length) {
+    secciones.push({
+      titulo: 'Lotes reales consumidos por orden',
+      columnas: [
+        { clave: 'orden', titulo: 'Orden', ancho: 14 },
+        { clave: 'lote', titulo: 'Lote consumido', ancho: 24 },
+        { clave: 'materiaPrima', titulo: 'Materia prima', ancho: 36 },
+        { clave: 'cantidad', titulo: 'Cantidad real', ancho: 18, alineacion: 'right', formato: 'numero' },
+        { clave: 'unidad', titulo: 'Unidad', ancho: 12 },
+      ],
+      filas: consumoFilas,
+    });
+  }
+
+  const historicas = d.elaboraciones.filter(e => e.ordenElaboracionId);
+  if (historicas.length) {
+    secciones.push({
+      titulo: 'Elaboraciones con orden (copias históricas conservadas)',
+      columnas: [
+        { clave: 'orden', titulo: 'Orden', ancho: 14 },
+        { clave: 'lote', titulo: 'Lote producto', ancho: 22 },
+        { clave: 'fecha', titulo: 'Fecha', ancho: 24, formato: 'fechaHora' },
+        { clave: 'responsable', titulo: 'Responsable', ancho: 26 },
+        { clave: 'cantidad', titulo: 'Cantidad producida', ancho: 22, alineacion: 'right', formato: 'numero' },
+        { clave: 'unidad', titulo: 'Unidad', ancho: 12 },
+        { clave: 'conservacion', titulo: 'Conservación', ancho: 30 },
+      ],
+      filas: historicas.map(e => ({
+        orden: e.ordenCodigo ?? '—', lote: e.numeroLoteProducto, fecha: e.fecha,
+        responsable: e.responsable, cantidad: e.cantidadProducida, unidad: e.unidadProducto,
+        conservacion: e.condicionesConservacion ?? '—',
+      })),
+    });
+  }
+
+  return baseInforme(d, 'ordenes_elaboracion', 'Órdenes de elaboración', 'Órdenes de trabajo vinculadas a las recetas maestras y sus versiones, con cantidades previstas y reales, lotes consumidos, mermas, incidencias y controles. Al ejecutar una orden se descuentan las cantidades reales de los lotes aptos (FEFO/FIFO) y el producto terminado se incorpora al inventario; la composición nutricional, el coste y los alérgenos de cada elaboración se conservan como copias inmutables.', f, secciones,
+    ['Nunca se asigna una vida útil sin criterios o documentación que la justifiquen: las fechas de caducidad o consumo preferente solo constan cuando el responsable aporta justificación y fuente.']);
+}
+
+async function informeFichasEtiquetas(d: DatosInforme, f: FiltrosInforme): Promise<InformeGenerado> {
+  const recetas = await recetaService.listarRecetas();
+  const secciones: SeccionInforme[] = [];
+
+  const fichaFilas: Record<string, string | number | null>[] = [];
+  for (const r of recetas) {
+    try {
+      const ficha = await construirFichaTecnica(r.id);
+      fichaFilas.push({
+        codigo: r.codigo, nombre: r.nombre, version: r.version,
+        revision: ficha.fechaRevisionFicha,
+        denominacionLegal: ficha.denominacionLegal ?? '—',
+        ingredientes: ficha.ingredientes.length,
+        alergenos: ficha.alergenosIngrediente.join(', ') || '—',
+        trazas: ficha.alergenosTrazas.join(', ') || '—',
+        vidaUtil: ficha.vidaUtilDias !== undefined ? `${ficha.vidaUtilDias} días` : 'Sin asignar',
+        responsableTecnico: ficha.responsableTecnico ?? 'Sin identificar',
+        nutricionalCompleta: ficha.nutricional.completa ? 'Completa' : 'Parcial',
+      });
+    } catch { /* se omite la receta sin ficha construible */ }
+  }
+  secciones.push({
+    titulo: 'Fichas técnicas automáticas (resumen)',
+    columnas: [
+      { clave: 'codigo', titulo: 'Código', ancho: 14 },
+      { clave: 'nombre', titulo: 'Producto', ancho: 32 },
+      { clave: 'version', titulo: 'Versión', ancho: 12, alineacion: 'right', formato: 'numero' },
+      { clave: 'revision', titulo: 'Revisión', ancho: 16, formato: 'fecha' },
+      { clave: 'denominacionLegal', titulo: 'Denominación legal', ancho: 32 },
+      { clave: 'ingredientes', titulo: 'Ingredientes', ancho: 16, alineacion: 'right', formato: 'numero' },
+      { clave: 'alergenos', titulo: 'Alérgenos (ingrediente)', ancho: 30 },
+      { clave: 'trazas', titulo: 'Trazas', ancho: 24 },
+      { clave: 'vidaUtil', titulo: 'Vida útil', ancho: 16 },
+      { clave: 'responsableTecnico', titulo: 'Responsable técnico', ancho: 26 },
+      { clave: 'nutricionalCompleta', titulo: 'Nutrición', ancho: 16 },
+    ],
+    filas: fichaFilas,
+    resumen: [
+      { etiqueta: 'Recetas con ficha técnica', valor: String(fichaFilas.length) },
+      { etiqueta: 'Con responsable técnico identificado', valor: String(fichaFilas.filter(x => x.responsableTecnico !== 'Sin identificar').length) },
+    ],
+  });
+
+  const etiquetaFilas: Record<string, string | number | null>[] = [];
+  for (const p of d.productos) {
+    try {
+      const etiqueta = await construirEtiquetaAlimentaria({ productoTerminadoId: p.id });
+      etiquetaFilas.push({
+        producto: etiqueta.denominacion,
+        lote: etiqueta.lote ?? '—',
+        cantidadNeta: etiqueta.cantidadNeta ?? '—',
+        fecha: etiqueta.fechaEtiqueta ?? null,
+        tipoFecha: etiqueta.tipoFecha === 'consumo_preferente' ? 'Consumo preferente' : etiqueta.tipoFecha ? 'Caducidad' : 'Sin asignar',
+        alergenos: etiqueta.alergenosIngrediente.join(', ') || '—',
+        faltantes: etiqueta.faltantes.length,
+      });
+    } catch { /* se omite el producto sin etiqueta construible */ }
+  }
+  if (etiquetaFilas.length) {
+    secciones.push({
+      titulo: 'Etiquetas alimentarias generadas (resumen)',
+      columnas: [
+        { clave: 'producto', titulo: 'Producto', ancho: 36 },
+        { clave: 'lote', titulo: 'Lote', ancho: 22 },
+        { clave: 'cantidadNeta', titulo: 'Cantidad neta', ancho: 20 },
+        { clave: 'fecha', titulo: 'Fecha', ancho: 16, formato: 'fecha' },
+        { clave: 'tipoFecha', titulo: 'Tipo de fecha', ancho: 20 },
+        { clave: 'alergenos', titulo: 'Alérgenos destacados', ancho: 30 },
+        { clave: 'faltantes', titulo: 'Datos a revisar', ancho: 18, alineacion: 'right', formato: 'numero' },
+      ],
+      filas: etiquetaFilas,
+    });
+  }
+
+  return baseInforme(d, 'fichas_etiquetas', 'Fichas técnicas y etiquetado', 'Resumen de las fichas técnicas automáticas de las recetas maestras y de las etiquetas alimentarias generadas para los productos terminados. Los datos manuales se distinguen de los calculados automáticamente; nunca se inventan criterios microbiológicos, límites legales ni resultados analíticos, y ninguna etiqueta se presenta como legalmente validada sin revisión técnica.', f, secciones,
+    ['La declaración nutricional de las etiquetas respeta el orden, las unidades y el formato del Anexo XV del Reglamento (UE) 1169/2011.']);
+}
+
+async function informeMenus(d: DatosInforme, f: FiltrosInforme): Promise<InformeGenerado> {
+  const menus = await menuService.listarMenus();
+  const secciones: SeccionInforme[] = [];
+
+  const resumenFilas: Record<string, string | number | null>[] = [];
+  const valoraciones = [];
+  for (const m of menus) {
+    const v = await valorarMenu(m);
+    valoraciones.push(v);
+    resumenFilas.push({
+      menu: m.nombre,
+      tipo: etiquetaTipoMenu(m.tipo),
+      colectivo: m.colectivo ?? '—',
+      grupoEdad: m.grupoEdad ?? '—',
+      dias: m.dias.length,
+      comensales: m.comensales ?? null,
+      energiaMedia: v.mediaDiaria.energiaKcal !== undefined ? redondear(v.mediaDiaria.energiaKcal) : null,
+      proteinasMedia: v.mediaDiaria.proteinas !== undefined ? redondear(v.mediaDiaria.proteinas) : null,
+      fibraMedia: v.mediaDiaria.fibra !== undefined ? redondear(v.mediaDiaria.fibra) : null,
+      salMedia: v.mediaDiaria.sal !== undefined ? redondear(v.mediaDiaria.sal) : null,
+      completa: v.dias.every(dia => dia.desconocidos.length === 0) ? 'Completa' : 'Parcial',
+    });
+  }
+  secciones.push({
+    titulo: 'Menús de colectividades (media diaria por comensal)',
+    columnas: [
+      { clave: 'menu', titulo: 'Menú', ancho: 32 },
+      { clave: 'tipo', titulo: 'Tipo', ancho: 20 },
+      { clave: 'colectivo', titulo: 'Colectivo', ancho: 24 },
+      { clave: 'grupoEdad', titulo: 'Grupo de edad', ancho: 18 },
+      { clave: 'dias', titulo: 'Días', ancho: 10, alineacion: 'right', formato: 'numero' },
+      { clave: 'comensales', titulo: 'Comensales', ancho: 14, alineacion: 'right', formato: 'numero' },
+      { clave: 'energiaMedia', titulo: 'Energía media (kcal/día)', ancho: 22, alineacion: 'right', formato: 'numero' },
+      { clave: 'proteinasMedia', titulo: 'Proteínas (g/día)', ancho: 18, alineacion: 'right', formato: 'numero' },
+      { clave: 'fibraMedia', titulo: 'Fibra (g/día)', ancho: 16, alineacion: 'right', formato: 'numero' },
+      { clave: 'salMedia', titulo: 'Sal (g/día)', ancho: 14, alineacion: 'right', formato: 'numero' },
+      { clave: 'completa', titulo: 'Valoración', ancho: 16 },
+    ],
+    filas: resumenFilas,
+    resumen: [
+      { etiqueta: 'Menús registrados', valor: String(menus.length) },
+      { etiqueta: 'Con objetivos configurados', valor: String(menus.filter(m => m.objetivos?.fuente).length) },
+    ],
+  });
+
+  const desviacionFilas: Record<string, string | number | null>[] = [];
+  for (const v of valoraciones) {
+    for (const desv of v.desviaciones) {
+      desviacionFilas.push({
+        menu: v.menu.nombre, nutriente: desv.nutriente, objetivo: redondear(desv.objetivo),
+        valor: redondear(desv.valor), desviacion: redondear(desv.desviacionPorcentaje),
+        estado: desv.dentroDeObjetivo ? 'Dentro del objetivo' : 'Fuera del objetivo',
+        fuente: v.fuentesObjetivos ?? '—',
+      });
+    }
+  }
+  if (desviacionFilas.length) {
+    secciones.push({
+      titulo: 'Desviaciones respecto a los objetivos configurados',
+      columnas: [
+        { clave: 'menu', titulo: 'Menú', ancho: 30 },
+        { clave: 'nutriente', titulo: 'Nutriente', ancho: 26 },
+        { clave: 'objetivo', titulo: 'Objetivo', ancho: 16, alineacion: 'right', formato: 'numero' },
+        { clave: 'valor', titulo: 'Media diaria', ancho: 18, alineacion: 'right', formato: 'numero' },
+        { clave: 'desviacion', titulo: 'Desviación (%)', ancho: 18, alineacion: 'right', formato: 'numero' },
+        { clave: 'estado', titulo: 'Estado', ancho: 22 },
+        { clave: 'fuente', titulo: 'Fuente de los objetivos', ancho: 36 },
+      ],
+      filas: desviacionFilas,
+    });
+  }
+
+  const compraFilas: Record<string, string | number | null>[] = [];
+  for (const v of valoraciones) {
+    for (const c of v.listadoCompras) {
+      compraFilas.push({ menu: v.menu.nombre, materiaPrima: c.nombre, cantidad: redondear(c.cantidad), unidad: c.unidad });
+    }
+  }
+  if (compraFilas.length) {
+    secciones.push({
+      titulo: 'Listados de compras por menú (comensales previstos)',
+      columnas: [
+        { clave: 'menu', titulo: 'Menú', ancho: 32 },
+        { clave: 'materiaPrima', titulo: 'Materia prima', ancho: 40 },
+        { clave: 'cantidad', titulo: 'Cantidad', ancho: 18, alineacion: 'right', formato: 'numero' },
+        { clave: 'unidad', titulo: 'Unidad', ancho: 14 },
+      ],
+      filas: compraFilas,
+    });
+  }
+
+  const frecuenciaFilas: Record<string, string | number | null>[] = [];
+  for (const v of valoraciones) {
+    for (const fr of v.frecuenciaGrupos) {
+      frecuenciaFilas.push({ menu: v.menu.nombre, grupo: fr.grupo, apariciones: fr.apariciones });
+    }
+  }
+  if (frecuenciaFilas.length) {
+    secciones.push({
+      titulo: 'Frecuencia de grupos de alimentos por menú',
+      columnas: [
+        { clave: 'menu', titulo: 'Menú', ancho: 32 },
+        { clave: 'grupo', titulo: 'Grupo de alimentos (categoría de receta)', ancho: 44 },
+        { clave: 'apariciones', titulo: 'Apariciones', ancho: 16, alineacion: 'right', formato: 'numero' },
+      ],
+      filas: frecuenciaFilas,
+    });
+  }
+
+  return baseInforme(d, 'menus', 'Valoración nutricional de menús', 'Valoración nutricional de los menús de colectividades por plato, comida, día y periodo, con media diaria por comensal, distribución porcentual de la energía, frecuencia de grupos de alimentos, desviaciones frente a los objetivos configurados (con su fuente y versión), matriz de alérgenos y listados de compras. Los menús se relacionan con las recetas maestras, las órdenes de elaboración y el inventario.', f, secciones,
+    ['Este módulo no inventa recomendaciones nutricionales ni requisitos legales: los objetivos los configura el usuario identificando la fuente y la versión utilizadas.']);
+}
+
 /** Genera el informe solicitado con los filtros indicados. */
 export async function generarInforme(tipo: TipoInforme, filtros: FiltrosInforme = {}): Promise<InformeGenerado> {
   const d = await cargarDatos();
@@ -1420,6 +1708,9 @@ export async function generarInforme(tipo: TipoInforme, filtros: FiltrosInforme 
     case 'nutricion': return informeNutricion(d, filtros);
     case 'recetas': return await informeRecetas(d, filtros);
     case 'escandallos': return await informeEscandallos(d, filtros);
+    case 'ordenes_elaboracion': return await informeOrdenes(d, filtros);
+    case 'fichas_etiquetas': return await informeFichasEtiquetas(d, filtros);
+    case 'menus': return await informeMenus(d, filtros);
   }
 }
 
@@ -1443,4 +1734,7 @@ export const CATALOGO_INFORMES: { tipo: TipoInforme; titulo: string; descripcion
   { tipo: 'nutricion', titulo: 'Valoración nutricional', descripcion: 'Composición por 100 g/ml con procedencia y cálculo de elaboraciones.', grupo: 'Proveedores y calidad' },
   { tipo: 'recetas', titulo: 'Recetas maestras y subrecetas', descripcion: 'Composición recursiva, rendimiento, mermas, raciones y coste de las recetas maestras.', grupo: 'Proveedores y calidad' },
   { tipo: 'escandallos', titulo: 'Escandallos económicos', descripcion: 'Coste completo por receta con método de precio identificado, precio de venta, IVA, beneficio, margen y recargo.', grupo: 'Economía' },
+  { tipo: 'ordenes_elaboracion', titulo: 'Órdenes de elaboración', descripcion: 'Órdenes de trabajo vinculadas a recetas maestras: cantidades previstas y reales, lotes consumidos, mermas, incidencias y controles.', grupo: 'Producción' },
+  { tipo: 'fichas_etiquetas', titulo: 'Fichas técnicas y etiquetado', descripcion: 'Resumen de fichas técnicas automáticas y etiquetas alimentarias generadas, con datos manuales y calculados distinguidos.', grupo: 'Producción' },
+  { tipo: 'menus', titulo: 'Valoración nutricional de menús', descripcion: 'Composición de menús de colectividades por plato, comida, día y periodo, con objetivos configurados, alérgenos y compras.', grupo: 'Producción' },
 ];

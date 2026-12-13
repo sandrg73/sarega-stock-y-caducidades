@@ -21,6 +21,10 @@ import {
   recetaService, calcularRecetaMaestra, escalarReceta, resolverReceta, detectarCiclo,
 } from './recetaService';
 import { escandalloService } from './escandalloService';
+import { ordenElaboracionService } from './ordenElaboracionService';
+import { construirFichaTecnica, lineasFichaTecnica } from './fichaTecnicaService';
+import { construirEtiquetaAlimentaria } from './etiquetadoService';
+import { menuService, valorarMenu } from './menuService';
 import { alergenoService } from './alergenoService';
 import type { SnapshotAlergenos } from './alergenoService';
 import { calcularEscandallo } from '@/lib/escandallo';
@@ -1119,6 +1123,220 @@ const PRUEBAS: DefinicionPrueba[] = [
       assert(informe.empresa.id === ctx.empresaId, 'El informe de alérgenos no corresponde a la empresa de pruebas.');
       assert(informe.secciones.some(s => s.titulo.includes('Matriz de alérgenos por receta')), 'El informe de alérgenos no incluye la matriz de recetas.');
       assert(informe.secciones.some(s => s.titulo.includes('históricos')), 'El informe de alérgenos no incluye la sección histórica de elaboraciones.');
+    },
+  },
+  {
+    id: 'ordenes_elaboracion',
+    titulo: 'Órdenes de elaboración: planificación, ejecución FEFO/FIFO y bloqueo de lotes',
+    descripcion: 'Comprueba la creación de una orden desde una receta maestra (versión exacta, cantidades previstas), su ejecución con descuento automático de lotes aptos, la incorporación del producto terminado al inventario, la conservación de las copias históricas de nutrición, coste y alérgenos, el bloqueo de lotes caducados/bloqueados y la regla de no asignar vida útil sin justificación. Todo con datos ficticios de la empresa de pruebas.',
+    ejecutar: async ctx => {
+      const db = await getDB();
+      const materiaPrueba = await db.get('materiasPrimas', ctx.materiaPrimaId);
+      assert(materiaPrueba, 'No se encuentra la materia prima de pruebas.');
+
+      // Receta de prueba: 1 kg de materia prima → 1000 g.
+      const recetaOrden = await recetaService.guardarReceta({
+        nombre: `${PREFIJO_PRUEBA} — Receta orden`,
+        categoria: 'Pruebas',
+        ingredientes: [{ materiaPrimaId: ctx.materiaPrimaId, cantidad: 1, unidad: 'kg' }],
+        subrecetas: [],
+        pesoFinal: 1000, unidadFinal: 'g', raciones: 4, pesoRacion: 250,
+        condicionesConservacion: 'Refrigerado (prueba)',
+      }, undefined, { responsable: RESPONSABLE, motivo: 'Alta de prueba de orden' });
+
+      // 1) Planificación: código ORD-####, versión exacta y cantidades previstas escaladas.
+      const orden = await ordenElaboracionService.crearOrden({
+        establecimientoId: ctx.establecimientoId,
+        recetaId: recetaOrden.id,
+        fechaPrevista: new Date().toISOString(),
+        responsable: RESPONSABLE,
+        cantidadPrevista: 2000,
+        estrategia: 'FEFO',
+      });
+      assert(/^ORD-\d{4}$/.test(orden.codigo), `El código de la orden no tiene el formato ORD-####: ${orden.codigo}`);
+      assertEq(orden.recetaVersion, recetaOrden.version, 'La orden no conserva la versión exacta de la receta');
+      assertEq(orden.estado, 'planificada', 'La orden debería crearse planificada');
+      const previsto = orden.ingredientesPrevistos.find(i => i.materiaPrimaId === ctx.materiaPrimaId);
+      assert(previsto && Math.abs(previsto.cantidad - 2) < 1e-9, `La cantidad prevista escalada debería ser 2 kg y es ${previsto?.cantidad}.`);
+
+      // 2) Ejecución: descuenta el lote apto, crea el producto y guarda las copias históricas.
+      const { orden: completada, elaboracion } = await ordenElaboracionService.ejecutarOrden(orden.id, {
+        cantidadReal: 1900,
+        loteProductoTerminado: `${PREFIJO_PRUEBA}-ORD-001`,
+        mermasReales: { cantidad: 100, unidad: 'g', descripcion: 'Merma de prueba' },
+        incidencias: 'Incidencia ficticia de prueba',
+        controles: [{ nombre: 'Temperatura', valor: '75', unidad: '°C', conforme: true }],
+      });
+      assertEq(completada.estado, 'completada', 'La orden debería quedar completada');
+      assert(completada.consumosReales?.length === 1, 'La orden no registra los lotes reales consumidos.');
+      assert(Math.abs((completada.consumosReales?.[0]?.cantidad ?? -1) - 2) < 1e-9, 'El consumo real debería ser 2 kg del lote apto.');
+      assertEq(elaboracion.ordenCodigo, orden.codigo, 'La elaboración no conserva el código de la orden');
+      assert(elaboracion.nutricionSnapshot, 'La elaboración no conserva la foto nutricional histórica.');
+      assert(elaboracion.escandalloSnapshot, 'La elaboración no conserva el escandallo histórico.');
+      assert(elaboracion.alergenosSnapshot, 'La elaboración no conserva la foto de alérgenos.');
+      assertEq(completada.loteProductoTerminado, `${PREFIJO_PRUEBA}-ORD-001`, 'La orden no conserva el lote del producto terminado');
+      assert(!completada.fechaCaducidadProducto, 'No debe asignarse vida útil sin justificación documentada.');
+
+      // 3) Vida útil sin justificación: bloqueada.
+      const orden2 = await ordenElaboracionService.crearOrden({
+        establecimientoId: ctx.establecimientoId,
+        recetaId: recetaOrden.id,
+        fechaPrevista: new Date().toISOString(),
+        responsable: RESPONSABLE,
+        cantidadPrevista: 1000,
+      });
+      await assertRejects(
+        () => ordenElaboracionService.ejecutarOrden(orden2.id, {
+          cantidadReal: 1000,
+          loteProductoTerminado: `${PREFIJO_PRUEBA}-ORD-002`,
+          fechaCaducidadProducto: fechaRelativa(30),
+        }),
+        'justificación',
+      );
+
+      // 4) Lote caducado/bloqueado: nunca utilizable (bloqueo del motor de stock).
+      const loteCaducado = await db.get('lotes', ctx.loteCaducadoId ?? '');
+      if (loteCaducado) {
+        assert(!loteUtilizable(loteCaducado), 'El lote caducado de pruebas debería estar bloqueado.');
+        assert(!!motivoNoUtilizable(loteCaducado), 'El lote caducado debería tener motivo de no utilización.');
+      }
+
+      // 5) Informe de órdenes generado.
+      const informe = await generarInforme('ordenes_elaboracion');
+      assert(informe.empresa.id === ctx.empresaId, 'El informe de órdenes no corresponde a la empresa de pruebas.');
+      assert(informe.secciones.some(s => s.titulo.includes('Órdenes de elaboración')), 'El informe de órdenes no incluye la sección principal.');
+    },
+  },
+  {
+    id: 'fichas_etiquetas',
+    titulo: 'Fichas técnicas y etiquetado: datos manuales/calculados y aviso legal',
+    descripcion: 'Comprueba la construcción de la ficha técnica (ingredientes con porcentajes, alérgenos, nutrición calculada, datos manuales distinguidos, criterios microbiológicos solo con fuente) y de la etiqueta alimentaria (orden del Anexo XV, alérgenos destacados, aviso de revisión técnica, excepciones). Todo con datos ficticios de la empresa de pruebas.',
+    ejecutar: async ctx => {
+      const recetaFicha = await recetaService.guardarReceta({
+        nombre: `${PREFIJO_PRUEBA} — Receta ficha`,
+        categoria: 'Pruebas',
+        ingredientes: [{ materiaPrimaId: ctx.materiaPrimaId, cantidad: 1, unidad: 'kg' }],
+        subrecetas: [],
+        pesoFinal: 1000, unidadFinal: 'g', raciones: 4, pesoRacion: 250,
+        condicionesConservacion: 'Refrigerado (prueba)',
+        vidaUtilDias: 7,
+        formatoEnvasado: 'Envase de prueba',
+        instruccionesUtilizacion: 'Calentar y servir (prueba).',
+        fichaTecnicaManual: {
+          denominacionLegal: `${PREFIJO_PRUEBA} — Denominación legal de prueba`,
+          descripcion: 'Descripción ficticia de prueba.',
+          caracteristicasOrganolepticas: 'Aspecto homogéneo (prueba).',
+          criteriosMicrobiologicos: 'Criterio ficticio de prueba.',
+          fuenteMicrobiologica: 'Documento ficticio de prueba',
+          condicionesTransporte: 'Refrigerado (prueba).',
+          poblacionDestinataria: 'Población general (prueba).',
+          responsableTecnico: 'Responsable técnico de pruebas (ficticio)',
+          firmaResponsableTecnico: 'Firma de prueba',
+          fechaRevisionFicha: '2026-01-15',
+        },
+      }, undefined, { responsable: RESPONSABLE, motivo: 'Alta de prueba de ficha' });
+
+      // 1) Ficha técnica: ingredientes calculados, manuales distinguidos, sin inventar.
+      const ficha = await construirFichaTecnica(recetaFicha.id);
+      assert(ficha.ingredientes.length >= 1, 'La ficha no incluye ingredientes calculados.');
+      assert(ficha.ingredientes[0].porcentaje !== undefined, 'La ficha no incluye porcentajes de ingredientes.');
+      assertEq(ficha.origen.ingredientes, 'calculado', 'Los ingredientes deben identificarse como calculados');
+      assertEq(ficha.origen.denominacionLegal, 'manual', 'La denominación legal debe identificarse como manual');
+      assertEq(ficha.origen.microbiologicos, 'manual', 'Los criterios microbiológicos deben identificarse como manuales');
+      assert(ficha.denominacionLegal?.includes(PREFIJO_PRUEBA), 'La ficha no conserva la denominación legal manual.');
+      const lineas = lineasFichaTecnica(ficha).join('\n');
+      assert(lineas.includes('[CALCULADO]') && lineas.includes('[MANUAL]'), 'La ficha no distingue datos manuales de calculados.');
+      assert(lineas.includes('Responsable técnico'), 'La ficha no incluye al responsable técnico.');
+
+      // 2) Criterios microbiológicos sin fuente: bloqueados al guardar.
+      await assertRejects(
+        () => recetaService.guardarReceta({
+          nombre: `${PREFIJO_PRUEBA} — Receta sin fuente`,
+          ingredientes: [{ materiaPrimaId: ctx.materiaPrimaId, cantidad: 1, unidad: 'kg' }],
+          subrecetas: [],
+          pesoFinal: 1000, unidadFinal: 'g',
+          fichaTecnicaManual: { criteriosMicrobiologicos: 'Criterio sin fuente (prueba).' },
+        }, undefined, { responsable: RESPONSABLE, motivo: 'Prueba de bloqueo' }),
+        'fuente documental',
+      );
+
+      // 3) Etiqueta alimentaria: orden del Anexo XV, alérgenos y aviso legal.
+      const etiqueta = await construirEtiquetaAlimentaria({ recetaId: recetaFicha.id, cantidadNeta: '1 kg' });
+      assert(etiqueta.nutricional[0].nombre === 'Valor energético' && etiqueta.nutricional[0].unidad === 'kJ', 'La tabla nutricional no respeta el orden del Anexo XV.');
+      assert(etiqueta.nutricional.some(n => n.obligatorio), 'La tabla nutricional no identifica los nutrientes obligatorios.');
+      assert(etiqueta.avisoLegal.includes('no está legalmente validada'), 'La etiqueta no advierte que requiere revisión técnica.');
+      assert(etiqueta.listaIngredientesTexto.length > 0, 'La etiqueta no incluye la lista de ingredientes.');
+      assert(etiqueta.excepciones.length >= 1, 'La etiqueta no identifica excepciones aplicables.');
+
+      // 4) Informe de fichas y etiquetas generado.
+      const informe = await generarInforme('fichas_etiquetas');
+      assert(informe.empresa.id === ctx.empresaId, 'El informe de fichas/etiquetas no corresponde a la empresa de pruebas.');
+      assert(informe.secciones.some(s => s.titulo.includes('Fichas técnicas')), 'El informe no incluye la sección de fichas técnicas.');
+    },
+  },
+  {
+    id: 'menus',
+    titulo: 'Menús de colectividades: valoración, objetivos con fuente y compras',
+    descripcion: 'Comprueba la planificación de un menú semanal desde recetas maestras, el cálculo por plato/comida/día y la media diaria, la distribución de la energía, la frecuencia de grupos, la matriz de alérgenos, el listado de compras, las desviaciones frente a objetivos configurados con fuente y el bloqueo de objetivos sin fuente. Todo con datos ficticios de la empresa de pruebas.',
+    ejecutar: async ctx => {
+      const recetaMenu = await recetaService.guardarReceta({
+        nombre: `${PREFIJO_PRUEBA} — Receta menú`,
+        categoria: 'Plato principal',
+        ingredientes: [{ materiaPrimaId: ctx.materiaPrimaId, cantidad: 1, unidad: 'kg' }],
+        subrecetas: [],
+        pesoFinal: 1000, unidadFinal: 'g', raciones: 4, pesoRacion: 250,
+      }, undefined, { responsable: RESPONSABLE, motivo: 'Alta de prueba de menú' });
+
+      const dia1 = fechaRelativa(0);
+      const dia2 = fechaRelativa(1);
+      const menu = await menuService.guardarMenu({
+        nombre: `${PREFIJO_PRUEBA} — Menú semanal`,
+        tipo: 'semanal',
+        colectivo: 'Escolares (prueba)',
+        grupoEdad: '6-12 años (prueba)',
+        comensales: 10,
+        dias: [
+          { fecha: dia1, comidas: [{ nombre: 'Comida', platos: [{ recetaId: recetaMenu.id, racionesPorComensal: 1 }] }] },
+          { fecha: dia2, comidas: [{ nombre: 'Comida', platos: [{ recetaId: recetaMenu.id, racionesPorComensal: 1 }] }] },
+        ],
+        objetivos: {
+          energiaKcalDia: 2000, proteinasDia: 50, fibraDia: 25, salDia: 5,
+          toleranciaPorcentaje: 10,
+          fuente: 'Documento ficticio de objetivos de prueba', versionFuente: 'v1 (prueba)',
+          responsable: RESPONSABLE,
+        },
+      });
+
+      // 1) Valoración: media diaria, distribución, frecuencia, alérgenos y compras.
+      const valoracion = await valorarMenu(menu);
+      assert(valoracion.dias.length === 2, 'La valoración no incluye los dos días del menú.');
+      assert(valoracion.mediaDiaria.energiaKcal !== undefined, 'La media diaria no incluye energía.');
+      assert(valoracion.dias[0].distribucionEnergia.grasas !== undefined, 'La valoración no calcula la distribución de la energía.');
+      assert(valoracion.frecuenciaGrupos.some(f => f.grupo === 'Plato principal' && f.apariciones === 2), 'La frecuencia de grupos no coincide.');
+      assert(valoracion.listadoCompras.length >= 1, 'El listado de compras está vacío.');
+      const compra = valoracion.listadoCompras.find(c => c.materiaPrimaId === ctx.materiaPrimaId);
+      assert(compra && Math.abs(compra.cantidad - 5) < 1e-9, `El listado de compras debería ser 5 kg (0,25 kg × 1 ración × 10 comensales × 2 días) y es ${compra?.cantidad}.`);
+      assert(valoracion.alergenosMenu.gluten === 'ingrediente', 'La matriz de alérgenos del menú no hereda el gluten.');
+
+      // 2) Desviaciones frente a objetivos configurados con fuente.
+      assert(valoracion.desviaciones.length >= 1, 'No se calculan desviaciones frente a los objetivos configurados.');
+      assert(valoracion.fuentesObjetivos?.includes('Documento ficticio'), 'La valoración no identifica la fuente de los objetivos.');
+
+      // 3) Objetivos sin fuente: bloqueados (nunca se inventan recomendaciones).
+      await assertRejects(
+        () => menuService.guardarMenu({
+          nombre: `${PREFIJO_PRUEBA} — Menú sin fuente`,
+          tipo: 'diario',
+          dias: [{ fecha: dia1, comidas: [{ nombre: 'Comida', platos: [{ recetaId: recetaMenu.id, racionesPorComensal: 1 }] }] }],
+          objetivos: { energiaKcalDia: 2000 },
+        }),
+        'fuente',
+      );
+
+      // 4) Informe de menús generado.
+      const informe = await generarInforme('menus');
+      assert(informe.empresa.id === ctx.empresaId, 'El informe de menús no corresponde a la empresa de pruebas.');
+      assert(informe.secciones.some(s => s.titulo.includes('Menús de colectividades')), 'El informe de menús no incluye la sección principal.');
     },
   },
   {

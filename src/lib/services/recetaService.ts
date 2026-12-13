@@ -113,6 +113,37 @@ export interface Receta extends ParametrosElaboracion {
   fotografia?: ArchivoMateriaPrima;
   /** Observaciones. */
   observaciones?: string;
+  /**
+   * Datos manuales de la ficha técnica (módulo 26). Solo se muestran cuando
+   * el responsable técnico los ha introducido y documentado; nunca se
+   * inventan criterios microbiológicos, límites legales ni resultados
+   * analíticos. Los datos calculados automáticamente (nutrición, coste,
+   * alérgenos, porcentajes) se distinguen de estos en la ficha técnica.
+   */
+  fichaTecnicaManual?: {
+    denominacionLegal?: string;
+    descripcion?: string;
+    /** Ingredientes compuestos declarados (nombre y composición documentada). */
+    ingredientesCompuestos?: string;
+    /** Características organolépticas documentadas (aspecto, olor, sabor, textura…). */
+    caracteristicasOrganolepticas?: string;
+    /** Características fisicoquímicas documentadas (pH, aw, °Brix… con su fuente). */
+    caracteristicasFisicoquimicas?: string;
+    /** Criterios microbiológicos aplicables Y documentados (con fuente). */
+    criteriosMicrobiologicos?: string;
+    /** Fuente documental de los criterios microbiológicos. */
+    fuenteMicrobiologica?: string;
+    /** Condiciones de transporte documentadas. */
+    condicionesTransporte?: string;
+    /** Población destinataria, cuando proceda. */
+    poblacionDestinataria?: string;
+    /** Identificación del responsable técnico (nombre y cargo). */
+    responsableTecnico?: string;
+    /** Firma del responsable técnico (texto de la firma o imagen base64). */
+    firmaResponsableTecnico?: string;
+    /** Fecha de revisión de la ficha técnica (YYYY-MM-DD). */
+    fechaRevisionFicha?: string;
+  };
   /** Parámetros del escandallo económico (módulo 23): método de precio, mano de obra, energía, envases, otros costes, precio de venta e IVA. */
   economia?: ParametrosEconomicos;
   /** Versión actual de la receta (entero ≥ 1). */
@@ -684,6 +715,11 @@ function validarDatosReceta(datos: DatosRecetaMaestra, recetas: Receta[], receta
   }
   if (datos.fotografia && datos.fotografia.datos.length > 7_000_000) {
     throw new Error('La fotografía no puede superar aproximadamente 5 MB.');
+  }
+  // Ficha técnica manual (módulo 26): los criterios microbiológicos solo se
+  // conservan con fuente documental; nunca se inventan límites ni resultados.
+  if (datos.fichaTecnicaManual?.criteriosMicrobiologicos?.trim() && !datos.fichaTecnicaManual.fuenteMicrobiologica?.trim()) {
+    throw new Error('Los criterios microbiológicos exigen indicar la fuente documental que los respalda. Si no dispones de ella, deja el campo en blanco.');
   }
   // Escandallo económico (módulo 23): importes no negativos y métodos válidos.
   if (datos.economia) {

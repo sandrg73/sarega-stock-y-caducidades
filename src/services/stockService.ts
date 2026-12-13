@@ -16,6 +16,8 @@ export interface ConsumoRequest {
 
 export interface IngredienteRequest {
   materiaPrimaId: string; cantidad: number; estrategia?: 'FIFO' | 'FEFO'; loteId?: string;
+  /** Cantidad real consumida de un lote concreto (módulo 25): si se indica, se descuenta exactamente esa cantidad de ese lote. */
+  cantidadReal?: number;
 }
 
 export interface ElaboracionRequest {
@@ -38,6 +40,18 @@ export interface ElaboracionRequest {
    * se aporta, el servicio genera la foto desde las materias primas usadas.
    */
   alergenosSnapshot?: unknown;
+  /** Foto histórica nutricional (módulo 25): se conserva tal cual, sin recalcular. */
+  nutricionSnapshot?: unknown;
+  /** Orden de elaboración (módulo 25) de origen. */
+  ordenElaboracionId?: string;
+  ordenCodigo?: string;
+  /** Condiciones de conservación del producto terminado. */
+  condicionesConservacion?: string;
+  /** Tipo de fecha del producto terminado. */
+  tipoFechaProducto?: 'caducidad' | 'consumo_preferente';
+  /** Justificación documentada de la fecha (nunca se asigna vida útil sin criterio). */
+  justificacionVidaUtil?: string;
+  fuenteVidaUtil?: string;
 }
 
 export interface ElaboracionResult { elaboracion: Elaboracion; producto: ProductoTerminado; movimientos: Movimiento[] }
@@ -356,6 +370,8 @@ export class StockService {
     if (!r.ingredientes.length) throw new Error('Añade al menos un ingrediente.');
     for (const ing of r.ingredientes) {
       if (!ing.materiaPrimaId || !cantidadValida(ing.cantidad) || ing.cantidad <= 0) throw new Error('Revisa los ingredientes: producto y cantidad positiva.');
+      if (ing.cantidadReal !== undefined && (!cantidadValida(ing.cantidadReal) || ing.cantidadReal <= 0)) throw new Error('Revisa las cantidades reales consumidas: deben ser positivas.');
+      if (ing.cantidadReal !== undefined && !ing.loteId) throw new Error('Para registrar una cantidad real consumida debes indicar el lote concreto del que procede.');
     }
     const fechaMov = fechaMovimientoValida(r.fecha);
     const ahora = fechaMov ?? new Date().toISOString();
@@ -385,8 +401,12 @@ export class StockService {
           .filter(c => c.disponible > 0)
           .sort((a, b) => (ing.estrategia === 'FIFO' ? 0 : diaCalendario(a.lote.fechaCaducidad) - diaCalendario(b.lote.fechaCaducidad)) || diaCalendario(a.lote.fechaEntrada) - diaCalendario(b.lote.fechaEntrada) || a.lote.createdAt.localeCompare(b.lote.createdAt));
         const totalDisponible = redondear(candidatos.reduce((s, c) => s + c.disponible, 0));
-        if (totalDisponible < ing.cantidad) throw new Error(`Stock apto insuficiente de ${producto.nombre}: ${totalDisponible} ${producto.unidad}. No se ha registrado la elaboración.`);
-        let restante = ing.cantidad;
+        // Módulo 25: con cantidad real y lote concreto se descuenta exactamente
+        // lo consumido de ese lote (nunca de otros). Sin lote concreto, la
+        // estrategia FEFO/FIFO reparte la cantidad entre los lotes aptos.
+        const cantidadADescontar = ing.cantidadReal ?? ing.cantidad;
+        if (totalDisponible < cantidadADescontar) throw new Error(`Stock apto insuficiente de ${producto.nombre}: ${totalDisponible} ${producto.unidad}. No se ha registrado la elaboración.`);
+        let restante = cantidadADescontar;
         for (const { lote: anterior, disponible } of candidatos) {
           if (restante <= 0) break;
           const cantidad = Math.min(restante, disponible);
@@ -438,6 +458,10 @@ export class StockService {
         nombre: r.nombreProducto.trim(), numeroLote: r.numeroLoteProducto.trim(), codigoInterno: generarCodigoInterno('PT'), unidad: r.unidadProducto.trim(),
         cantidadInicial: r.cantidadProducida, cantidadActual: r.cantidadProducida,
         fechaElaboracion: ahora.slice(0, 10), fechaCaducidad: r.fechaCaducidadProducto, elaboracionId,
+        condicionesConservacion: r.condicionesConservacion?.trim() || undefined,
+        tipoFecha: r.tipoFechaProducto,
+        justificacionVidaUtil: r.justificacionVidaUtil?.trim() || undefined,
+        fuenteVidaUtil: r.fuenteVidaUtil?.trim() || undefined,
         declaracionesAlergenos: declaracionesHeredadas.length ? declaracionesHeredadas : undefined,
         estado: 'disponible', observaciones: r.observaciones?.trim() || undefined, createdAt: ahora, updatedAt: ahora };
       const elaboracion: Elaboracion = { id: elaboracionId, empresaId: r.empresaId, establecimientoId: r.establecimientoId,
@@ -448,6 +472,13 @@ export class StockService {
         recetaFechaRevision: r.recetaFechaRevision, recetaSnapshot: r.recetaSnapshot,
         escandalloSnapshot: r.escandalloSnapshot,
         alergenosSnapshot: snapshotAlergenos,
+        nutricionSnapshot: r.nutricionSnapshot,
+        ordenElaboracionId: r.ordenElaboracionId,
+        ordenCodigo: r.ordenCodigo,
+        condicionesConservacion: r.condicionesConservacion?.trim() || undefined,
+        tipoFechaProducto: r.tipoFechaProducto,
+        justificacionVidaUtil: r.justificacionVidaUtil?.trim() || undefined,
+        fuenteVidaUtil: r.fuenteVidaUtil?.trim() || undefined,
         createdAt: ahora, updatedAt: ahora };
       await Promise.all([tx.objectStore('productosTerminados').add(producto), tx.objectStore('elaboraciones').add(elaboracion)]);
       return { elaboracion, producto, movimientos };

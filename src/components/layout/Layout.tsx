@@ -33,7 +33,10 @@ import {
   BookOpen,
   Salad,
   ChefHat,
-  ReceiptText
+  ReceiptText,
+  ClipboardListIcon,
+  FileTextIcon,
+  CalendarDays
 } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -77,6 +80,10 @@ const navSecciones: NavSeccion[] = [
       { path: '/nutricion', label: 'Valoración nutricional', icon: <Salad className="h-5 w-5" /> },
       { path: '/recetas', label: 'Recetas maestras', icon: <ChefHat className="h-5 w-5" /> },
       { path: '/recetas', label: 'Escandallos económicos', icon: <ReceiptText className="h-5 w-5" /> },
+      { path: '/ordenes', label: 'Órdenes de elaboración', icon: <ClipboardListIcon className="h-5 w-5" /> },
+      { path: '/fichas-tecnicas', label: 'Fichas técnicas', icon: <FileTextIcon className="h-5 w-5" /> },
+      { path: '/etiquetado', label: 'Etiquetado alimentario', icon: <Tag className="h-5 w-5" /> },
+      { path: '/menus', label: 'Menús de colectividades', icon: <CalendarDays className="h-5 w-5" /> },
       { path: '/alergenos', label: 'Control de alérgenos', icon: <ShieldAlert className="h-5 w-5" /> },
       { path: '/alertas', label: 'Alertas', icon: <AlertTriangle className="h-5 w-5" /> },
       { path: '/documentos', label: 'Gestión documental', icon: <FolderOpen className="h-5 w-5" /> },

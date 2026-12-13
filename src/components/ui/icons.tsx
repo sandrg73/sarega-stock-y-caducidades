@@ -101,6 +101,9 @@ import {
   UtensilsCrossed,
   History as HistoryIcon,
   ReceiptText,
+  ClipboardList as ClipboardListIcon,
+  FileText as FileTextIcon,
+  CalendarDays,
 } from 'lucide-react';
 
 export {
@@ -206,4 +209,7 @@ export {
   UtensilsCrossed,
   HistoryIcon,
   ReceiptText,
+  ClipboardListIcon,
+  FileTextIcon,
+  CalendarDays,
 };
