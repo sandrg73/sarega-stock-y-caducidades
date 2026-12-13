@@ -323,13 +323,27 @@ export interface Documento extends BaseEntity {
   relacionadoCon?: { tipo: 'lote' | 'movimiento'; id: string }[];
 }
 
+/** Acciones registrables en el registro de auditoría local (módulo 16). */
+export type AccionAuditoria =
+  | 'create'    // Alta
+  | 'update'    // Modificación
+  | 'delete'    // Baja / archivado
+  | 'restore'   // Restauración
+  | 'stock'     // Cambio de stock (cantidad)
+  | 'fecha'     // Cambio de fecha (caducidad, apertura, límite tras apertura)
+  | 'lote'      // Cambio de lote (número de lote, código interno, lote origen)
+  | 'incidencia'// Incidencia registrada
+  | 'retirada'; // Retirada de stock
+
 export interface AuditLog extends BaseEntity {
   empresaId: string;
   establecimientoId?: string;
-  entidad: string; // 'lote', 'materiaPrima', 'movimiento', 'entrada', etc.
+  entidad: string; // 'lote', 'materiaPrima', 'movimiento', 'entrada', 'productoTerminado', etc.
   entidadId: string;
-  accion: 'create' | 'update' | 'delete' | 'restore';
-  cambios?: Record<string, { anterior: unknown; posterior: unknown }>;
+  accion: AccionAuditoria;
+  motivo?: string; // motivo declarado por el responsable
+  responsable?: string; // nombre del responsable declarado
+  cambios?: Record<string, { anterior: unknown; posterior: unknown }>; // valor anterior y valor nuevo por campo
   usuarioId?: string;
   ip?: string;
   userAgent?: string;

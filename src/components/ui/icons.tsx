@@ -81,6 +81,7 @@ import {
   QrCode,
   FolderOpen,
   HardDrive,
+  History,
   Image as ImageIcon,
   FileBarChart,
 } from 'lucide-react';
@@ -168,6 +169,7 @@ export {
   QrCode,
   FolderOpen,
   HardDrive,
+  History,
   ImageIcon,
   FileBarChart,
 };

@@ -13,6 +13,7 @@ export * from './informeExport';
 export * from './dashboardService';
 export * from './seguridadService';
 export * from './alertaService';
+export * from './auditoriaService';
 export * from './initializeData';
 export * from './csvExport';
 export * from './empresaHelper';

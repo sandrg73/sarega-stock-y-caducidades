@@ -14,6 +14,7 @@ import {
   Box,
   AlertTriangle,
   Database,
+  History,
   Menu,
   X,
   ChevronLeft,
@@ -52,6 +53,7 @@ const navItems: NavItem[] = [
   { path: '/alertas', label: 'Alertas', icon: <AlertTriangle className="h-5 w-5" /> },
   { path: '/empresas', label: 'Empresas y establecimientos', icon: <Building2 className="h-5 w-5" /> },
   { path: '/seguridad', label: 'Seguridad y copias de respaldo', icon: <Database className="h-5 w-5" /> },
+  { path: '/auditoria', label: 'Registro de auditoría', icon: <History className="h-5 w-5" /> },
   { path: '/migracion', label: 'Migración', icon: <Database className="h-5 w-5" /> },
 ];
 

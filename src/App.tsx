@@ -18,6 +18,7 @@ import Informes from "@/pages/Informes";
 import MigrationPage from "@/pages/MigrationPage";
 import Seguridad from "@/pages/Seguridad";
 import Empresas from "@/pages/Empresas";
+import Auditoria from "@/pages/Auditoria";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -42,6 +43,7 @@ const App = () => (
             <Route path="/informes" element={<Informes />} />
             <Route path="/alertas" element={<Alertas />} />
             <Route path="/seguridad" element={<Seguridad />} />
+            <Route path="/auditoria" element={<Auditoria />} />
             <Route path="/migracion" element={<MigrationPage />} />
             <Route path="/empresas" element={<Empresas />} />
             <Route path="*" element={<NotFound />} />
