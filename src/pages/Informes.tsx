@@ -43,6 +43,7 @@ const ICONO_INFORME: Partial<Record<TipoInforme, typeof Package>> = {
   perdidas: Coins,
   incidencias: AlertTriangle,
   nutricion: ShieldAlert,
+  recetas: ShieldAlert,
 };
 
 const NECESITA_LOTE: TipoInforme[] = ['retirada'];
@@ -158,7 +159,7 @@ export default function Informes() {
           <Card>
             <CardHeader>
               <CardTitle>1 · Elige el informe</CardTitle>
-              <CardDescription>17 informes disponibles, agrupados por ámbito.</CardDescription>
+              <CardDescription>18 informes disponibles, agrupados por ámbito.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
               {grupos.map(([grupo, items]) => {

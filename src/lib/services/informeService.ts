@@ -18,11 +18,12 @@ import type { ResumenPerdidas } from './movimientoService';
 import { ETIQUETA_CATEGORIA } from './documentoService';
 import { estadoNutricional, etiquetaProcedencia, validarComposicion } from '@/lib/nutricion';
 import { calcularNutricionElaboracion } from './nutricionService';
+import { calcularRecetaMaestra, recetaService } from './recetaService';
 
 /**
  * Informes y exportaciones (módulo 14).
  *
- * Recopila los datos de los 17 informes del ámbito actual (empresa y
+ * Recopila los datos de los 18 informes del ámbito actual (empresa y
  * establecimientos seleccionados) y los normaliza en un modelo común
  * (`InformeGenerado`) que consumen los exportadores PDF, Excel y CSV.
  * Los informes describen los registros existentes; no acreditan por sí
@@ -46,7 +47,8 @@ export type TipoInforme =
   | 'valoracion'
   | 'perdidas'
   | 'incidencias'
-  | 'nutricion';
+  | 'nutricion'
+  | 'recetas';
 
 export interface FiltrosInforme {
   establecimientoId?: string;
@@ -1052,6 +1054,109 @@ function informeNutricion(d: DatosInforme, f: FiltrosInforme): InformeGenerado {
     bloqueantes.length ? [`Pendientes de completar o corregir: ${bloqueantes.slice(0, 10).join(' ')}`] : []);
 }
 
+async function informeRecetas(d: DatosInforme, f: FiltrosInforme): Promise<InformeGenerado> {
+  const recetas = await recetaService.listarRecetas();
+  const recetasPorId = new Map(recetas.map(r => [r.id, r]));
+  const columnas: ColumnaInforme[] = [
+    { clave: 'codigo', titulo: 'Código', ancho: 14 },
+    { clave: 'nombre', titulo: 'Denominación', ancho: 36 },
+    { clave: 'categoria', titulo: 'Categoría', ancho: 20 },
+    { clave: 'version', titulo: 'Versión', ancho: 12, alineacion: 'right', formato: 'numero' },
+    { clave: 'fechaRevision', titulo: 'Revisión', ancho: 16, formato: 'fecha' },
+    { clave: 'pesoInicial', titulo: 'Peso inicial', ancho: 16, alineacion: 'right', formato: 'numero' },
+    { clave: 'pesoFinal', titulo: 'Peso final', ancho: 16, alineacion: 'right', formato: 'numero' },
+    { clave: 'rendimiento', titulo: 'Rendimiento (%)', ancho: 18, alineacion: 'right', formato: 'numero' },
+    { clave: 'mermas', titulo: 'Mermas', ancho: 16, alineacion: 'right', formato: 'numero' },
+    { clave: 'raciones', titulo: 'Raciones', ancho: 12, alineacion: 'right', formato: 'numero' },
+    { clave: 'gramajeRacion', titulo: 'Gramaje ración', ancho: 16, alineacion: 'right', formato: 'numero' },
+    { clave: 'subrecetas', titulo: 'Subrecetas', ancho: 30 },
+    { clave: 'coste', titulo: 'Coste estimado (€)', ancho: 20, alineacion: 'right', formato: 'moneda' },
+    { clave: 'estado', titulo: 'Estado', ancho: 16 },
+  ];
+  const filas = recetas.map(r => {
+    const resultado = calcularRecetaMaestra(r, recetasPorId, d.materiaPorId);
+    return {
+      codigo: r.codigo || '—',
+      nombre: r.nombre,
+      categoria: r.categoria ?? '—',
+      version: r.version,
+      fechaRevision: r.fechaRevision,
+      pesoInicial: redondear(resultado.pesoInicial),
+      pesoFinal: redondear(resultado.nutricional.pesoFinal),
+      rendimiento: resultado.rendimiento !== undefined ? redondear(resultado.rendimiento * 100) : null,
+      mermas: redondear(resultado.mermasTotales),
+      raciones: r.raciones ?? null,
+      gramajeRacion: r.pesoRacion ?? null,
+      subrecetas: (r.subrecetas ?? []).map(s => recetasPorId.get(s.recetaId)?.nombre ?? 'Subreceta no disponible').join(', ') || '—',
+      coste: resultado.coste ? redondear(resultado.coste.total) : null,
+      estado: r.validada ? 'Validada' : 'Sin validar',
+    };
+  });
+  const secciones: SeccionInforme[] = [{
+    titulo: 'Recetas maestras',
+    columnas,
+    filas,
+    resumen: [
+      { etiqueta: 'Recetas maestras', valor: String(recetas.length) },
+      { etiqueta: 'Con subrecetas', valor: String(recetas.filter(r => (r.subrecetas ?? []).length > 0).length) },
+      { etiqueta: 'Validadas definitivamente', valor: String(recetas.filter(r => r.validada).length) },
+    ],
+  }];
+
+  const detalleFilas: Record<string, string | number | null>[] = [];
+  for (const r of recetas) {
+    const resultado = calcularRecetaMaestra(r, recetasPorId, d.materiaPorId);
+    for (const det of resultado.resolucion.detalle) {
+      detalleFilas.push({
+        receta: `${r.codigo} · ${r.nombre}`,
+        ingrediente: det.nombre,
+        cantidad: redondear(det.cantidad),
+        unidad: det.unidad,
+        ruta: det.ruta.join(' → '),
+      });
+    }
+  }
+  if (detalleFilas.length) {
+    secciones.push({
+      titulo: 'Composición recursiva (materias primas finales)',
+      columnas: [
+        { clave: 'receta', titulo: 'Receta', ancho: 36 },
+        { clave: 'ingrediente', titulo: 'Materia prima final', ancho: 36 },
+        { clave: 'cantidad', titulo: 'Cantidad', ancho: 16, alineacion: 'right', formato: 'numero' },
+        { clave: 'unidad', titulo: 'Unidad', ancho: 14 },
+        { clave: 'ruta', titulo: 'Ruta de subrecetas', ancho: 44 },
+      ],
+      filas: detalleFilas,
+    });
+  }
+
+  const elaboracionesReceta = d.elaboraciones.filter(e => e.recetaId);
+  if (elaboracionesReceta.length) {
+    secciones.push({
+      titulo: 'Elaboraciones desde receta maestra',
+      columnas: [
+        { clave: 'receta', titulo: 'Receta aplicada', ancho: 36 },
+        { clave: 'lote', titulo: 'Lote producto', ancho: 22 },
+        { clave: 'fecha', titulo: 'Fecha', ancho: 24, formato: 'fechaHora' },
+        { clave: 'responsable', titulo: 'Responsable', ancho: 28 },
+        { clave: 'cantidad', titulo: 'Cantidad producida', ancho: 24, alineacion: 'right', formato: 'numero' },
+        { clave: 'unidad', titulo: 'Unidad', ancho: 14 },
+      ],
+      filas: elaboracionesReceta.map(e => ({
+        receta: `${e.recetaCodigo ?? ''} v${e.recetaVersion ?? ''}`.trim(),
+        lote: e.numeroLoteProducto,
+        fecha: e.fecha,
+        responsable: e.responsable,
+        cantidad: e.cantidadProducida,
+        unidad: e.unidadProducto,
+      })),
+    });
+  }
+
+  return baseInforme(d, 'recetas', 'Recetas maestras y subrecetas', 'Ficha resumida de las recetas maestras con su composición recursiva, rendimiento, mermas, raciones y coste estimado desde las materias primas finales. La nutrición, el coste y los alérgenos no se duplican en las recetas padre.', f, secciones,
+    ['Las referencias circulares están bloqueadas: ninguna receta puede contenerse a sí misma, ni directa ni indirectamente.']);
+}
+
 /** Genera el informe solicitado con los filtros indicados. */
 export async function generarInforme(tipo: TipoInforme, filtros: FiltrosInforme = {}): Promise<InformeGenerado> {
   const d = await cargarDatos();
@@ -1073,6 +1178,7 @@ export async function generarInforme(tipo: TipoInforme, filtros: FiltrosInforme 
     case 'perdidas': return informePerdidas(d, filtros);
     case 'incidencias': return informeIncidencias(d, filtros);
     case 'nutricion': return informeNutricion(d, filtros);
+    case 'recetas': return await informeRecetas(d, filtros);
   }
 }
 
@@ -1094,4 +1200,5 @@ export const CATALOGO_INFORMES: { tipo: TipoInforme; titulo: string; descripcion
   { tipo: 'perdidas', titulo: 'Pérdidas económicas', descripcion: 'Caducidades, mermas, roturas y retiradas valoradas.', grupo: 'Economía' },
   { tipo: 'incidencias', titulo: 'Incidencias y medidas correctoras', descripcion: 'Incidencias de proveedores, recepciones, movimientos y documentos.', grupo: 'Proveedores y calidad' },
   { tipo: 'nutricion', titulo: 'Valoración nutricional', descripcion: 'Composición por 100 g/ml con procedencia y cálculo de elaboraciones.', grupo: 'Proveedores y calidad' },
+  { tipo: 'recetas', titulo: 'Recetas maestras y subrecetas', descripcion: 'Composición recursiva, rendimiento, mermas, raciones y coste de las recetas maestras.', grupo: 'Proveedores y calidad' },
 ];

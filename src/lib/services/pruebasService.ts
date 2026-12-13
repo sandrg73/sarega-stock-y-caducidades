@@ -17,6 +17,9 @@ import { resolverCodigo } from './codigoService';
 import { dashboardService } from './dashboardService';
 import { consultarAuditoria } from './auditoriaService';
 import { nutricionService, calcularNutricionReceta } from './nutricionService';
+import {
+  recetaService, calcularRecetaMaestra, escalarReceta, resolverReceta, detectarCiclo,
+} from './recetaService';
 import { normalizarNutricion, validarComposicion, energiaDesdeMacros } from '@/lib/nutricion';
 import { VERSION_APP } from '@/lib/version';
 
@@ -453,7 +456,7 @@ const PRUEBAS: DefinicionPrueba[] = [
   {
     id: 'informes',
     titulo: 'Los informes se generan correctamente',
-    descripcion: 'Genera los 17 informes del catálogo con los datos de pruebas y comprueba que contienen filas y corresponden a la empresa ficticia.',
+    descripcion: 'Genera los 18 informes del catálogo con los datos de pruebas y comprueba que contienen filas y corresponden a la empresa ficticia.',
     ejecutar: async ctx => {
       const loteId = exigirLoteAceptado(ctx);
       // Datos de apoyo: un lote con consumo preferente superado y una merma registrada.
@@ -470,6 +473,14 @@ const PRUEBAS: DefinicionPrueba[] = [
         loteId, cantidad: 1, subtipo: 'merma',
         motivo: 'Prueba de pérdidas e incidencias', responsable: RESPONSABLE,
       });
+      // Dato de apoyo para el informe de recetas maestras (módulo 22).
+      await recetaService.guardarReceta({
+        nombre: `${PREFIJO_PRUEBA} — Receta para informes`,
+        categoria: 'Pruebas',
+        ingredientes: [{ materiaPrimaId: ctx.materiaPrimaId, cantidad: 1, unidad: 'kg' }],
+        subrecetas: [],
+        pesoFinal: 1000, unidadFinal: 'g', raciones: 4, pesoRacion: 250,
+      }, undefined, { responsable: RESPONSABLE, motivo: 'Dato de prueba para informes' });
 
       for (const { tipo } of CATALOGO_INFORMES) {
         const filtros = tipo === 'retirada'
@@ -644,6 +655,151 @@ const PRUEBAS: DefinicionPrueba[] = [
     },
   },
   {
+    id: 'recetas',
+    titulo: 'Recetas maestras: subrecetas, ciclos, escalado y versiones',
+    descripcion: 'Comprueba el código automático, la composición recursiva sin duplicar nutrición/coste/alérgenos, el bloqueo de referencias circulares, el escalado por peso y raciones, el historial de versiones y la elaboración desde receta con copia inmutable. Todo con datos ficticios de la empresa de pruebas.',
+    ejecutar: async ctx => {
+      const db = await getDB();
+      const materiaPrueba = await db.get('materiasPrimas', ctx.materiaPrimaId);
+      assert(materiaPrueba, 'No se encuentra la materia prima de pruebas.');
+      // Composición completa y precio para el coste (datos ficticios de prueba).
+      await nutricionService.guardarComposicion(ctx.materiaPrimaId, normalizarNutricion({
+        base: '100g',
+        valores: {
+          energiaKj: 1500, energiaKcal: 360, grasas: 12, saturadas: 4, monoinsaturadas: 5, poliinsaturadas: 2,
+          hidratos: 45, azucares: 10, polialcoholes: 0, almidon: 30, fibra: 3, proteinas: 8, sal: 0.5, sodio: 200,
+        },
+        procedencia: {
+          tipo: 'ficha_tecnica_proveedor', detalle: 'Ficha técnica de prueba', fecha: '2026-01-15',
+          version: 'Rev. 1', responsable: RESPONSABLE,
+        },
+      }));
+      const materiaConComposicion = await db.get('materiasPrimas', ctx.materiaPrimaId);
+      assert(materiaConComposicion, 'No se encuentra la materia prima de pruebas tras guardar su composición.');
+      await db.put('materiasPrimas', {
+        ...materiaConComposicion, precioUnitario: 2, declaracionesAlergenos: [
+          { grupo: 'gluten', estado: 'ingrediente', fuente: 'Ficha técnica de prueba', fecha: '2026-01-15', responsable: RESPONSABLE },
+        ],
+        updatedAt: new Date().toISOString(),
+      });
+
+      // 1) Subreceta base: 1 kg de materia prima → 1000 g finales.
+      const base = await recetaService.guardarReceta({
+        nombre: `${PREFIJO_PRUEBA} — Subreceta base`,
+        categoria: 'Pruebas',
+        ingredientes: [{ materiaPrimaId: ctx.materiaPrimaId, cantidad: 1, unidad: 'kg' }],
+        subrecetas: [],
+        pesoFinal: 1000, unidadFinal: 'g', raciones: 4, pesoRacion: 250,
+        procedimiento: 'Mezclar (prueba).', equipos: 'Bowl de pruebas',
+        tiempoMinutos: 10, temperaturaCelsius: 20,
+        condicionesConservacion: 'Ambiente (prueba)', vidaUtilDias: 7,
+        formatoEnvasado: 'Bowl de pruebas', instruccionesUtilizacion: 'Usar en la receta padre (prueba).',
+        observaciones: 'Subreceta ficticia de pruebas.',
+      }, undefined, { responsable: RESPONSABLE, motivo: 'Alta de prueba' });
+      assert(/^REC-\d{4}$/.test(base.codigo), `El código automático no tiene el formato REC-####: ${base.codigo}`);
+      assertEq(base.version, 1, 'La primera versión debería ser la 1');
+      assert(base.historial.length === 1, 'La versión inicial no se ha conservado en el historial.');
+
+      // 2) Receta padre que usa la subreceta: 500 g de subreceta + 500 g de materia prima.
+      const padre = await recetaService.guardarReceta({
+        nombre: `${PREFIJO_PRUEBA} — Receta padre`,
+        categoria: 'Pruebas',
+        ingredientes: [{ materiaPrimaId: ctx.materiaPrimaId, cantidad: 0.5, unidad: 'kg' }],
+        subrecetas: [{ recetaId: base.id, cantidad: 500, unidad: 'g' }],
+        pesoFinal: 1000, unidadFinal: 'g', raciones: 4, pesoRacion: 250,
+        mermas: { preparacion: 50, coccion: 0, envasado: 0, otras: 0 },
+      }, undefined, { responsable: RESPONSABLE, motivo: 'Alta de prueba' });
+      assert(padre.codigo !== base.codigo, 'Los códigos automáticos deben ser únicos.');
+
+      const recetas = await recetaService.listarRecetas();
+      const porId = new Map(recetas.map(r => [r.id, r]));
+      const materias = await recetaService.materias();
+      const materiasPorId = new Map(materias.map(m => [m.id, m]));
+
+      // 3) Resolución recursiva: la subreceta aporta 0,5 kg de la materia prima final.
+      const resolucion = resolverReceta(padre, porId, materiasPorId);
+      assert(resolucion.completa, `La resolución recursiva no debería tener bloqueantes: ${resolucion.bloqueantes.join(' ')}`);
+      const totalMateria = resolucion.detalle
+        .filter(d => d.materiaPrimaId === ctx.materiaPrimaId)
+        .reduce((s, d) => s + d.cantidad, 0);
+      assert(Math.abs(totalMateria - 1) < 1e-9, `La cantidad final de materia prima debería ser 1 kg y es ${totalMateria} kg.`);
+      assert(resolucion.subrecetasUsadas.some(u => u.recetaId === base.id), 'La subreceta utilizada no se ha registrado en la resolución.');
+      assert(Math.abs(resolucion.pesoInicial - 1000) < 1e-9, `El peso inicial debería ser 1000 g y es ${resolucion.pesoInicial} g.`);
+
+      // 4) Nutrición, coste y alérgenos derivados sin duplicar en la padre.
+      const calculo = calcularRecetaMaestra(padre, porId, materiasPorId);
+      assert(calculo.nutricional.por100g?.energiaKcal !== undefined, 'La nutrición recursiva por 100 g no produce energía.');
+      assert(Math.abs(calculo.nutricional.por100g!.energiaKcal! - 360) < 0.001, 'La energía por 100 g recursiva debería coincidir con la composición.');
+      assert(calculo.coste && Math.abs(calculo.coste.total - 2) < 1e-9, `El coste recursivo debería ser 2 € y es ${calculo.coste?.total}.`);
+      assertEq(calculo.alergenos.gluten, 'ingrediente', 'El alérgeno de la materia prima final no se hereda recursivamente');
+      assert(Math.abs(calculo.mermasTotales - 50) < 1e-9, 'Las mermas declaradas no se suman correctamente.');
+
+      // 5) Referencias circulares bloqueadas (directa e indirecta).
+      await assertRejects(
+        () => recetaService.guardarReceta({
+          nombre: `${PREFIJO_PRUEBA} — Ciclo directo`,
+          ingredientes: [{ materiaPrimaId: ctx.materiaPrimaId, cantidad: 1, unidad: 'kg' }],
+          subrecetas: [{ recetaId: padre.id, cantidad: 100, unidad: 'g' }],
+          pesoFinal: 1000, unidadFinal: 'g',
+        }, base.id),
+        'circular',
+      );
+      const cicloIndirecto = detectarCiclo(recetas, base.id, [{ recetaId: padre.id, cantidad: 100, unidad: 'g' }]);
+      assert(!!cicloIndirecto, 'No se detecta el ciclo indirecto base → padre → base.');
+
+      // 6) Escalado por peso y por raciones.
+      const porPeso = escalarReceta(padre, porId, materiasPorId, { pesoFinal: 2000, unidadFinal: 'g' });
+      assert(Math.abs(porPeso.factor - 2) < 1e-9, `El factor de escalado por peso debería ser 2 y es ${porPeso.factor}.`);
+      assert(Math.abs(porPeso.pesoInicial - 2000) < 1e-9, 'El peso inicial escalado no coincide.');
+      const porRaciones = escalarReceta(padre, porId, materiasPorId, { raciones: 8 });
+      assert(Math.abs(porRaciones.factor - 2) < 1e-9, `El factor de escalado por raciones debería ser 2 y es ${porRaciones.factor}.`);
+      assert(Math.abs(porRaciones.mermasTotales - 100) < 1e-9, 'Las mermas escaladas no coinciden.');
+
+      // 7) Historial de versiones: al modificar se conserva la composición exacta anterior.
+      const modificada = await recetaService.guardarReceta({
+        nombre: padre.nombre,
+        categoria: padre.categoria,
+        ingredientes: [{ materiaPrimaId: ctx.materiaPrimaId, cantidad: 0.25, unidad: 'kg' }],
+        subrecetas: [{ recetaId: base.id, cantidad: 500, unidad: 'g' }],
+        pesoFinal: 750, unidadFinal: 'g', raciones: 3, pesoRacion: 250,
+        mermas: padre.mermas,
+      }, padre.id, { responsable: RESPONSABLE, motivo: 'Ajuste de prueba' });
+      assertEq(modificada.version, 2, 'La versión debería incrementarse a 2');
+      assert(modificada.historial.length === 2, 'El historial debería conservar 2 versiones.');
+      const v1 = modificada.historial.find(h => h.version === 1);
+      assert(v1 && v1.snapshot.ingredientes[0]?.cantidad === 0.5, 'La versión 1 no conserva la cantidad exacta original (0,5 kg).');
+      assertEq(v1?.motivo, 'Alta de prueba', 'La versión 1 no conserva su motivo.');
+
+      // 8) Elaboración desde receta: descuenta materias primas finales y guarda la copia inmutable.
+      const { elaboracion, producto } = await stockService.registrarElaboracionAmbito({
+        establecimientoId: ctx.establecimientoId,
+        nombreProducto: modificada.nombre,
+        numeroLoteProducto: `${PREFIJO_PRUEBA}-RECETA-001`,
+        unidadProducto: 'g',
+        cantidadProducida: 750,
+        ingredientes: [{ materiaPrimaId: ctx.materiaPrimaId, cantidad: 0.75, estrategia: 'FEFO' }],
+        responsable: RESPONSABLE,
+        recetaId: modificada.id,
+        recetaCodigo: modificada.codigo,
+        recetaVersion: modificada.version,
+        recetaFechaRevision: modificada.fechaRevision,
+        recetaSnapshot: JSON.parse(JSON.stringify(modificada)) as unknown,
+      });
+      assertEq(elaboracion.recetaCodigo, modificada.codigo, 'La elaboración no conserva el código de la receta');
+      assertEq(elaboracion.recetaVersion, 2, 'La elaboración no conserva la versión aplicada');
+      const snapshot = elaboracion.recetaSnapshot as { version?: number } | undefined;
+      assert(snapshot?.version === 2, 'La elaboración no conserva la copia inmutable de la fórmula.');
+      assert(producto.cantidadActual === 750, 'El producto terminado no se ha creado con la cantidad producida.');
+
+      // 9) Informe de recetas maestras generado.
+      const informe = await generarInforme('recetas');
+      assert(informe.empresa.id === ctx.empresaId, 'El informe de recetas no corresponde a la empresa de pruebas.');
+      assert(informe.secciones.length >= 1, 'El informe de recetas no tiene secciones.');
+      const filas = informe.secciones.reduce((s, sec) => s + sec.filas.length, 0);
+      assert(filas >= 1, 'El informe de recetas no contiene filas con los datos de pruebas.');
+    },
+  },
+  {
     id: 'entorno',
     titulo: 'La aplicación funciona en ordenador y móvil',
     descripcion: 'Comprueba el entorno de ejecución: raíz de la aplicación, tamaño de pantalla válido, IndexedDB, manifiesto PWA y service worker registrado.',
@@ -680,6 +836,7 @@ const PRUEBAS: DefinicionPrueba[] = [
         ['panel', dashboardService],
         ['auditoría', consultarAuditoria],
         ['valoración nutricional', nutricionService],
+        ['recetas maestras', recetaService],
         ['códigos', resolverCodigo],
         ['configuración', configuracionRepository],
       ];

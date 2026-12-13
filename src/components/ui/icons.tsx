@@ -89,6 +89,17 @@ import {
   MinusCircle,
   Circle,
   Salad,
+  ChefHat,
+  BookOpenCheck,
+  Scale,
+  Layers,
+  Camera,
+  Clock3,
+  Thermometer,
+  Snowflake,
+  PackageCheck,
+  UtensilsCrossed,
+  History as HistoryIcon,
 } from 'lucide-react';
 
 export {
@@ -182,4 +193,15 @@ export {
   MinusCircle,
   Circle,
   Salad,
+  ChefHat,
+  BookOpenCheck,
+  Scale,
+  Layers,
+  Camera,
+  Clock3,
+  Thermometer,
+  Snowflake,
+  PackageCheck,
+  UtensilsCrossed,
+  HistoryIcon,
 };

@@ -8,7 +8,7 @@ import { resolverCodigo } from './codigoService';
  * (empresa y establecimiento seleccionados) y devuelve rutas directas a cada ficha.
  */
 
-export type TipoResultadoBusqueda = 'proveedor' | 'materiaPrima' | 'lote' | 'entrada';
+export type TipoResultadoBusqueda = 'proveedor' | 'materiaPrima' | 'lote' | 'entrada' | 'receta';
 
 export interface ResultadoBusqueda {
   tipo: TipoResultadoBusqueda;
@@ -26,6 +26,7 @@ const ETIQUETA_TIPO: Record<TipoResultadoBusqueda, string> = {
   materiaPrima: 'Materia prima',
   lote: 'Lote',
   entrada: 'Entrada',
+  receta: 'Receta maestra',
 };
 
 export { ETIQUETA_TIPO };
@@ -41,11 +42,12 @@ export async function buscarGlobal(texto: string, limite = 12): Promise<Resultad
   const incluye = ambito.incluye;
 
   const db = await getDB();
-  const [proveedores, materias, lotes, entradas] = await Promise.all([
+  const [proveedores, materias, lotes, entradas, configuraciones] = await Promise.all([
     db.getAllFromIndex('proveedores', 'by-empresa', empresaId),
     db.getAllFromIndex('materiasPrimas', 'by-empresa', empresaId),
     db.getAllFromIndex('lotes', 'by-empresa', empresaId),
     db.getAllFromIndex('entradas', 'by-empresa', empresaId),
+    db.getAllFromIndex('configuracion', 'by-empresa-clave', [empresaId, 'recetas_nutricionales']),
   ]);
 
   const nombreMateria = new Map(materias.map(m => [m.id, m.nombre]));
@@ -102,6 +104,25 @@ export async function buscarGlobal(texto: string, limite = 12): Promise<Resultad
         ruta: `/entradas`,
       });
     }
+  }
+
+  // Recetas maestras (módulo 22): se leen del almacén de configuración.
+  const registroRecetas = configuraciones.find(c => !c.deletedAt);
+  if (registroRecetas) {
+    try {
+      const recetas = JSON.parse(registroRecetas.valor) as Array<{ id: string; codigo?: string; nombre?: string; categoria?: string; deletedAt?: string }>;
+      for (const r of recetas) {
+        if (r.deletedAt) continue;
+        const campos = [r.codigo, r.nombre, r.categoria];
+        if (campos.some(c => c && normalizar(c).includes(termino))) {
+          resultados.push({
+            tipo: 'receta', id: r.id, titulo: r.nombre ?? 'Receta maestra',
+            detalle: [r.codigo, r.categoria].filter(Boolean).join(' · ') || 'Receta maestra',
+            ruta: `/recetas?receta=${encodeURIComponent(r.id)}`,
+          });
+        }
+      }
+    } catch { /* el almacén de recetas no es crítico para el buscador */ }
   }
 
   return resultados.slice(0, limite);

@@ -23,6 +23,12 @@ export interface ElaboracionRequest {
   cantidadProducida: number; fechaCaducidadProducto?: string;
   ingredientes: IngredienteRequest[];
   responsable: string; fecha?: string; observaciones?: string;
+  /** Receta maestra de origen (módulo 22): se guarda copia inmutable de la fórmula aplicada. */
+  recetaId?: string;
+  recetaCodigo?: string;
+  recetaVersion?: number;
+  recetaFechaRevision?: string;
+  recetaSnapshot?: unknown;
 }
 
 export interface ElaboracionResult { elaboracion: Elaboracion; producto: ProductoTerminado; movimientos: Movimiento[] }
@@ -407,7 +413,10 @@ export class StockService {
       const elaboracion: Elaboracion = { id: elaboracionId, empresaId: r.empresaId, establecimientoId: r.establecimientoId,
         productoTerminadoId: productoId, numeroLoteProducto: r.numeroLoteProducto.trim(), fecha: ahora,
         responsable: r.responsable.trim(), ingredientes, cantidadProducida: r.cantidadProducida, unidadProducto: r.unidadProducto.trim(),
-        costeTotal: hayCoste ? redondear(costeTotal) : undefined, observaciones: r.observaciones?.trim() || undefined, createdAt: ahora, updatedAt: ahora };
+        costeTotal: hayCoste ? redondear(costeTotal) : undefined, observaciones: r.observaciones?.trim() || undefined,
+        recetaId: r.recetaId, recetaCodigo: r.recetaCodigo, recetaVersion: r.recetaVersion,
+        recetaFechaRevision: r.recetaFechaRevision, recetaSnapshot: r.recetaSnapshot,
+        createdAt: ahora, updatedAt: ahora };
       await Promise.all([tx.objectStore('productosTerminados').add(producto), tx.objectStore('elaboraciones').add(elaboracion)]);
       return { elaboracion, producto, movimientos };
     })();

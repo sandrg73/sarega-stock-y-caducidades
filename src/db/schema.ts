@@ -308,6 +308,16 @@ export interface Elaboracion extends BaseEntity {
   unidadProducto: string;
   costeTotal?: number;
   observaciones?: string;
+  /** Receta maestra utilizada (módulo 22), si la elaboración procede de una. */
+  recetaId?: string;
+  /** Código automático de la receta maestra en el momento de elaborar. */
+  recetaCodigo?: string;
+  /** Versión de la receta maestra aplicada en esta elaboración. */
+  recetaVersion?: number;
+  /** Fecha de revisión de la receta maestra aplicada. */
+  recetaFechaRevision?: string;
+  /** Composición exacta aplicada (copia inmutable de la receta en esta elaboración). */
+  recetaSnapshot?: unknown;
 }
 
 export interface Documento extends BaseEntity {

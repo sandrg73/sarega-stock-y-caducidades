@@ -20,8 +20,9 @@ import { exportToCSV } from '@/lib/services/csvExport';
 import { estadoNutricional, etiquetaProcedencia, validarComposicion } from '@/lib/nutricion';
 import type { Elaboracion, MateriaPrima, ProductoTerminado } from '@/db/schema';
 import {
-  calcularNutricionElaboracion, calcularNutricionReceta, nutricionService,
+  calcularNutricionElaboracion, nutricionService,
 } from '@/lib/services/nutricionService';
+import { calcularRecetaMaestra } from '@/lib/services/recetaService';
 import type { DatosReceta, IngredienteReceta, Receta } from '@/lib/services/nutricionService';
 import {
   aplicarImportacionNutricional, plantillaCSV, previsualizarImportacionNutricional,
@@ -100,10 +101,11 @@ export default function Nutricion() {
     });
   }, [materias, busqueda, filtroEstado]);
 
+  const recetasPorId = useMemo(() => new Map(recetas.map(r => [r.id, r])), [recetas]);
   const recetaSeleccionada = recetas.find(r => r.id === recetaSeleccionadaId);
   const resultadoReceta = useMemo(
-    () => recetaSeleccionada ? calcularNutricionReceta(recetaSeleccionada.ingredientes, materiasPorId, recetaSeleccionada) : null,
-    [recetaSeleccionada, materiasPorId],
+    () => recetaSeleccionada ? calcularRecetaMaestra(recetaSeleccionada, recetasPorId, materiasPorId).nutricional : null,
+    [recetaSeleccionada, recetasPorId, materiasPorId],
   );
 
   const elaboracionSeleccionada = elaboraciones.find(e => e.id === elaboracionSeleccionadaId);
@@ -333,9 +335,9 @@ export default function Nutricion() {
       <Card className="rounded-2xl">
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <CardTitle className="flex items-center gap-2"><ChefHat className="size-5 text-primary" aria-hidden="true" />Recetas y productos elaborados</CardTitle>
+            <CardTitle className="flex items-center gap-2"><ChefHat className="size-5 text-primary" aria-hidden="true" />Recetas maestras y productos elaborados</CardTitle>
             <CardDescription>
-              Fórmula con cantidades, parte comestible, rendimiento, pérdidas/ganancias de agua, raciones y envase. El lote concreto se elige al elaborar (Movimientos → Elaboración).
+              Fórmula con cantidades, parte comestible, rendimiento, pérdidas/ganancias de agua, raciones y envase. Las subrecetas se resuelven recursivamente. Gestiona la ficha completa (procedimiento, equipos, conservación, versiones) en <Link to="/recetas" className="font-medium text-primary underline-offset-4 hover:underline">Recetas maestras</Link>.
             </CardDescription>
           </div>
           <Button className="rounded-xl" onClick={() => setRecetaEditando('nueva')} disabled={cargando || !!error}><Plus className="mr-2 size-4" />Nueva receta</Button>
@@ -348,7 +350,7 @@ export default function Nutricion() {
                 <div className="grid gap-3 sm:grid-cols-[2fr_auto_auto]">
                   <select className={SELECT} aria-label="Seleccionar receta" value={recetaSeleccionadaId} onChange={e => setRecetaSeleccionadaId(e.target.value)}>
                     <option value="">Selecciona una receta para ver su cálculo…</option>
-                    {recetas.map(r => <option key={r.id} value={r.id}>{r.nombre}{r.validada ? ' · validada' : ''}</option>)}
+                    {recetas.map(r => <option key={r.id} value={r.id}>{r.codigo ? `${r.codigo} · ` : ''}{r.nombre}{r.validada ? ' · validada' : ''}</option>)}
                   </select>
                   {recetaSeleccionada && (
                     <>
@@ -575,6 +577,22 @@ function FormularioReceta({ receta, materias, onCerrar, onGuardado }: {
         pesoUnidad: num(pesoUnidad),
         pesoEnvaseGramos: num(pesoEnvase),
         energiaDeclaradaKcal: num(energiaDeclaradaKcal),
+        // Se conservan los metadatos de la receta maestra (módulo 22) que este
+        // formulario rápido no edita: categoría, subrecetas, procedimiento…
+        categoria: receta?.categoria,
+        subrecetas: receta?.subrecetas,
+        pesoInicial: receta?.pesoInicial,
+        mermas: receta?.mermas,
+        procedimiento: receta?.procedimiento,
+        equipos: receta?.equipos,
+        tiempoMinutos: receta?.tiempoMinutos,
+        temperaturaCelsius: receta?.temperaturaCelsius,
+        condicionesConservacion: receta?.condicionesConservacion,
+        vidaUtilDias: receta?.vidaUtilDias,
+        formatoEnvasado: receta?.formatoEnvasado,
+        instruccionesUtilizacion: receta?.instruccionesUtilizacion,
+        fotografia: receta?.fotografia,
+        observaciones: receta?.observaciones,
         productoTerminadoId: receta?.productoTerminadoId,
         elaboracionId: receta?.elaboracionId,
         validada: receta?.validada,

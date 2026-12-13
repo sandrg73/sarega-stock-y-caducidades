@@ -10,6 +10,8 @@ import type {
 import { ambitoInventario, getCurrentEmpresaId } from './empresaHelper';
 import { materiaPrimaService } from './materiaPrimaService';
 import { registrarAccion } from './auditoriaService';
+import { recetaService } from './recetaService';
+import type { Receta as RecetaMaestra } from './recetaService';
 
 /**
  * Valoración nutricional (módulo 21): composición de materias primas con
@@ -66,24 +68,14 @@ export interface ParametrosElaboracion {
   energiaDeclaradaKj?: number;
 }
 
-export interface Receta extends ParametrosElaboracion {
-  id: string;
-  empresaId: string;
-  nombre: string;
-  descripcion?: string;
-  ingredientes: IngredienteReceta[];
-  /** Producto terminado asociado (si la receta se elaboró). */
-  productoTerminadoId?: string;
-  elaboracionId?: string;
-  validada?: boolean;
-  validadaPor?: string;
-  fechaValidacion?: string;
-  createdAt: string;
-  updatedAt: string;
-  deletedAt?: string;
-}
+/**
+ * Receta del módulo 21. Desde el módulo 22 las recetas maestras viven en
+ * `recetaService` (con subrecetas, versiones y metadatos completos); este
+ * tipo se conserva como alias compatible para las páginas existentes.
+ */
+export type Receta = RecetaMaestra;
 
-export type DatosReceta = Omit<Receta, 'id' | 'empresaId' | 'createdAt' | 'updatedAt' | 'deletedAt'>;
+export type DatosReceta = Omit<Receta, 'id' | 'empresaId' | 'codigo' | 'version' | 'fechaRevision' | 'historial' | 'createdAt' | 'updatedAt' | 'deletedAt' | 'subrecetas'> & { subrecetas?: RecetaMaestra['subrecetas'] };
 
 /* ------------------------------ Motor de cálculo ------------------------------ */
 
@@ -372,63 +364,6 @@ export function calcularNutricionElaboracion(
   return calcularNutricionReceta(ingredientes, materiasPorId, params);
 }
 
-/* ------------------------------ Persistencia de recetas ------------------------------ */
-
-const CLAVE_RECETAS = 'recetas_nutricionales';
-
-async function leerRecetas(empresaId: string): Promise<Receta[]> {
-  const db = await getDB();
-  const todas = await db.getAllFromIndex('configuracion', 'by-empresa-clave', [empresaId, CLAVE_RECETAS]);
-  const registro = todas.find(r => !r.deletedAt);
-  if (!registro) return [];
-  try {
-    const parsed = JSON.parse(registro.valor) as Receta[];
-    return Array.isArray(parsed) ? parsed.filter(r => !r.deletedAt) : [];
-  } catch { return []; }
-}
-
-async function guardarRecetas(empresaId: string, recetas: Receta[]): Promise<void> {
-  const db = await getDB();
-  const existentes = await db.getAllFromIndex('configuracion', 'by-empresa-clave', [empresaId, CLAVE_RECETAS]);
-  const ahora = new Date().toISOString();
-  const previo = existentes.find(r => !r.deletedAt);
-  const registro = {
-    id: previo?.id ?? crypto.randomUUID(),
-    empresaId, clave: CLAVE_RECETAS,
-    valor: JSON.stringify(recetas),
-    descripcion: 'Recetas y productos elaborados (módulo 21)',
-    createdAt: previo?.createdAt ?? ahora, updatedAt: ahora,
-  };
-  await db.put('configuracion', registro);
-}
-
-function validarReceta(datos: DatosReceta): DatosReceta {
-  if (!datos.nombre?.trim()) throw new Error('Indica el nombre de la receta o producto elaborado.');
-  if (!datos.ingredientes?.length) throw new Error('Añade al menos un ingrediente a la receta.');
-  for (const ing of datos.ingredientes) {
-    if (!ing.materiaPrimaId) throw new Error('Selecciona la materia prima de cada ingrediente.');
-    if (!Number.isFinite(ing.cantidad) || ing.cantidad <= 0) throw new Error('La cantidad de cada ingrediente debe ser positiva.');
-    if (ing.fraccionComestible !== undefined && (ing.fraccionComestible <= 0 || ing.fraccionComestible > 1)) {
-      throw new Error('La parte comestible debe estar entre 0 y 1 (1 = todo comestible).');
-    }
-    if (ing.factorRetencion !== undefined && (ing.factorRetencion < 0 || ing.factorRetencion > 1)) {
-      throw new Error('El factor de retención debe estar entre 0 y 1.');
-    }
-  }
-  const numeros: Array<[number | undefined, string]> = [
-    [datos.pesoFinal, 'Peso final'], [datos.pesoRacion, 'Peso de la ración'], [datos.pesoUnidad, 'Peso por unidad'],
-    [datos.pesoEnvaseGramos, 'Peso del envase'], [datos.perdidaAguaGramos, 'Pérdida de agua'], [datos.gananciaAguaGramos, 'Ganancia de agua'],
-    [datos.densidadFinalGml, 'Densidad final'], [datos.energiaDeclaradaKcal, 'Energía declarada (kcal)'], [datos.energiaDeclaradaKj, 'Energía declarada (kJ)'],
-  ];
-  for (const [valor, etiqueta] of numeros) {
-    if (valor !== undefined && (!Number.isFinite(valor) || valor < 0)) throw new Error(`${etiqueta}: introduce un número igual o mayor que cero.`);
-  }
-  if (datos.raciones !== undefined && (!Number.isFinite(datos.raciones) || datos.raciones <= 0)) {
-    throw new Error('El número de raciones debe ser mayor que cero.');
-  }
-  return { ...datos, nombre: datos.nombre.trim() };
-}
-
 export class NutricionService {
   private async empresaId(): Promise<string> {
     const id = await getCurrentEmpresaId();
@@ -486,73 +421,24 @@ export class NutricionService {
     return actualizada;
   }
 
-  /** Lista las recetas de la empresa actual. */
+  /** Lista las recetas de la empresa actual (delegado en recetas maestras, módulo 22). */
   async listarRecetas(): Promise<Receta[]> {
-    const empresaId = await this.empresaId();
-    return leerRecetas(empresaId);
+    return recetaService.listarRecetas();
   }
 
-  /** Crea o actualiza una receta. */
+  /** Crea o actualiza una receta (delegado en recetas maestras, módulo 22). */
   async guardarReceta(datos: DatosReceta, id?: string): Promise<Receta> {
-    const empresaId = await this.empresaId();
-    const validados = validarReceta(datos);
-    const recetas = await leerRecetas(empresaId);
-    const ahora = new Date().toISOString();
-    const anterior = id ? recetas.find(r => r.id === id) : undefined;
-    if (id && !anterior) throw new Error('No se encontró la receta.');
-    const receta: Receta = {
-      ...anterior, ...validados, empresaId,
-      id: anterior?.id ?? crypto.randomUUID(),
-      createdAt: anterior?.createdAt ?? ahora, updatedAt: ahora,
-    };
-    const siguientes = anterior ? recetas.map(r => r.id === id ? receta : r) : [...recetas, receta];
-    await guardarRecetas(empresaId, siguientes);
-    await registrarAccion({
-      empresaId, entidad: 'receta', entidadId: receta.id, accion: anterior ? 'update' : 'create',
-      motivo: anterior ? 'Modificación de receta' : 'Alta de receta',
-      cambios: { nombre: { anterior: anterior?.nombre ?? null, posterior: receta.nombre } },
-    });
-    return receta;
+    return recetaService.guardarReceta(datos, id);
   }
 
-  /** Archiva una receta (no se borra físicamente). */
+  /** Archiva una receta (delegado en recetas maestras, módulo 22). */
   async eliminarReceta(id: string): Promise<boolean> {
-    const empresaId = await this.empresaId();
-    const recetas = await leerRecetas(empresaId);
-    const receta = recetas.find(r => r.id === id);
-    if (!receta) return false;
-    const siguientes = recetas.filter(r => r.id !== id);
-    await guardarRecetas(empresaId, siguientes);
-    await registrarAccion({
-      empresaId, entidad: 'receta', entidadId: id, accion: 'delete',
-      motivo: 'Receta archivada', cambios: { nombre: { anterior: receta.nombre, posterior: null } },
-    });
-    return true;
+    return recetaService.eliminarReceta(id);
   }
 
-  /** Valida definitivamente una receta: bloquea si falta información esencial. */
+  /** Valida definitivamente una receta (delegado en recetas maestras, módulo 22). */
   async validarReceta(id: string, responsable: string): Promise<Receta> {
-    if (!responsable.trim()) throw new Error('Indica el responsable de la validación nutricional.');
-    const empresaId = await this.empresaId();
-    const recetas = await leerRecetas(empresaId);
-    const receta = recetas.find(r => r.id === id);
-    if (!receta) throw new Error('No se encontró la receta.');
-    const materias = await this.materias();
-    const resultado = calcularNutricionReceta(receta.ingredientes, new Map(materias.map(m => [m.id, m])), receta);
-    if (!resultado.completa) {
-      throw new Error(`No se puede validar definitivamente: ${resultado.bloqueantes.join(' ')}`);
-    }
-    const validada: Receta = {
-      ...receta, validada: true, validadaPor: responsable.trim(),
-      fechaValidacion: new Date().toISOString().slice(0, 10), updatedAt: new Date().toISOString(),
-    };
-    await guardarRecetas(empresaId, recetas.map(r => r.id === id ? validada : r));
-    await registrarAccion({
-      empresaId, entidad: 'receta', entidadId: id, accion: 'update',
-      motivo: 'Validación definitiva de la receta', responsable: responsable.trim(),
-      cambios: { validada: { anterior: false, posterior: true } },
-    });
-    return validada;
+    return recetaService.validarReceta(id, responsable);
   }
 
   /** Elaboraciones del ámbito actual (para calcular su nutrición). */
