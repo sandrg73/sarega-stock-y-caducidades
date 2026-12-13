@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import type { FormEvent } from 'react';
 import { ArrowRightLeft, ChefHat, Download, Plus, Search, ShoppingBag, Tag, TrendingDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -60,6 +60,7 @@ export default function Movimientos() {
   const [productosTerminados, setProductosTerminados] = useState<ProductoTerminado[]>([]);
   const { toast } = useToast();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
   const cargar = useCallback(async () => {
     setCargando(true); setError('');
@@ -75,6 +76,15 @@ export default function Movimientos() {
     finally { setCargando(false); }
   }, []);
   useEffect(() => { void cargar(); }, [cargar]);
+
+  // Filtro inicial desde el buscador global / lector de códigos (?producto=<id>):
+  // muestra los movimientos del producto terminado indicado.
+  useEffect(() => {
+    const id = searchParams.get('producto');
+    if (!id) return;
+    const prod = productosTerminados.find(p => p.id === id);
+    if (prod) setBusqueda(`${prod.nombre} ${prod.numeroLote}`);
+  }, [searchParams, productosTerminados]);
 
   const visibles = useMemo(() => {
     if (!catalogo) return [];

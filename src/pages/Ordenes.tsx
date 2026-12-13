@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
-  AlertTriangle, CalendarClock, CheckCircle2, ClipboardList, Play, Plus, Search, X,
+  AlertTriangle, CalendarClock, CheckCircle2, ClipboardList, Play, Plus, ScanBarcode, Search, X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -15,7 +15,8 @@ import { useToast } from '@/components/ui/use-toast';
 import { ConfirmacionDialog, type SolicitudConfirmacion } from '@/components/ConfirmacionDialog';
 import { AyudaContextual } from '@/components/AyudaContextual';
 import { ordenElaboracionService, etiquetaEstadoOrden } from '@/lib/services/ordenElaboracionService';
-import type { OrdenElaboracion, ControlElaboracion } from '@/lib/services/ordenElaboracionService';
+import type { OrdenElaboracion, ControlElaboracion, DisponibilidadOrden } from '@/lib/services/ordenElaboracionService';
+import { LectorCodigo } from '@/components/LectorCodigo';
 import { recetaService } from '@/lib/services/recetaService';
 import type { Receta } from '@/lib/services/recetaService';
 import { ambitoInventario } from '@/lib/services/empresaHelper';
@@ -45,9 +46,11 @@ export default function Ordenes() {
   const [seleccionadaId, setSeleccionadaId] = useState('');
   const [creando, setCreando] = useState(false);
   const [ejecutando, setEjecutando] = useState<OrdenElaboracion | null>(null);
+  const [disponibilidad, setDisponibilidad] = useState<DisponibilidadOrden[]>([]);
   const [confirmacion, setConfirmacion] = useState<SolicitudConfirmacion | null>(null);
   const [accionConfirmacion, setAccionConfirmacion] = useState<((texto: string) => Promise<void>) | null>(null);
   const { toast } = useToast();
+  const [searchParams] = useSearchParams();
 
   const cargar = useCallback(async () => {
     setCargando(true); setError('');
@@ -67,6 +70,12 @@ export default function Ordenes() {
 
   useEffect(() => { void cargar(); }, [cargar]);
 
+  // Selección inicial desde el buscador global (?orden=<id>).
+  useEffect(() => {
+    const id = searchParams.get('orden');
+    if (id && ordenes.some(o => o.id === id)) setSeleccionadaId(id);
+  }, [searchParams, ordenes]);
+
   const visibles = useMemo(() => {
     const filtro = normalizar(busqueda.trim());
     return ordenes.filter(o =>
@@ -75,6 +84,24 @@ export default function Ordenes() {
   }, [ordenes, busqueda, filtroEstado]);
 
   const seleccionada = ordenes.find(o => o.id === seleccionadaId);
+
+  // Aviso de disponibilidad de stock al planificar (reserva blanda entre órdenes).
+  useEffect(() => {
+    if (!seleccionada || (seleccionada.estado !== 'planificada' && seleccionada.estado !== 'en_curso')) {
+      setDisponibilidad([]);
+      return;
+    }
+    let vigente = true;
+    void (async () => {
+      try {
+        const disp = await ordenElaboracionService.disponibilidadParaOrden(
+          seleccionada.establecimientoId, seleccionada.ingredientesPrevistos, seleccionada.id,
+        );
+        if (vigente) setDisponibilidad(disp);
+      } catch { if (vigente) setDisponibilidad([]); }
+    })();
+    return () => { vigente = false; };
+  }, [seleccionada]);
 
   function pedirConfirmacion(solicitud: SolicitudConfirmacion, accion: (texto: string) => Promise<void>) {
     setConfirmacion(solicitud);
@@ -85,8 +112,7 @@ export default function Ordenes() {
     pedirConfirmacion({
       titulo: `Iniciar la orden ${orden.codigo}`,
       descripcion: `La orden pasará a «En curso». Receta ${orden.recetaCodigo} v${orden.recetaVersion} · ${orden.recetaNombre}.`,
-      etiquetaConfirmacion: 'Iniciar orden',
-      requiereMotivo: false,
+      textoConfirmar: 'Iniciar orden',
     }, async () => {
       try {
         await ordenElaboracionService.iniciarOrden(orden.id, orden.responsable);
@@ -102,9 +128,10 @@ export default function Ordenes() {
     pedirConfirmacion({
       titulo: `Cancelar la orden ${orden.codigo}`,
       descripcion: 'La orden quedará cancelada y no podrá ejecutarse. El motivo quedará registrado en la auditoría.',
-      etiquetaConfirmacion: 'Cancelar orden',
-      requiereMotivo: true,
-      etiquetaMotivo: 'Motivo de la cancelación',
+      textoConfirmar: 'Cancelar orden',
+      etiquetaCampo: 'Motivo de la cancelación',
+      obligatorio: true,
+      destructivo: true,
     }, async motivo => {
       try {
         await ordenElaboracionService.cancelarOrden(orden.id, motivo, orden.responsable);
@@ -253,7 +280,34 @@ export default function Ordenes() {
                 </p>
               )}
               {seleccionada.motivoCancelacion && <p className="sm:col-span-3 text-red-700"><span className="font-medium">Motivo de cancelación:</span> {seleccionada.motivoCancelacion}</p>}
+              {seleccionada.origenMenuId && (
+                <p className="sm:col-span-3">
+                  <span className="font-medium text-muted-foreground">Origen:</span>{' '}
+                  Menú «{seleccionada.origenMenuNombre}» · {seleccionada.origenMenuFecha?.split('-').reverse().join('/')} · {seleccionada.origenMenuComida}
+                </p>
+              )}
             </div>
+
+            {disponibilidad.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-sm font-semibold">Disponibilidad de stock apto (aviso de planificación)</p>
+                <ul className="space-y-1 text-sm">
+                  {disponibilidad.map(d => (
+                    <li key={d.materiaPrimaId} className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 ${d.suficiente ? '' : 'border-amber-300 bg-amber-50 text-amber-950'}`}>
+                      <span>{d.nombre}: necesita {numero.format(d.cantidadNecesaria)} {d.unidad}</span>
+                      <span className="tabular-nums">
+                        {d.suficiente
+                          ? `Libre ${numero.format(d.cantidadLibre)} ${d.unidad} (apto ${numero.format(d.cantidadApta)}${d.cantidadReservadaOtrasOrdenes > 0 ? `, reservado por otras órdenes ${numero.format(d.cantidadReservadaOtrasOrdenes)}` : ''})`
+                          : `Faltan ${numero.format(d.faltante)} ${d.unidad} (libre ${numero.format(d.cantidadLibre)} de ${numero.format(d.cantidadApta)} aptos)`}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-xs text-muted-foreground">
+                  La reserva es orientativa: dos órdenes planificadas pueden comprometer el mismo stock. La comprobación definitiva se hace al ejecutar la orden.
+                </p>
+              </div>
+            )}
 
             <div className="grid gap-4 lg:grid-cols-2">
               <div className="space-y-2">
@@ -337,7 +391,7 @@ export default function Ordenes() {
 
       <ConfirmacionDialog
         solicitud={confirmacion}
-        onCerrar={() => { setConfirmacion(null); setAccionConfirmacion(null); }}
+        onCancelar={() => { setConfirmacion(null); setAccionConfirmacion(null); }}
         onConfirmar={async texto => {
           const accion = accionConfirmacion;
           setConfirmacion(null); setAccionConfirmacion(null);
@@ -488,6 +542,8 @@ function FormularioEjecutarOrden({ orden, onCerrar, onGuardado }: {
   const [lotesPorMateria, setLotesPorMateria] = useState<Map<string, Lote[]>>(new Map());
   const [error, setError] = useState('');
   const [guardando, setGuardando] = useState(false);
+  const [lectorAbierto, setLectorAbierto] = useState(false);
+  const [mensajeEscaneo, setMensajeEscaneo] = useState('');
 
   useEffect(() => {
     void (async () => {
@@ -501,6 +557,36 @@ function FormularioEjecutarOrden({ orden, onCerrar, onGuardado }: {
       } catch { /* se muestra el error al guardar */ }
     })();
   }, [orden]);
+
+  // Escaneo en flujo: al leer un lote de la orden se añade (o se suma) como
+  // consumo real con la cantidad prevista del ingrediente si aún no se indicó.
+  function alEscanearLote(resultado: { tipo: string; id: string; titulo: string }) {
+    setLectorAbierto(false);
+    if (resultado.tipo !== 'lote') {
+      setMensajeEscaneo(`El código «${resultado.titulo}» no es un lote de materia prima: no se ha añadido ningún consumo.`);
+      return;
+    }
+    let encontrado: Lote | undefined;
+    for (const lista of lotesPorMateria.values()) {
+      const hallado = lista.find(l => l.id === resultado.id);
+      if (hallado) { encontrado = hallado; break; }
+    }
+    if (!encontrado) {
+      setMensajeEscaneo(`El lote «${resultado.titulo}» no pertenece a los ingredientes de esta orden o a este establecimiento: no se ha añadido.`);
+      return;
+    }
+    const ingrediente = orden.ingredientesPrevistos.find(i => i.materiaPrimaId === encontrado!.materiaPrimaId);
+    setConsumos(prev => {
+      const existente = prev.findIndex(c => c.loteId === encontrado!.id);
+      if (existente >= 0) {
+        return prev.map((c, i) => i === existente
+          ? { ...c, cantidad: String(Number(c.cantidad.replace(',', '.') || 0) + (ingrediente?.cantidad ?? 0)) }
+          : c);
+      }
+      return [...prev, { loteId: encontrado!.id, cantidad: ingrediente ? String(ingrediente.cantidad) : '' }];
+    });
+    setMensajeEscaneo(`Lote ${encontrado.numeroLote} añadido como consumo real${ingrediente ? ` con la cantidad prevista (${ingrediente.cantidad} ${ingrediente.unidad})` : ''}. Ajusta la cantidad si procede.`);
+  }
 
   async function guardar(e: FormEvent) {
     e.preventDefault();
@@ -570,10 +656,16 @@ function FormularioEjecutarOrden({ orden, onCerrar, onGuardado }: {
           </div>
 
           <div className="space-y-2 rounded-xl border p-3">
-            <p className="text-sm font-semibold">Consumos reales por lote (opcional)</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-semibold">Consumos reales por lote (opcional)</p>
+              <Button type="button" variant="outline" size="sm" className="rounded-lg" onClick={() => { setMensajeEscaneo(''); setLectorAbierto(true); }}>
+                <ScanBarcode className="mr-1.5 size-4" />Escanear lote
+              </Button>
+            </div>
             <p className="text-xs text-muted-foreground">
-              Si los dejas en blanco, se descuentan las cantidades previstas con la estrategia {orden.estrategia}. Si indicas lotes concretos, se descuenta exactamente la cantidad real de cada lote. Los lotes caducados, rechazados o bloqueados están bloqueados.
+              Si los dejas en blanco, se descuentan las cantidades previstas con la estrategia {orden.estrategia}. Si indicas lotes concretos, se descuenta exactamente la cantidad real de cada lote. Los lotes caducados, rechazados o bloqueados están bloqueados. También puedes escanear el QR del lote: se añadirá como consumo real con la cantidad prevista del ingrediente.
             </p>
+            {mensajeEscaneo && <p role="status" className="rounded-lg bg-muted/60 px-3 py-2 text-xs">{mensajeEscaneo}</p>}
             {consumos.map((c, idx) => (
               <div key={idx} className="grid gap-2 sm:grid-cols-[1fr_140px_auto]">
                 <select className={SELECT} aria-label={`Lote del consumo ${idx + 1}`} value={c.loteId} onChange={e => setConsumos(prev => prev.map((p, i) => i === idx ? { ...p, loteId: e.target.value } : p))}>
@@ -654,6 +746,18 @@ function FormularioEjecutarOrden({ orden, onCerrar, onGuardado }: {
           </DialogFooter>
         </form>
       </DialogContent>
+
+      <Dialog open={lectorAbierto} onOpenChange={setLectorAbierto}>
+        <DialogContent className="max-h-[92dvh] w-[calc(100%-1rem)] max-w-lg overflow-y-auto rounded-2xl p-4 sm:p-6">
+          <DialogHeader>
+            <DialogTitle>Escanear lote para la orden {orden.codigo}</DialogTitle>
+            <DialogDescription>
+              Lee el QR de un lote de materia prima con la cámara, usa el escáner USB o escribe su código. Si el lote pertenece a los ingredientes de esta orden, se añadirá como consumo real.
+            </DialogDescription>
+          </DialogHeader>
+          {lectorAbierto && <LectorCodigo onEncontrado={alEscanearLote} />}
+        </DialogContent>
+      </Dialog>
     </Dialog>
   );
 }

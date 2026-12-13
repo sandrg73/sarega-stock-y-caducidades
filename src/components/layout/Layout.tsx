@@ -47,6 +47,10 @@ interface NavItem {
   label: string;
   icon: React.ReactNode;
   badge?: number;
+  /** Clave única cuando dos entradas comparten ruta (p. ej. recetas y escandallos). */
+  clave?: string;
+  /** Parámetro de consulta que distingue la entrada (p. ej. ?seccion=escandallo). */
+  seccion?: string;
 }
 
 interface NavSeccion {
@@ -78,8 +82,8 @@ const navSecciones: NavSeccion[] = [
     items: [
       { path: '/trazabilidad', label: 'Trazabilidad sanitaria', icon: <Link2 className="h-5 w-5" /> },
       { path: '/nutricion', label: 'Valoración nutricional', icon: <Salad className="h-5 w-5" /> },
-      { path: '/recetas', label: 'Recetas maestras', icon: <ChefHat className="h-5 w-5" /> },
-      { path: '/recetas', label: 'Escandallos económicos', icon: <ReceiptText className="h-5 w-5" /> },
+      { path: '/recetas', label: 'Recetas maestras', icon: <ChefHat className="h-5 w-5" />, clave: 'recetas' },
+      { path: '/recetas?seccion=escandallo', label: 'Escandallos económicos', icon: <ReceiptText className="h-5 w-5" />, clave: 'escandallos', seccion: 'escandallo' },
       { path: '/ordenes', label: 'Órdenes de elaboración', icon: <ClipboardListIcon className="h-5 w-5" /> },
       { path: '/fichas-tecnicas', label: 'Fichas técnicas', icon: <FileTextIcon className="h-5 w-5" /> },
       { path: '/etiquetado', label: 'Etiquetado alimentario', icon: <Tag className="h-5 w-5" /> },
@@ -206,14 +210,19 @@ export function Layout({ children }: { children?: ReactNode }) {
               <div className="space-y-1">
                 {seccion.items.map(item => {
                   const badge = item.path === '/alertas' ? alertasCount : item.badge;
+                  const rutaBase = item.path.split('?')[0];
+                  const activo = item.seccion
+                    ? location.pathname === rutaBase && new URLSearchParams(location.search).get('seccion') === item.seccion
+                    : location.pathname === rutaBase && !(rutaBase === '/recetas' && new URLSearchParams(location.search).get('seccion') === 'escandallo');
                   return (
                     <NavLink
-                      key={item.path}
+                      key={item.clave ?? item.path}
                       to={item.path}
                       onClick={() => setSidebarOpen(false)}
-                      className={({ isActive }) => cn(
+                      aria-current={activo ? 'page' : undefined}
+                      className={cn(
                         'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors',
-                        isActive
+                        activo
                           ? 'bg-primary text-primary-foreground shadow-sm'
                           : 'text-muted-foreground hover:bg-accent hover:text-foreground'
                       )}
@@ -314,7 +323,7 @@ export function Layout({ children }: { children?: ReactNode }) {
           <div className="grid grid-cols-5">
             {navItems.slice(0, 5).map((item) => (
               <NavLink
-                key={item.path}
+                key={item.clave ?? item.path}
                 to={item.path}
                 className={({ isActive }) => cn(
                   'flex flex-col items-center justify-center gap-1 px-2 py-2.5 transition-colors',

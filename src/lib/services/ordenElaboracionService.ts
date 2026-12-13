@@ -138,6 +138,11 @@ export interface OrdenElaboracion {
   alergenosSnapshot?: unknown;
   observaciones?: string;
   motivoCancelacion?: string;
+  /** Origen en un menú de colectividades (módulo 28), si la orden se generó desde un menú. */
+  origenMenuId?: string;
+  origenMenuNombre?: string;
+  origenMenuFecha?: string;
+  origenMenuComida?: string;
   createdAt: string;
   updatedAt: string;
   deletedAt?: string;
@@ -153,6 +158,24 @@ export interface DatosOrdenElaboracion {
   estrategia?: 'FEFO' | 'FIFO';
   condicionesConservacion?: string;
   observaciones?: string;
+  /** Origen de la orden (p. ej. un menú de colectividades, módulo 28). */
+  origenMenuId?: string;
+  origenMenuNombre?: string;
+  origenMenuFecha?: string;
+  origenMenuComida?: string;
+}
+
+/** Disponibilidad de stock apto para una orden (aviso en planificación). */
+export interface DisponibilidadOrden {
+  materiaPrimaId: string;
+  nombre: string;
+  cantidadNecesaria: number;
+  unidad: string;
+  cantidadApta: number;
+  cantidadReservadaOtrasOrdenes: number;
+  cantidadLibre: number;
+  suficiente: boolean;
+  faltante: number;
 }
 
 export interface EjecucionOrden {
@@ -293,6 +316,10 @@ export class OrdenElaboracionService {
       estrategia: datos.estrategia ?? 'FEFO',
       condicionesConservacion: datos.condicionesConservacion?.trim() || receta.condicionesConservacion || undefined,
       observaciones: datos.observaciones?.trim() || undefined,
+      origenMenuId: datos.origenMenuId || undefined,
+      origenMenuNombre: datos.origenMenuNombre?.trim() || undefined,
+      origenMenuFecha: datos.origenMenuFecha || undefined,
+      origenMenuComida: datos.origenMenuComida?.trim() || undefined,
       createdAt: ahora, updatedAt: ahora,
     };
     await guardarOrdenes(empresaId, [...ordenes, orden]);
@@ -569,6 +596,58 @@ export class OrdenElaboracionService {
       },
     });
     return { orden: completada, elaboracion };
+  }
+
+  /**
+   * Disponibilidad de stock apto para las cantidades previstas de una orden
+   * (o de unos ingredientes dados) en un establecimiento, descontando lo ya
+   * comprometido por otras órdenes planificadas o en curso del mismo
+   * establecimiento. Es un aviso de planificación: no bloquea la creación de
+   * la orden, pero evita prometer dos veces el mismo lote. La comprobación
+   * fuerte sigue siendo la de la ejecución.
+   */
+  async disponibilidadParaOrden(
+    establecimientoId: string,
+    ingredientes: CantidadIngredienteOrden[],
+    excluirOrdenId?: string,
+  ): Promise<DisponibilidadOrden[]> {
+    const empresaId = await empresaIdActual();
+    const db = await getDB();
+    const [lotes, ordenes] = await Promise.all([
+      db.getAllFromIndex('lotes', 'by-empresa', empresaId),
+      leerOrdenes(empresaId),
+    ]);
+    const aptosPorMateria = new Map<string, number>();
+    for (const l of lotes) {
+      if (l.deletedAt || l.establecimientoId !== establecimientoId || !loteUtilizable(l)) continue;
+      aptosPorMateria.set(l.materiaPrimaId, redondear((aptosPorMateria.get(l.materiaPrimaId) ?? 0) + l.cantidadActual));
+    }
+    const reservadoPorMateria = new Map<string, number>();
+    for (const o of ordenes) {
+      if (o.deletedAt || o.id === excluirOrdenId) continue;
+      if (o.establecimientoId !== establecimientoId) continue;
+      if (o.estado !== 'planificada' && o.estado !== 'en_curso') continue;
+      for (const ing of o.ingredientesPrevistos) {
+        reservadoPorMateria.set(ing.materiaPrimaId, redondear((reservadoPorMateria.get(ing.materiaPrimaId) ?? 0) + ing.cantidad));
+      }
+    }
+    return ingredientes.map(ing => {
+      const apta = aptosPorMateria.get(ing.materiaPrimaId) ?? 0;
+      const reservada = reservadoPorMateria.get(ing.materiaPrimaId) ?? 0;
+      const libre = redondear(Math.max(0, apta - reservada));
+      const faltante = redondear(Math.max(0, ing.cantidad - libre));
+      return {
+        materiaPrimaId: ing.materiaPrimaId,
+        nombre: ing.nombre,
+        cantidadNecesaria: ing.cantidad,
+        unidad: ing.unidad,
+        cantidadApta: apta,
+        cantidadReservadaOtrasOrdenes: reservada,
+        cantidadLibre: libre,
+        suficiente: faltante <= 0,
+        faltante,
+      };
+    });
   }
 
   /** Órdenes vinculadas a una elaboración o producto terminado (trazabilidad). */

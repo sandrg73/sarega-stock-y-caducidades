@@ -3,12 +3,23 @@ import { ambitoInventario } from './empresaHelper';
 import { resolverCodigo } from './codigoService';
 
 /**
- * Buscador rápido global (módulo 18).
- * Busca en proveedores, materias primas, lotes y entradas del ámbito actual
- * (empresa y establecimiento seleccionados) y devuelve rutas directas a cada ficha.
+ * Buscador rápido global (módulo 18, ampliado).
+ * Busca en proveedores, materias primas, lotes, entradas, recetas maestras,
+ * órdenes de elaboración, menús de colectividades, productos terminados y
+ * documentos del ámbito actual (empresa y establecimiento seleccionados) y
+ * devuelve rutas directas a cada ficha.
  */
 
-export type TipoResultadoBusqueda = 'proveedor' | 'materiaPrima' | 'lote' | 'entrada' | 'receta';
+export type TipoResultadoBusqueda =
+  | 'proveedor'
+  | 'materiaPrima'
+  | 'lote'
+  | 'entrada'
+  | 'receta'
+  | 'orden'
+  | 'menu'
+  | 'productoTerminado'
+  | 'documento';
 
 export interface ResultadoBusqueda {
   tipo: TipoResultadoBusqueda;
@@ -27,12 +38,45 @@ const ETIQUETA_TIPO: Record<TipoResultadoBusqueda, string> = {
   lote: 'Lote',
   entrada: 'Entrada',
   receta: 'Receta maestra',
+  orden: 'Orden de elaboración',
+  menu: 'Menú',
+  productoTerminado: 'Producto terminado',
+  documento: 'Documento',
 };
 
 export { ETIQUETA_TIPO };
 
+interface RecetaBuscable {
+  id: string;
+  codigo?: string;
+  nombre?: string;
+  categoria?: string;
+  deletedAt?: string;
+}
+
+interface OrdenBuscable {
+  id: string;
+  codigo?: string;
+  recetaCodigo?: string;
+  recetaNombre?: string;
+  responsable?: string;
+  loteProductoTerminado?: string;
+  estado?: string;
+  establecimientoId?: string;
+  deletedAt?: string;
+}
+
+interface MenuBuscable {
+  id: string;
+  nombre?: string;
+  tipo?: string;
+  colectivo?: string;
+  grupoEdad?: string;
+  deletedAt?: string;
+}
+
 /** Busca coincidencias parciales (sin distinguir mayúsculas ni acentos) en el ámbito actual. */
-export async function buscarGlobal(texto: string, limite = 12): Promise<ResultadoBusqueda[]> {
+export async function buscarGlobal(texto: string, limite = 16): Promise<ResultadoBusqueda[]> {
   const termino = normalizar(texto.trim());
   if (termino.length < 2) return [];
 
@@ -42,23 +86,27 @@ export async function buscarGlobal(texto: string, limite = 12): Promise<Resultad
   const incluye = ambito.incluye;
 
   const db = await getDB();
-  const [proveedores, materias, lotes, entradas, configuraciones] = await Promise.all([
+  const [proveedores, materias, lotes, entradas, productos, documentosArchivo, configuraciones] = await Promise.all([
     db.getAllFromIndex('proveedores', 'by-empresa', empresaId),
     db.getAllFromIndex('materiasPrimas', 'by-empresa', empresaId),
     db.getAllFromIndex('lotes', 'by-empresa', empresaId),
     db.getAllFromIndex('entradas', 'by-empresa', empresaId),
-    db.getAllFromIndex('configuracion', 'by-empresa-clave', [empresaId, 'recetas_nutricionales']),
+    db.getAllFromIndex('productosTerminados', 'by-empresa', empresaId),
+    db.getAllFromIndex('documentosArchivo', 'by-empresa', empresaId),
+    db.getAllFromIndex('configuracion', 'by-empresa', empresaId),
   ]);
 
   const nombreMateria = new Map(materias.map(m => [m.id, m.nombre]));
   const nombreProveedor = new Map(proveedores.map(p => [p.id, p.razonSocial || p.nombre]));
   const resultados: ResultadoBusqueda[] = [];
 
+  const coincide = (campos: Array<string | undefined>) =>
+    campos.some(c => c && normalizar(c).includes(termino));
+
   for (const p of proveedores) {
     if (p.deletedAt) continue;
     const titulo = p.razonSocial || p.nombre;
-    const campos = [p.codigo, titulo, p.nombreComercial, p.cif, p.registroSanitario, p.contacto, p.email];
-    if (campos.some(c => c && normalizar(c).includes(termino))) {
+    if (coincide([p.codigo, titulo, p.nombreComercial, p.cif, p.registroSanitario, p.contacto, p.email])) {
       resultados.push({
         tipo: 'proveedor', id: p.id, titulo,
         detalle: [p.codigo, p.cif].filter(Boolean).join(' · ') || 'Proveedor',
@@ -69,8 +117,7 @@ export async function buscarGlobal(texto: string, limite = 12): Promise<Resultad
 
   for (const m of materias) {
     if (m.deletedAt) continue;
-    const campos = [m.codigo, m.nombre, m.categoria, m.ean, m.marca];
-    if (campos.some(c => c && normalizar(c).includes(termino))) {
+    if (coincide([m.codigo, m.nombre, m.categoria, m.ean, m.marca])) {
       resultados.push({
         tipo: 'materiaPrima', id: m.id, titulo: m.nombre,
         detalle: [m.codigo, m.categoria, m.unidad].filter(Boolean).join(' · ') || 'Materia prima',
@@ -82,8 +129,7 @@ export async function buscarGlobal(texto: string, limite = 12): Promise<Resultad
   for (const l of lotes) {
     if (l.deletedAt || !incluye(l)) continue;
     const producto = nombreMateria.get(l.materiaPrimaId) ?? 'Producto no disponible';
-    const campos = [l.numeroLote, l.codigoInterno, producto, l.ubicacionVisible];
-    if (campos.some(c => c && normalizar(c).includes(termino))) {
+    if (coincide([l.numeroLote, l.codigoInterno, producto, l.ubicacionVisible])) {
       resultados.push({
         tipo: 'lote', id: l.id, titulo: `Lote ${l.numeroLote}`,
         detalle: `${producto} · ${l.cantidadActual} ${l.unidad}`,
@@ -96,8 +142,7 @@ export async function buscarGlobal(texto: string, limite = 12): Promise<Resultad
     if (e.deletedAt || !incluye(e)) continue;
     const producto = nombreMateria.get(e.materiaPrimaId) ?? 'Producto no disponible';
     const proveedor = nombreProveedor.get(e.proveedorId) ?? 'Proveedor no disponible';
-    const campos = [e.loteInterno, e.numeroLoteFabricante, e.numeroFacturaAlbaran, producto, proveedor];
-    if (campos.some(c => c && normalizar(c).includes(termino))) {
+    if (coincide([e.loteInterno, e.numeroLoteFabricante, e.numeroFacturaAlbaran, producto, proveedor])) {
       resultados.push({
         tipo: 'entrada', id: e.id, titulo: `Entrada ${e.loteInterno}`,
         detalle: `${producto} · ${proveedor}`,
@@ -106,23 +151,82 @@ export async function buscarGlobal(texto: string, limite = 12): Promise<Resultad
     }
   }
 
+  // Productos terminados: se abren en Movimientos (donde se listan las
+  // elaboraciones y productos) con el parámetro que los identifica.
+  for (const p of productos) {
+    if (p.deletedAt || !incluye(p)) continue;
+    if (coincide([p.nombre, p.numeroLote, p.codigoInterno, p.cliente])) {
+      resultados.push({
+        tipo: 'productoTerminado', id: p.id, titulo: `${p.nombre} · Lote ${p.numeroLote}`,
+        detalle: `${p.cantidadActual} ${p.unidad}${p.fechaCaducidad ? ` · vence ${p.fechaCaducidad}` : ''}`,
+        ruta: `/movimientos?producto=${encodeURIComponent(p.id)}`,
+      });
+    }
+  }
+
+  // Documentos del almacén documental (módulo 13).
+  for (const d of documentosArchivo) {
+    if (d.deletedAt) continue;
+    if (d.establecimientoId && !incluye({ empresaId, establecimientoId: d.establecimientoId })) continue;
+    if (coincide([d.nombre, d.descripcion, d.categoria])) {
+      resultados.push({
+        tipo: 'documento', id: d.id, titulo: d.nombre,
+        detalle: [d.categoria, d.descripcion].filter(Boolean).join(' · ') || 'Documento',
+        ruta: `/documentos?documento=${encodeURIComponent(d.id)}`,
+      });
+    }
+  }
+
+  const leerConfig = (clave: string): unknown => {
+    const registro = configuraciones.find(c => c.clave === clave && !c.deletedAt);
+    if (!registro) return null;
+    try { return JSON.parse(registro.valor) as unknown; } catch { return null; }
+  };
+
   // Recetas maestras (módulo 22): se leen del almacén de configuración.
-  const registroRecetas = configuraciones.find(c => !c.deletedAt);
-  if (registroRecetas) {
-    try {
-      const recetas = JSON.parse(registroRecetas.valor) as Array<{ id: string; codigo?: string; nombre?: string; categoria?: string; deletedAt?: string }>;
-      for (const r of recetas) {
-        if (r.deletedAt) continue;
-        const campos = [r.codigo, r.nombre, r.categoria];
-        if (campos.some(c => c && normalizar(c).includes(termino))) {
-          resultados.push({
-            tipo: 'receta', id: r.id, titulo: r.nombre ?? 'Receta maestra',
-            detalle: [r.codigo, r.categoria].filter(Boolean).join(' · ') || 'Receta maestra',
-            ruta: `/recetas?receta=${encodeURIComponent(r.id)}`,
-          });
-        }
+  const recetas = leerConfig('recetas_nutricionales');
+  if (Array.isArray(recetas)) {
+    for (const r of recetas as RecetaBuscable[]) {
+      if (r.deletedAt) continue;
+      if (coincide([r.codigo, r.nombre, r.categoria])) {
+        resultados.push({
+          tipo: 'receta', id: r.id, titulo: r.nombre ?? 'Receta maestra',
+          detalle: [r.codigo, r.categoria].filter(Boolean).join(' · ') || 'Receta maestra',
+          ruta: `/recetas?receta=${encodeURIComponent(r.id)}`,
+        });
       }
-    } catch { /* el almacén de recetas no es crítico para el buscador */ }
+    }
+  }
+
+  // Órdenes de elaboración (módulo 25).
+  const ordenes = leerConfig('ordenes_elaboracion');
+  if (Array.isArray(ordenes)) {
+    for (const o of ordenes as OrdenBuscable[]) {
+      if (o.deletedAt) continue;
+      if (o.establecimientoId && !incluye({ empresaId, establecimientoId: o.establecimientoId })) continue;
+      if (coincide([o.codigo, o.recetaCodigo, o.recetaNombre, o.responsable, o.loteProductoTerminado])) {
+        resultados.push({
+          tipo: 'orden', id: o.id, titulo: `Orden ${o.codigo ?? ''}`.trim(),
+          detalle: [o.recetaCodigo, o.recetaNombre, o.estado].filter(Boolean).join(' · ') || 'Orden de elaboración',
+          ruta: `/ordenes?orden=${encodeURIComponent(o.id)}`,
+        });
+      }
+    }
+  }
+
+  // Menús de colectividades (módulo 28).
+  const menus = leerConfig('menus_colectividades');
+  if (Array.isArray(menus)) {
+    for (const m of menus as MenuBuscable[]) {
+      if (m.deletedAt) continue;
+      if (coincide([m.nombre, m.tipo, m.colectivo, m.grupoEdad])) {
+        resultados.push({
+          tipo: 'menu', id: m.id, titulo: m.nombre ?? 'Menú de colectividades',
+          detalle: [m.tipo, m.colectivo, m.grupoEdad].filter(Boolean).join(' · ') || 'Menú de colectividades',
+          ruta: `/menus?menu=${encodeURIComponent(m.id)}`,
+        });
+      }
+    }
   }
 
   return resultados.slice(0, limite);

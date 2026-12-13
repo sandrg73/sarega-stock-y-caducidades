@@ -550,6 +550,44 @@ export class StockService {
     return this.registrarVentaProducto({ ...r, empresaId });
   }
 
+  /**
+   * Retira un producto terminado (retirada guiada desde trazabilidad):
+   * marca el lote como retirado y deja constancia en movimientos y auditoría.
+   * Un producto retirado ya no puede venderse. La cantidad retirada es la
+   * existencia actual (la retirada es del lote completo en stock).
+   */
+  async retirarProductoTerminado(r: {
+    establecimientoId: string; productoTerminadoId: string;
+    motivo: string; responsable: string; fecha?: string;
+  }): Promise<{ producto: ProductoTerminado; movimiento: Movimiento }> {
+    if (!r.motivo.trim() || !r.responsable.trim()) throw new Error('Indica el motivo y el responsable de la retirada.');
+    const fechaMov = fechaMovimientoValida(r.fecha);
+    const { empresaId } = await ambitoActual();
+    await comprobarAmbito(empresaId, r.establecimientoId);
+    const db = await getDB();
+    const tx = db.transaction(['productosTerminados', 'movimientos', 'auditLog'] as const, 'readwrite');
+    const tarea = (async () => {
+      const anterior = await tx.objectStore('productosTerminados').get(r.productoTerminadoId);
+      if (!anterior || anterior.deletedAt || anterior.empresaId !== empresaId || anterior.establecimientoId !== r.establecimientoId) throw new Error('No se encontró el producto terminado en este establecimiento.');
+      if (anterior.estado === 'retirado') throw new Error('El producto terminado ya está retirado.');
+      const ahora = new Date().toISOString();
+      const producto: ProductoTerminado = { ...anterior, estado: 'retirado', updatedAt: ahora };
+      const movimiento: Movimiento = { id: crypto.randomUUID(), empresaId, establecimientoId: r.establecimientoId,
+        materiaPrimaId: '', loteId: anterior.id, unidad: anterior.unidad, tipo: 'merma', subtipo: 'retirada',
+        cantidad: -anterior.cantidadActual, cantidadAnterior: anterior.cantidadActual, cantidadPosterior: anterior.cantidadActual,
+        motivo: `Retirada de producto terminado (lote ${anterior.numeroLote}): ${r.motivo.trim()}`, responsable: r.responsable.trim(), usuarioId: r.responsable.trim(),
+        destino: 'Retirada', productoTerminadoId: anterior.id, elaboracionId: anterior.elaboracionId,
+        fecha: fechaMov, createdAt: ahora, updatedAt: ahora };
+      const auditoriaRetirada: AuditLog = { id: crypto.randomUUID(), empresaId, establecimientoId: r.establecimientoId, entidad: 'productoTerminado', entidadId: anterior.id,
+        accion: 'retirada', motivo: r.motivo.trim(), responsable: r.responsable.trim(), usuarioId: r.responsable.trim(), createdAt: ahora, updatedAt: ahora,
+        cambios: { estado: { anterior: anterior.estado, posterior: 'retirado' } } };
+      await Promise.all([tx.objectStore('productosTerminados').put(producto), tx.objectStore('movimientos').add(movimiento), tx.objectStore('auditLog').add(auditoriaRetirada)]);
+      return { producto, movimiento };
+    })();
+    const [resultado] = await Promise.all([tarea, tx.done]);
+    return resultado;
+  }
+
   /** Cambia el estado sanitario de un lote (apto/bloqueado/retirado) registrando el motivo en el histórico. */
   async cambiarEstadoSanitario(empresaId: string, establecimientoId: string, id: string, nuevoEstado: EstadoSanitarioLote, motivo: string, usuarioId?: string): Promise<Lote> {
     if (!motivo.trim()) throw new Error('Indica el motivo del cambio de estado sanitario.');

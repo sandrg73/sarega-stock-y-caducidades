@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Activity, AlertTriangle, ArrowDownToLine, ArrowRight, ArrowUpRight, Box, CalendarClock, CircleDollarSign, ClipboardList, Clock, Database, Package, RefreshCw, Truck } from 'lucide-react';
+import { Activity, AlertTriangle, ArrowDownToLine, ArrowRight, ArrowUpRight, Box, CalendarClock, CalendarDays, CircleDollarSign, ClipboardList, Clock, Database, Package, Play, ReceiptText, RefreshCw, Salad, ShieldAlert, Truck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { PanelGraficos } from '@/components/PanelGraficos';
@@ -49,7 +49,13 @@ function indicadores(datos: PanelDatos) {
     { id: 'valor', titulo: 'Valor del inventario', valor: datos.fisicos.length && datos.fisicos.length === datos.sinCoste ? 'Sin valorar' : euros.format(datos.valor), nota: datos.sinCoste ? `Valor parcial · ${datos.sinCoste} lotes sin coste` : 'Existencias físicas a coste de lote', icono: CircleDollarSign, filas: datos.fisicos.map(l => ({ ...filaLote(l), valor: tieneCoste(l.costeUnitario) ? euros.format(l.cantidadActual * l.costeUnitario) : 'Sin coste registrado' })) },
     { id: 'movimientos', titulo: 'Últimas entradas y salidas', valor: `${Math.min(entradas.length, 5)} / ${Math.min(salidas.length, 5)}`, nota: `Última entrada: ${fecha(ultimaEntrada?.createdAt)} · Última salida: ${fecha(ultimaSalida?.createdAt)}`, icono: ArrowDownToLine, filas: [...entradas.slice(0,5), ...salidas.slice(0,5)].sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).map(filaMovimiento) },
     { id: 'alertas', titulo: 'Alertas vigentes', valor: numero.format(datos.alertas.length), nota: 'Lotes con una condición de alerta vigente', icono: Activity, filas: datos.alertas.map(filaLote), alerta: true, modulo: '/alertas' },
-    { id: 'copia', titulo: 'Última copia de seguridad', valor: fecha(datos.ultimaCopia), nota: 'Última copia completa generada', icono: Database, destino: '/seguridad', filas: [] },
+    { id: 'ordenes-pendientes', titulo: 'Órdenes planificadas', valor: numero.format(datos.ordenesPendientes.length), nota: 'Pendientes de iniciar o ejecutar', icono: ClipboardList, modulo: '/ordenes', filas: datos.ordenesPendientes.map(o => ({ id: o.id, titulo: `${o.codigo} · ${o.recetaCodigo} ${o.recetaNombre}`, descripcion: [fecha(o.fechaPrevista), o.responsable].filter(Boolean).join(' · '), valor: `${numero.format(o.cantidadPrevista)} ${o.unidadPrevista}`, enlace: `/ordenes?orden=${encodeURIComponent(o.id)}` })) },
+    { id: 'ordenes-curso', titulo: 'Órdenes en curso', valor: numero.format(datos.ordenesEnCurso.length), nota: 'Elaboración iniciada, pendiente de ejecutar', icono: Play, modulo: '/ordenes', filas: datos.ordenesEnCurso.map(o => ({ id: o.id, titulo: `${o.codigo} · ${o.recetaCodigo} ${o.recetaNombre}`, descripcion: [fecha(o.fechaPrevista), o.responsable].filter(Boolean).join(' · '), valor: `${numero.format(o.cantidadPrevista)} ${o.unidadPrevista}`, enlace: `/ordenes?orden=${encodeURIComponent(o.id)}` })) },
+    { id: 'nutricion-incompleta', titulo: 'Recetas con nutrición incompleta', valor: numero.format(datos.recetasNutricionIncompleta.length), nota: 'Faltan nutrientes en alguna materia prima final', icono: Salad, modulo: '/recetas', alerta: datos.recetasNutricionIncompleta.length > 0, filas: datos.recetasNutricionIncompleta.map(r => ({ id: r.id, titulo: `${r.codigo} · ${r.nombre}`, descripcion: r.detalle, enlace: `/recetas?receta=${encodeURIComponent(r.id)}` })) },
+    { id: 'alergenos-sin-declarar', titulo: 'Recetas con alérgenos sin declarar', valor: numero.format(datos.recetasSinDeclarar.length), nota: 'Grupos desconocidos: nunca se afirman como ausentes', icono: ShieldAlert, modulo: '/alergenos', alerta: datos.recetasSinDeclarar.length > 0, filas: datos.recetasSinDeclarar.map(r => ({ id: r.id, titulo: `${r.codigo} · ${r.nombre}`, descripcion: r.detalle, enlace: `/recetas?receta=${encodeURIComponent(r.id)}` })) },
+    { id: 'escandallos-incompletos', titulo: 'Escandallos incompletos', valor: numero.format(datos.recetasEscandalloIncompleto.length), nota: 'Falta precio por el método elegido o de ficha', icono: ReceiptText, modulo: '/recetas?seccion=escandallo', alerta: datos.recetasEscandalloIncompleto.length > 0, filas: datos.recetasEscandalloIncompleto.map(r => ({ id: r.id, titulo: `${r.codigo} · ${r.nombre}`, descripcion: r.detalle, enlace: `/recetas?receta=${encodeURIComponent(r.id)}&seccion=escandallo` })) },
+    { id: 'menus-proximos', titulo: 'Menús próximos', valor: numero.format(datos.menusProximos.length), nota: 'Con días a partir de hoy', icono: CalendarDays, modulo: '/menus', filas: datos.menusProximos.map(m => ({ id: m.id, titulo: m.nombre, descripcion: [dia(m.fecha), m.colectivo].filter(Boolean).join(' · '), enlace: `/menus?menu=${encodeURIComponent(m.id)}` })) },
+    { id: 'copia', titulo: 'Última copia de seguridad', valor: fecha(datos.ultimaCopia), nota: datos.copiaAtrasada ? (datos.diasSinCopia === null ? 'Sin copia registrada: haz una copia cuanto antes' : `Hace ${datos.diasSinCopia} días: se recomienda actualizar la copia`) : 'Copia reciente', icono: Database, destino: '/seguridad', alerta: datos.copiaAtrasada, filas: [] },
   ];
 }
 
@@ -73,6 +79,19 @@ export default function Dashboard() {
       <Button className="rounded-xl" variant="outline" disabled={cargando} onClick={() => void cargar()}><RefreshCw className="mr-2 size-4" />Actualizar</Button>
     </header>
     {cargando ? <p role="status" className="rounded-2xl border bg-card p-5 text-sm">Cargando indicadores…</p> : error ? <p role="alert" className="rounded-2xl border bg-card p-5 text-sm text-destructive">{error}</p> : !datos ? <section className="space-y-3 rounded-2xl border bg-card p-5"><h2 className="font-semibold">No hay una empresa configurada</h2><p className="text-sm text-muted-foreground">Crea tu primera empresa y su establecimiento para empezar. Si tienes registros de la versión anterior, abre Migración.</p><div className="flex flex-wrap gap-2"><Button asChild className="rounded-xl"><Link to="/empresas">Gestionar empresas</Link></Button><Button asChild variant="outline" className="rounded-xl"><Link to="/migracion">Abrir migración</Link></Button></div></section> : <>
+      {datos.copiaAtrasada && (
+        <p role="alert" className="flex flex-wrap items-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
+          <span>
+            <span className="font-semibold">Copia de seguridad atrasada.</span>{' '}
+            {datos.diasSinCopia === null
+              ? 'Todavía no consta ninguna copia completa registrada.'
+              : `Han pasado ${datos.diasSinCopia} días desde la última copia.`}{' '}
+            Los datos viven solo en este navegador: genera una copia cuanto antes en{' '}
+            <Link className="font-semibold underline" to="/seguridad">Seguridad y copias de respaldo</Link>.
+          </span>
+        </p>
+      )}
       <section aria-label="Indicadores del inventario" className="grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-4">
         {tarjetas.map(t => {
           const Icono = t.icono;
@@ -82,7 +101,7 @@ export default function Dashboard() {
         })}
       </section>
       <PanelGraficos datos={datos} />
-      <nav aria-label="Acciones rápidas" className="flex flex-wrap gap-2 rounded-2xl border bg-card p-4">{[['/proveedores','Proveedores'],['/materias-primas','Materias primas'],['/lotes','Gestionar lotes'],['/alertas','Ver alertas']].map(([ruta,texto]) => <Button asChild variant="outline" className="rounded-xl" key={ruta}><Link to={ruta}>{texto}<ArrowRight className="ml-2 size-4" /></Link></Button>)}</nav>
+      <nav aria-label="Acciones rápidas" className="flex flex-wrap gap-2 rounded-2xl border bg-card p-4">{[['/proveedores','Proveedores'],['/materias-primas','Materias primas'],['/lotes','Gestionar lotes'],['/alertas','Ver alertas'],['/ordenes','Órdenes de elaboración'],['/menus','Menús de colectividades'],['/recetas','Recetas maestras']].map(([ruta,texto]) => <Button asChild variant="outline" className="rounded-xl" key={ruta}><Link to={ruta}>{texto}<ArrowRight className="ml-2 size-4" /></Link></Button>)}</nav>
     </>}
     <Dialog open={!!abierta} onOpenChange={open => { if (!open) setDetalle(undefined); }}>
       {abierta && <DialogContent className="max-h-[90dvh] w-[calc(100%-1rem)] max-w-2xl overflow-y-auto rounded-2xl p-4 sm:p-6"><DialogHeader><DialogTitle>{abierta.titulo}</DialogTitle><DialogDescription>{abierta.nota}</DialogDescription></DialogHeader>

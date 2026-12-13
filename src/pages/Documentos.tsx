@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Download, Eye, FileText, FolderOpen, HardDrive, Search, Trash2, Upload } from 'lucide-react';
 import type { CategoriaDocumentoArchivo } from '@/db/schema';
 import {
@@ -39,6 +39,7 @@ export default function Documentos() {
   const [aEliminar, setAEliminar] = useState<DocumentoEnriquecido | null>(null);
   const [responsableBorrado, setResponsableBorrado] = useState('');
   const [ocupado, setOcupado] = useState(false);
+  const [searchParams] = useSearchParams();
 
   const cargar = useCallback(async () => {
     setCargando(true); setError('');
@@ -55,6 +56,14 @@ export default function Documentos() {
   }, [texto, categoria, proveedorId, materiaPrimaId, loteId]);
 
   useEffect(() => { void cargar(); }, [cargar]);
+
+  // Apertura directa desde el buscador global (?documento=<id>): abre el visor.
+  useEffect(() => {
+    const id = searchParams.get('documento');
+    if (!id) return;
+    const doc = documentos.find(d => d.id === id);
+    if (doc && esPrevisualizable(doc)) setVisor(doc);
+  }, [searchParams, documentos]);
 
   // Migración única de adjuntos antiguos (proveedor, materia prima, entrada)
   useEffect(() => {

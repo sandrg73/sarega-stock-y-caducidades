@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Box, ClipboardCheck, Package, Search, Truck } from 'lucide-react';
+import { Box, CalendarDays, ChefHat, ClipboardCheck, ClipboardList, FileText, Package, Search, Truck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -19,11 +19,17 @@ const ICONOS: Record<TipoResultadoBusqueda, typeof Truck> = {
   materiaPrima: Package,
   lote: Box,
   entrada: ClipboardCheck,
+  receta: ChefHat,
+  orden: ClipboardList,
+  menu: CalendarDays,
+  productoTerminado: Package,
+  documento: FileText,
 };
 
 /**
- * Buscador rápido global (módulo 18): se abre con Ctrl+K (o ⌘K) o desde el botón
- * de la barra superior. Busca en proveedores, materias primas, lotes y entradas
+ * Buscador rápido global (módulo 18, ampliado): se abre con Ctrl+K (o ⌘K) o
+ * desde el botón de la barra superior. Busca en proveedores, materias primas,
+ * lotes, entradas, recetas, órdenes, menús, productos terminados y documentos
  * del ámbito actual; si el texto es un código completo, abre su ficha directamente.
  */
 export function BuscadorGlobal() {
@@ -104,7 +110,7 @@ export function BuscadorGlobal() {
           <DialogHeader>
             <DialogTitle>Buscador rápido</DialogTitle>
             <DialogDescription>
-              Busca por nombre, código, CIF/NIF, EAN o número de lote en el ámbito actual. Pulsa Ctrl+K para abrirlo en cualquier pantalla.
+              Busca por nombre, código, CIF/NIF, EAN o número de lote en proveedores, materias primas, lotes, entradas, recetas, órdenes, menús, productos terminados y documentos del ámbito actual. Pulsa Ctrl+K para abrirlo en cualquier pantalla.
             </DialogDescription>
           </DialogHeader>
           <div className="relative">

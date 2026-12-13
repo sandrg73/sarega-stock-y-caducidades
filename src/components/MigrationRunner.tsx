@@ -7,6 +7,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { CheckCircle, XCircle, AlertCircle, Loader2, Download, Database, HardDrive } from 'lucide-react';
 import { migrateFromLocalStorage, verifyMigration, createLegacyBackup, downloadLegacyBackup, readLegacyData } from '@/db/migration';
 import { getDBStats } from '@/db/connection';
+import { ConfirmacionDialog, type SolicitudConfirmacion } from '@/components/ConfirmacionDialog';
 
 interface MigrationStep {
   id: string;
@@ -27,6 +28,7 @@ export function MigrationRunner() {
   const [isRunning, setIsRunning] = useState(false);
   const [legacyData, setLegacyData] = useState<Record<string, number>>({});
   const [indexedDBStats, setIndexedDBStats] = useState<Record<string, number>>({});
+  const [confirmacionLimpieza, setConfirmacionLimpieza] = useState<SolicitudConfirmacion | null>(null);
 
   const addLog = useCallback((message: string, type: 'info' | 'success' | 'error' = 'info') => {
     const prefix = type === 'success' ? '✅' : type === 'error' ? '❌' : 'ℹ️';
@@ -127,7 +129,15 @@ export function MigrationRunner() {
   };
 
   const clearLegacyStorage = () => {
-    if (!confirm('¿Eliminar TODOS los datos del localStorage (claves sarega_)? Esta acción es IRREVERSIBLE.')) return;
+    setConfirmacionLimpieza({
+      titulo: 'Limpiar el localStorage legado',
+      descripcion: 'Se eliminarán TODOS los datos del localStorage (claves sarega_). Esta acción es IRREVERSIBLE. Asegúrate de haber descargado antes la copia de respaldo de la migración.',
+      textoConfirmar: 'Eliminar definitivamente',
+      destructivo: true,
+    });
+  };
+
+  const ejecutarLimpiezaLegado = () => {
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const key = localStorage.key(i);
       if (key?.startsWith('sarega_')) {
@@ -260,6 +270,15 @@ export function MigrationRunner() {
           />
         </CardContent>
       </Card>
+
+      <ConfirmacionDialog
+        solicitud={confirmacionLimpieza}
+        onCancelar={() => setConfirmacionLimpieza(null)}
+        onConfirmar={() => {
+          setConfirmacionLimpieza(null);
+          ejecutarLimpiezaLegado();
+        }}
+      />
 
       {/* Instrucciones post-migración */}
       <Alert variant="info">

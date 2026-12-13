@@ -2,6 +2,8 @@ import { getDB } from '@/db/connection';
 import type { Documento, Elaboracion, Entrada, Establecimiento, Lote, MateriaPrima, Movimiento, ProductoTerminado, Proveedor } from '@/db/schema';
 import { ambitoInventario } from './empresaHelper';
 import { etiquetaMovimiento, fechaMovimiento } from './movimientoService';
+import { stockService } from '@/services/stockService';
+import { registrarAccion } from './auditoriaService';
 
 /** Nodo de la cadena de trazabilidad (un eslabón del grafo). */
 export interface NodoTrazabilidad {
@@ -67,6 +69,15 @@ export interface AlcanceRetirada {
   stockProductoTerminado: { productoId: string; nombre: string; numeroLote: string; cantidad: number; unidad: string }[];
   valorEnRiesgo: number;
   sinCoste: number;
+}
+
+/** Resultado de ejecutar una retirada guiada (módulo de trazabilidad). */
+export interface ResultadoRetirada {
+  alcance: AlcanceRetirada;
+  lotesBloqueados: string[];
+  lotesRetirados: string[];
+  productosRetirados: string[];
+  movimientos: Movimiento[];
 }
 
 const normalizar = (s: string) => s.toLocaleLowerCase('es').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -303,6 +314,80 @@ export class TrazabilidadService {
       valorEnRiesgo: Math.round(valorEnRiesgo * 100) / 100,
       sinCoste,
     };
+  }
+
+  /**
+   * Ejecuta la retirada guiada de un lote (con motivo y responsable
+   * obligatorios): bloquea sanitariamente los lotes afectados con stock,
+   * retira el stock en riesgo (baja con subtipo «retirada») y retira los
+   * productos terminados afectados. Todo queda en movimientos y auditoría.
+   * Los clientes alcanzados se notifican fuera del sistema: la retirada
+   * registra el alcance completo en la auditoría.
+   */
+  async ejecutarRetirada(loteId: string, opciones: { motivo: string; responsable: string }): Promise<ResultadoRetirada> {
+    if (!opciones.motivo?.trim()) throw new Error('Indica el motivo de la retirada.');
+    if (!opciones.responsable?.trim()) throw new Error('Indica el responsable de la retirada.');
+    const motivo = opciones.motivo.trim();
+    const responsable = opciones.responsable.trim();
+    const { empresaId } = await this.ambito();
+
+    const alcance = await this.simularRetirada(loteId);
+    const lotesBloqueados: string[] = [];
+    const lotesRetirados: string[] = [];
+    const productosRetirados: string[] = [];
+    const movimientos: Movimiento[] = [];
+
+    // 1) Bloqueo sanitario de los lotes afectados con stock (sin tocar cantidades).
+    for (const lote of alcance.lotesAfectados) {
+      if (lote.cantidadActual <= 0) continue;
+      if ((lote.estadoSanitario ?? 'apto') === 'apto') {
+        await stockService.cambiarEstadoSanitario(empresaId, lote.establecimientoId, lote.id, 'bloqueado', `Retirada guiada desde el lote ${alcance.loteOrigen.numeroLote}: ${motivo}`, responsable);
+        lotesBloqueados.push(lote.numeroLote);
+      }
+    }
+
+    // 2) Retirada del stock en riesgo (baja con subtipo «retirada»).
+    for (const s of alcance.stockEnRiesgo) {
+      const lote = alcance.lotesAfectados.find(l => l.id === s.loteId);
+      if (!lote) continue;
+      const { movimiento } = await stockService.registrarBaja({
+        empresaId, establecimientoId: lote.establecimientoId, loteId: lote.id,
+        cantidad: s.cantidad, subtipo: 'retirada',
+        motivo: `Retirada guiada desde el lote ${alcance.loteOrigen.numeroLote}: ${motivo}`,
+        responsable, destino: 'Retirada',
+      });
+      movimientos.push(movimiento);
+      lotesRetirados.push(s.numeroLote);
+    }
+
+    // 3) Retirada de los productos terminados afectados.
+    for (const p of alcance.productosTerminados) {
+      if (p.estado === 'retirado') continue;
+      const { movimiento } = await stockService.retirarProductoTerminado({
+        establecimientoId: p.establecimientoId, productoTerminadoId: p.id,
+        motivo: `Retirada guiada desde el lote ${alcance.loteOrigen.numeroLote}: ${motivo}`,
+        responsable,
+      });
+      movimientos.push(movimiento);
+      productosRetirados.push(`${p.nombre} · Lote ${p.numeroLote}`);
+    }
+
+    // 4) Constancia en auditoría del alcance completo (incluidos clientes).
+    await registrarAccion({
+      empresaId, entidad: 'lote', entidadId: loteId, accion: 'retirada',
+      motivo: `Retirada ejecutada desde el lote ${alcance.loteOrigen.numeroLote}: ${motivo}`,
+      responsable,
+      cambios: {
+        lotesAfectados: { anterior: null, posterior: alcance.lotesAfectados.map(l => l.numeroLote) },
+        lotesBloqueados: { anterior: null, posterior: lotesBloqueados },
+        lotesRetirados: { anterior: null, posterior: lotesRetirados },
+        productosRetirados: { anterior: null, posterior: productosRetirados },
+        clientesAlcanzados: { anterior: null, posterior: alcance.clientes.map(c => c.cliente) },
+        valorEnRiesgo: { anterior: null, posterior: alcance.valorEnRiesgo },
+      },
+    });
+
+    return { alcance, lotesBloqueados, lotesRetirados, productosRetirados, movimientos };
   }
 }
 

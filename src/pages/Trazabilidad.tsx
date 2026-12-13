@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowRight, Building2, ChefHat, Download, FileText, Link2, Package, Search, ShieldAlert, Truck, User, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { exportToCSV } from '@/lib/services/csvExport';
 import { trazabilidadService } from '@/lib/services/trazabilidadService';
@@ -49,6 +51,11 @@ export default function Trazabilidad() {
   const [informe, setInforme] = useState<InformeTrazabilidad>();
   const [simulacion, setSimulacion] = useState<AlcanceRetirada>();
   const [loteSimulacion, setLoteSimulacion] = useState('');
+  const [retiradaAbierta, setRetiradaAbierta] = useState(false);
+  const [motivoRetirada, setMotivoRetirada] = useState('');
+  const [responsableRetirada, setResponsableRetirada] = useState('');
+  const [ejecutandoRetirada, setEjecutandoRetirada] = useState(false);
+  const [errorRetirada, setErrorRetirada] = useState('');
   const { toast } = useToast();
 
   const cargar = useCallback(async (termino: string) => {
@@ -73,6 +80,26 @@ export default function Trazabilidad() {
     try { setSimulacion(await trazabilidadService.simularRetirada(loteSimulacion)); }
     catch (e) { toast({ title: 'No se pudo simular la retirada', description: e instanceof Error ? e.message : 'Error inesperado.', variant: 'destructive' }); }
   }, [loteSimulacion, toast]);
+
+  const ejecutarRetirada = useCallback(async () => {
+    if (!simulacion || ejecutandoRetirada) return;
+    setEjecutandoRetirada(true); setErrorRetirada('');
+    try {
+      const resultado = await trazabilidadService.ejecutarRetirada(simulacion.loteOrigen.id, {
+        motivo: motivoRetirada, responsable: responsableRetirada,
+      });
+      toast({
+        title: 'Retirada ejecutada',
+        description: `${resultado.lotesRetirados.length} lote(s) retirado(s), ${resultado.productosRetirados.length} producto(s) retirado(s). Queda registrado en movimientos y auditoría.`,
+      });
+      setRetiradaAbierta(false);
+      setMotivoRetirada(''); setResponsableRetirada('');
+      setSimulacion(await trazabilidadService.simularRetirada(simulacion.loteOrigen.id));
+      await cargar(busqueda);
+    } catch (e) {
+      setErrorRetirada(e instanceof Error ? e.message : 'No se pudo ejecutar la retirada.');
+    } finally { setEjecutandoRetirada(false); }
+  }, [simulacion, ejecutandoRetirada, motivoRetirada, responsableRetirada, toast, cargar, busqueda]);
 
   const exportarInforme = useCallback(() => {
     if (!informe) return;
@@ -332,10 +359,55 @@ export default function Trazabilidad() {
                   <li>Documentar el cierre con el informe de trazabilidad exportado.</li>
                 </ol>
               </div>
+
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3">
+                <p className="flex-1 text-sm text-red-900">
+                  <span className="font-semibold">Ejecutar la retirada ahora:</span> bloquea los lotes afectados, retira el stock en riesgo y los productos terminados, y lo registra todo con motivo y responsable. Los clientes alcanzados deben notificarse fuera del sistema.
+                </p>
+                <Button
+                  variant="destructive" className="rounded-xl"
+                  disabled={!simulacion.stockEnRiesgo.length && !simulacion.stockProductoTerminado.length}
+                  onClick={() => { setErrorRetirada(''); setRetiradaAbierta(true); }}
+                >
+                  <ShieldAlert className="mr-2 h-4 w-4" /> Ejecutar retirada
+                </Button>
+              </div>
             </div>
           )}
         </CardContent>
       </Card>
+
+      <Dialog open={retiradaAbierta} onOpenChange={abierto => { if (!abierto && !ejecutandoRetirada) setRetiradaAbierta(false); }}>
+        <DialogContent className="w-[calc(100%-1rem)] max-w-md rounded-2xl p-4 sm:p-6">
+          <DialogHeader>
+            <DialogTitle>Ejecutar retirada del lote {simulacion?.loteOrigen.numeroLote}</DialogTitle>
+            <DialogDescription>
+              Se bloquearán sanitariamente los lotes afectados con stock, se retirará el stock en riesgo ({simulacion?.stockEnRiesgo.length ?? 0} lote(s)) y los productos terminados ({simulacion?.stockProductoTerminado.length ?? 0}). La acción queda registrada en movimientos y auditoría con el motivo y el responsable indicados.
+            </DialogDescription>
+          </DialogHeader>
+          {errorRetirada && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800">{errorRetirada}</p>}
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="motivo-retirada">Motivo de la retirada</Label>
+              <Input id="motivo-retirada" className="rounded-xl" value={motivoRetirada} onChange={e => setMotivoRetirada(e.target.value)} placeholder="Ej.: alerta alimentaria, contaminación detectada…" />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="responsable-retirada">Responsable de la retirada</Label>
+              <Input id="responsable-retirada" className="rounded-xl" value={responsableRetirada} onChange={e => setResponsableRetirada(e.target.value)} placeholder="Nombre de la persona responsable" />
+            </div>
+          </div>
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" className="rounded-xl" disabled={ejecutandoRetirada} onClick={() => setRetiradaAbierta(false)}>Cancelar</Button>
+            <Button
+              type="button" variant="destructive" className="rounded-xl"
+              disabled={ejecutandoRetirada || !motivoRetirada.trim() || !responsableRetirada.trim()}
+              onClick={() => void ejecutarRetirada()}
+            >
+              {ejecutandoRetirada ? 'Ejecutando…' : 'Ejecutar retirada'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {informe && (
         <Card className="rounded-2xl">

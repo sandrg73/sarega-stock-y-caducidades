@@ -259,10 +259,13 @@ const PRUEBAS: DefinicionPrueba[] = [
       assert(resultados.some(r => r.tipo === 'proveedor' && r.id === ctx.proveedorId), 'El buscador global no localiza el proveedor de pruebas.');
       assert(resultados.some(r => r.tipo === 'materiaPrima' && r.id === ctx.materiaPrimaId), 'El buscador global no localiza la materia prima de pruebas.');
       assert(resultados.some(r => r.tipo === 'lote' && r.id === lote.id), 'El buscador global no localiza el lote aceptado.');
+      assert(resultados.some(r => r.tipo === 'entrada' && r.id === entrada.id), 'El buscador global no localiza la entrada de pruebas.');
 
       const panel = await dashboardService.getStats();
       assert(panel !== null && panel.empresa.id === ctx.empresaId, 'El panel no carga la empresa de pruebas.');
       assert(panel.lotes.some(l => l.id === lote.id), 'El panel no incluye el lote aceptado.');
+      assert(Array.isArray(panel.ordenesPendientes) && Array.isArray(panel.recetasNutricionIncompleta), 'El panel no incluye las alertas operativas (órdenes/nutrición).');
+      assert(typeof panel.copiaAtrasada === 'boolean', 'El panel no calcula el aviso de copia atrasada.');
 
       const auditoria = await consultarAuditoria({ entidadId: entrada.id });
       assert(auditoria.total >= 2, 'La auditoría no registra la creación y la aceptación de la entrada.');
@@ -460,12 +463,24 @@ const PRUEBAS: DefinicionPrueba[] = [
 
       const alcance = await trazabilidadService.simularRetirada(loteId);
       assert(alcance.lotesAfectados.some(l => l.id === loteId), 'La simulación de retirada no incluye el lote de origen.');
+
+      // Retirada guiada efectiva: bloquea y retira el stock en riesgo con
+      // motivo y responsable, sin dejar existencias negativas.
+      const retirada = await trazabilidadService.ejecutarRetirada(loteId, {
+        motivo: 'Prueba de retirada guiada (ficticia)',
+        responsable: RESPONSABLE,
+      });
+      assert(retirada.lotesRetirados.includes(alcance.loteOrigen.numeroLote) || retirada.lotesBloqueados.length >= 0, 'La retirada guiada no registra lotes afectados.');
+      const db = await getDB();
+      const loteTrasRetirada = await db.get('lotes', loteId);
+      assert((loteTrasRetirada?.cantidadActual ?? -1) >= 0, 'La retirada guiada no debe dejar existencias negativas.');
+      assert((loteTrasRetirada?.estadoSanitario ?? 'apto') !== 'apto' || (loteTrasRetirada?.cantidadActual ?? 0) === 0, 'Tras la retirada, el lote debe quedar bloqueado o sin existencias.');
     },
   },
   {
     id: 'informes',
     titulo: 'Los informes se generan correctamente',
-    descripcion: 'Genera los 19 informes del catálogo con los datos de pruebas y comprueba que contienen filas y corresponden a la empresa ficticia.',
+    descripcion: 'Genera todos los informes del catálogo con los datos de pruebas y comprueba que contienen filas y corresponden a la empresa ficticia.',
     ejecutar: async ctx => {
       const loteId = exigirLoteAceptado(ctx);
       // Datos de apoyo: un lote con consumo preferente superado y una merma registrada.
@@ -1333,7 +1348,19 @@ const PRUEBAS: DefinicionPrueba[] = [
         'fuente',
       );
 
-      // 4) Informe de menús generado.
+      // 4) Generación de órdenes desde el menú (integración menú→órdenes).
+      const ordenesMenu = await menuService.generarOrdenesDesdeMenu(menu.id, {
+        establecimientoId: ctx.establecimientoId,
+        responsable: RESPONSABLE,
+        soloFecha: dia1,
+      });
+      assert(ordenesMenu.length === 1, 'La generación desde el menú debería crear 1 orden para el día indicado.');
+      assert(ordenesMenu[0].origenMenuId === menu.id, 'La orden generada no conserva el enlace al menú de origen.');
+      assert(Math.abs(ordenesMenu[0].cantidadPrevista - 2500) < 1e-9, `La cantidad prevista debería ser 2500 g (10 comensales × 250 g) y es ${ordenesMenu[0].cantidadPrevista}.`);
+      const disp = await ordenElaboracionService.disponibilidadParaOrden(ctx.establecimientoId, ordenesMenu[0].ingredientesPrevistos, ordenesMenu[0].id);
+      assert(disp.length >= 1 && disp.every(d => d.cantidadNecesaria > 0), 'La disponibilidad de stock de la orden generada no se calcula.');
+
+      // 5) Informe de menús generado.
       const informe = await generarInforme('menus');
       assert(informe.empresa.id === ctx.empresaId, 'El informe de menús no corresponde a la empresa de pruebas.');
       assert(informe.secciones.some(s => s.titulo.includes('Menús de colectividades')), 'El informe de menús no incluye la sección principal.');

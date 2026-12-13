@@ -5,17 +5,54 @@ import { diasHasta, hoyCalendario } from '@/lib/fechasLote';
 import { loteUtilizable } from '@/services/stockService';
 import { evaluarCaducidad, obtenerConfigSemaforo } from '@/lib/semaforoCaducidades';
 import { ambitoInventario } from './empresaHelper';
+import { recetaService, calcularRecetaMaestra } from './recetaService';
+import { escandalloService } from './escandalloService';
+import { calcularEscandallo } from '@/lib/escandallo';
 
 export const CLAVE_ULTIMA_COPIA = 'ultima_copia_completa';
+export const CLAVE_ULTIMA_COPIA_EMPRESA = 'ultima_copia_empresa';
 export const esPerdida = (m: Movimiento) => m.tipo === 'merma' && m.cantidad < 0;
 export const tieneCoste = (valor?: number): valor is number => typeof valor === 'number' && Number.isFinite(valor) && valor >= 0;
 export const fechaMovimiento = (m: Movimiento) => hoyCalendario(new Date(m.createdAt));
 
+/** Días sin copia de seguridad completa (o de la empresa) antes de avisar. */
+export const DIAS_AVISO_COPIA = 7;
+
+export interface OrdenPendientePanel {
+  id: string;
+  codigo: string;
+  recetaCodigo: string;
+  recetaNombre: string;
+  estado: string;
+  fechaPrevista: string;
+  responsable: string;
+  cantidadPrevista: number;
+  unidadPrevista: string;
+}
+
+export interface RecetaAlertaPanel {
+  id: string;
+  codigo: string;
+  nombre: string;
+  detalle: string;
+}
+
+export interface MenuProximoPanel {
+  id: string;
+  nombre: string;
+  fecha: string;
+  colectivo?: string;
+}
+
 export class DashboardService {
   async getStats() {
     const { empresa, establecimientos, incluye } = await ambitoInventario();
-    const ultimaCopia = await configuracionRepository.get('', CLAVE_ULTIMA_COPIA);
+    const [ultimaCopiaCompleta, copiasPorEmpresa] = await Promise.all([
+      configuracionRepository.get('', CLAVE_ULTIMA_COPIA),
+      configuracionRepository.getJSON<Record<string, string>>('', CLAVE_ULTIMA_COPIA_EMPRESA),
+    ]);
     if (!empresa) return null;
+    const ultimaCopia = copiasPorEmpresa?.[empresa.id] ?? ultimaCopiaCompleta;
     const empresaId = empresa.id;
     const db = await getDB();
     const tx = db.transaction(['proveedores', 'materiasPrimas', 'lotes', 'movimientos'] as const, 'readonly');
@@ -61,7 +98,96 @@ export class DashboardService {
     const agotados = stock.filter(m => m.disponible === 0);
     const valor = fisicos.reduce((s, l) => s + (tieneCoste(l.costeUnitario) ? l.costeUnitario * l.cantidadActual : 0), 0);
     const sinCoste = fisicos.filter(l => !tieneCoste(l.costeUnitario)).length;
-    return { empresa, establecimientos, ultimaCopia, proveedoresActivos, catalogo, lotes, disponibles, caducados, preferente, proximos, alertas, minimo, agotados, fisicos, valor, sinCoste, horizonte,
+
+    // --- Alertas operativas (módulos 25-28): órdenes, nutrición, alérgenos,
+    // escandallos, menús próximos y antigüedad de la copia de seguridad. ---
+    const hoy = hoyCalendario(new Date());
+    const diasSinCopia = ultimaCopia && Number.isFinite(Date.parse(ultimaCopia))
+      ? Math.max(0, Math.floor((Date.parse(hoy) - Date.parse(ultimaCopia.slice(0, 10))) / 86_400_000))
+      : null;
+    const copiaAtrasada = diasSinCopia === null || diasSinCopia > DIAS_AVISO_COPIA;
+
+    let ordenesPendientes: OrdenPendientePanel[] = [];
+    let ordenesEnCurso: OrdenPendientePanel[] = [];
+    let recetasNutricionIncompleta: RecetaAlertaPanel[] = [];
+    let recetasSinDeclarar: RecetaAlertaPanel[] = [];
+    let recetasEscandalloIncompleto: RecetaAlertaPanel[] = [];
+    let menusProximos: MenuProximoPanel[] = [];
+    try {
+      const db2 = await getDB();
+      const configs = await db2.getAllFromIndex('configuracion', 'by-empresa', empresaId);
+      const leer = (clave: string): unknown => {
+        const reg = configs.find(c => c.clave === clave && !c.deletedAt);
+        if (!reg) return null;
+        try { return JSON.parse(reg.valor) as unknown; } catch { return null; }
+      };
+
+      const ordenesRaw = leer('ordenes_elaboracion');
+      if (Array.isArray(ordenesRaw)) {
+        const todas = (ordenesRaw as Array<Record<string, unknown>>).filter(o => !o.deletedAt && incluye({ empresaId, establecimientoId: String(o.establecimientoId ?? '') }));
+        const aPanel = (o: Record<string, unknown>): OrdenPendientePanel => ({
+          id: String(o.id), codigo: String(o.codigo ?? ''), recetaCodigo: String(o.recetaCodigo ?? ''),
+          recetaNombre: String(o.recetaNombre ?? ''), estado: String(o.estado ?? ''),
+          fechaPrevista: String(o.fechaPrevista ?? ''), responsable: String(o.responsable ?? ''),
+          cantidadPrevista: Number(o.cantidadPrevista ?? 0), unidadPrevista: String(o.unidadPrevista ?? ''),
+        });
+        ordenesPendientes = todas.filter(o => o.estado === 'planificada').map(aPanel)
+          .sort((a, b) => a.fechaPrevista.localeCompare(b.fechaPrevista));
+        ordenesEnCurso = todas.filter(o => o.estado === 'en_curso').map(aPanel)
+          .sort((a, b) => a.fechaPrevista.localeCompare(b.fechaPrevista));
+      }
+
+      const menusRaw = leer('menus_colectividades');
+      if (Array.isArray(menusRaw)) {
+        for (const m of menusRaw as Array<Record<string, unknown>>) {
+          if (m.deletedAt || !Array.isArray(m.dias)) continue;
+          const fechas = (m.dias as Array<Record<string, unknown>>).map(d => String(d.fecha ?? '')).filter(Boolean).sort();
+          const proxima = fechas.find(f => f >= hoy);
+          if (proxima) {
+            menusProximos.push({
+              id: String(m.id), nombre: String(m.nombre ?? 'Menú'), fecha: proxima,
+              colectivo: m.colectivo ? String(m.colectivo) : undefined,
+            });
+          }
+        }
+        menusProximos.sort((a, b) => a.fecha.localeCompare(b.fecha));
+      }
+
+      const [recetas, materias] = await Promise.all([recetaService.listarRecetas(), recetaService.materias()]);
+      const recetasPorId = new Map(recetas.map(r => [r.id, r]));
+      const materiasPorId = new Map(materias.map(m => [m.id, m]));
+      const datosPrecios = await escandalloService.datosPrecios().catch(() => null);
+      for (const receta of recetas) {
+        const calculo = calcularRecetaMaestra(receta, recetasPorId, materiasPorId);
+        if (!calculo.nutricional.completa) {
+          recetasNutricionIncompleta.push({
+            id: receta.id, codigo: receta.codigo, nombre: receta.nombre,
+            detalle: calculo.nutricional.desconocidos.length
+              ? `Nutrientes desconocidos: ${calculo.nutricional.desconocidos.join(', ')}`
+              : 'Composición nutricional incompleta.',
+          });
+        }
+        const sinDeclarar = Object.entries(calculo.alergenos).filter(([, v]) => v === 'sin_declarar').map(([k]) => k);
+        if (sinDeclarar.length) {
+          recetasSinDeclarar.push({
+            id: receta.id, codigo: receta.codigo, nombre: receta.nombre,
+            detalle: `Grupos sin declarar: ${sinDeclarar.join(', ')} (desconocido, nunca ausencia).`,
+          });
+        }
+        if (datosPrecios) {
+          const esc = calcularEscandallo(receta, calculo.resolucion, materiasPorId, datosPrecios);
+          if (!esc.completo) {
+            recetasEscandalloIncompleto.push({
+              id: receta.id, codigo: receta.codigo, nombre: receta.nombre,
+              detalle: 'Escandallo incompleto: falta precio por el método elegido o precio de ficha en alguna materia prima.',
+            });
+          }
+        }
+      }
+    } catch { /* las alertas operativas son informativas; el panel de inventario sigue funcionando */ }
+
+    return { empresa, establecimientos, ultimaCopia, diasSinCopia, copiaAtrasada, proveedoresActivos, catalogo, lotes, disponibles, caducados, preferente, proximos, alertas, minimo, agotados, fisicos, valor, sinCoste, horizonte,
+      ordenesPendientes, ordenesEnCurso, recetasNutricionIncompleta, recetasSinDeclarar, recetasEscandalloIncompleto, menusProximos,
       movimientos: movimientos.filter(m => !m.deletedAt && Number.isFinite(Date.parse(m.createdAt)) && Number.isFinite(m.cantidad)).sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)) };
   }
 }

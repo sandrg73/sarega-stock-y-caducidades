@@ -5,6 +5,7 @@ import { registrarAccion } from './auditoriaService';
 import { recetaService, calcularRecetaMaestra } from './recetaService';
 import type { Receta } from './recetaService';
 import { ordenElaboracionService } from './ordenElaboracionService';
+import type { OrdenElaboracion } from './ordenElaboracionService';
 import { CLAVES_NUTRIENTES, NUTRIENTES } from '@/lib/nutricion';
 import type { Nutriente } from '@/lib/nutricion';
 import { GRUPOS_ALERGENOS } from '@/lib/alergenos';
@@ -164,7 +165,7 @@ export interface ValoracionMenu {
   /** Listado de compras agregado para los comensales previstos. */
   listadoCompras: { materiaPrimaId: string; nombre: string; cantidad: number; unidad: string }[];
   /** Órdenes de elaboración vinculadas a las recetas del menú. */
-  ordenesRelacionadas: { codigo: string; recetaCodigo: string; estado: string; cantidadPrevista: number; unidadPrevista: string }[];
+  ordenesRelacionadas: { codigo: string; recetaCodigo: string; estado: string; cantidadPrevista: number; unidadPrevista: string; origenMenuId?: string; origenMenuFecha?: string; origenMenuComida?: string }[];
   advertencias: string[];
   fuentesObjetivos?: string;
 }
@@ -334,8 +335,12 @@ export async function valorarMenu(menu: MenuColectividad): Promise<ValoracionMen
     const ordenes = await ordenElaboracionService.listarOrdenes();
     const idsRecetas = new Set(menu.dias.flatMap(d => d.comidas.flatMap(c => c.platos.map(p => p.recetaId))));
     ordenesRelacionadas = ordenes
-      .filter(o => idsRecetas.has(o.recetaId))
-      .map(o => ({ codigo: o.codigo, recetaCodigo: o.recetaCodigo, estado: o.estado, cantidadPrevista: o.cantidadPrevista, unidadPrevista: o.unidadPrevista }));
+      .filter(o => o.origenMenuId === menu.id || idsRecetas.has(o.recetaId))
+      .map(o => ({
+        codigo: o.codigo, recetaCodigo: o.recetaCodigo, estado: o.estado,
+        cantidadPrevista: o.cantidadPrevista, unidadPrevista: o.unidadPrevista,
+        origenMenuId: o.origenMenuId, origenMenuFecha: o.origenMenuFecha, origenMenuComida: o.origenMenuComida,
+      }));
   } catch { ordenesRelacionadas = []; }
 
   return {
@@ -485,6 +490,66 @@ export class MenuService {
     if (!menu) throw new Error('No se encontró el menú.');
     return valorarMenu(menu);
   }
+
+  /**
+   * Genera las órdenes de elaboración de un día (o de todo el menú) desde
+   * sus platos: una orden por plato, escalada a
+   * racionesPorComensal × comensales. Cada orden conserva la versión exacta
+   * de la receta y el enlace al menú (día y comida de origen). Si el menú no
+   * tiene comensales previstos, se usa 1 comensal y se advierte en las
+   * observaciones de la orden.
+   */
+  async generarOrdenesDesdeMenu(
+    menuId: string,
+    opciones: { establecimientoId: string; responsable: string; fecha?: string; soloFecha?: string },
+  ): Promise<OrdenElaboracion[]> {
+    if (!opciones.establecimientoId) throw new Error('Selecciona el establecimiento de las órdenes.');
+    if (!opciones.responsable?.trim()) throw new Error('Indica el responsable de las elaboraciones.');
+    const menu = await this.obtenerMenu(menuId);
+    if (!menu) throw new Error('No se encontró el menú.');
+    const recetas = await recetaService.listarRecetas();
+    const recetasPorId = new Map(recetas.map(r => [r.id, r]));
+    const comensales = menu.comensales && menu.comensales > 0 ? menu.comensales : 1;
+    const sinComensales = !(menu.comensales && menu.comensales > 0);
+
+    const dias = opciones.soloFecha ? menu.dias.filter(d => d.fecha === opciones.soloFecha) : menu.dias;
+    if (!dias.length) throw new Error('El menú no tiene días para la fecha indicada.');
+
+    const creadas: OrdenElaboracion[] = [];
+    for (const dia of dias) {
+      for (const comida of dia.comidas) {
+        for (const plato of comida.platos) {
+          const receta = recetasPorId.get(plato.recetaId);
+          if (!receta) throw new Error(`Una receta del menú (${dia.fecha}, ${comida.nombre}) ya no existe: no se han generado las órdenes.`);
+          if (!receta.pesoRacion || receta.pesoRacion <= 0) {
+            throw new Error(`${receta.codigo} (${receta.nombre}) no tiene gramaje de ración: indícalo en la receta para generar la orden desde el menú.`);
+          }
+          const racionesTotales = plato.racionesPorComensal * comensales;
+          const cantidadPrevista = racionesTotales * receta.pesoRacion;
+          const fechaPrevista = opciones.fecha ?? `${dia.fecha}T09:00:00`;
+          const orden = await ordenElaboracionService.crearOrden({
+            establecimientoId: opciones.establecimientoId,
+            recetaId: receta.id,
+            fechaPrevista: new Date(fechaPrevista).toISOString(),
+            responsable: opciones.responsable.trim(),
+            cantidadPrevista,
+            unidadPrevista: receta.unidadFinal ?? 'g',
+            observaciones: `Generada desde el menú «${menu.nombre}» (${dia.fecha}, ${comida.nombre}): ${numeroTexto(racionesTotales)} ración(es) × ${comensales} comensal(es).${sinComensales ? ' El menú no tenía comensales previstos: se ha usado 1.' : ''}`,
+            origenMenuId: menu.id,
+            origenMenuNombre: menu.nombre,
+            origenMenuFecha: dia.fecha,
+            origenMenuComida: comida.nombre,
+          });
+          creadas.push(orden);
+        }
+      }
+    }
+    return creadas;
+  }
+}
+
+function numeroTexto(n: number): string {
+  return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100).replace('.', ',');
 }
 
 export const menuService = new MenuService();

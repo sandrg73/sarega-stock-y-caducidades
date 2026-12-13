@@ -107,6 +107,14 @@ export default function Recetas() {
     if (id && recetas.some(r => r.id === id)) setSeleccionadaId(id);
   }, [searchParams, recetas]);
 
+  // Destino directo al escandallo económico (?seccion=escandallo): desplaza la
+  // vista hasta el bloque del escandallo cuando ya hay una receta seleccionada.
+  useEffect(() => {
+    if (searchParams.get('seccion') !== 'escandallo' || !seleccionadaId) return;
+    const destino = document.getElementById('escandallo-economico');
+    destino?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [searchParams, seleccionadaId]);
+
   const materiasPorId = useMemo(() => new Map(materias.map(m => [m.id, m])), [materias]);
   const recetasPorId = useMemo(() => new Map(recetas.map(r => [r.id, r])), [recetas]);
   const categorias = useMemo(
@@ -442,7 +450,11 @@ export default function Recetas() {
               </p>
             </div>
 
-            {escandallo && <EscandalloEconomico escandallo={escandallo} />}
+            {escandallo && (
+              <div id="escandallo-economico" className="scroll-mt-24">
+                <EscandalloEconomico escandallo={escandallo} />
+              </div>
+            )}
 
             <div className="grid gap-4 lg:grid-cols-2">
               <div className="space-y-2 rounded-xl border p-4">

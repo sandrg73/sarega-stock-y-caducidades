@@ -5,12 +5,16 @@ import {
   ArrowRightLeft,
   BookOpen,
   Box,
+  CalendarDays,
   ChefHat,
   ClipboardCheck,
+  ClipboardList,
   Database,
   FileBarChart,
+  FlaskConical,
   FolderOpen,
   History,
+  LayoutDashboard,
   Link2,
   Package,
   ReceiptText,
@@ -35,9 +39,49 @@ interface SeccionAyuda {
   resumen: string;
   pasos: string[];
   nota?: string;
+  /** Grupo del manual (para el índice). */
+  grupo?: string;
 }
 
+const GRUPOS_MANUAL = [
+  'Empezar a trabajar',
+  'Inventario y almacén',
+  'Producción: recetas, órdenes y menús',
+  'Sanidad, nutrición y trazabilidad',
+  'Documentos, informes y administración',
+] as const;
+
 const SECCIONES: SeccionAyuda[] = [
+  {
+    id: 'vision-general',
+    titulo: 'Visión general del programa',
+    icono: LayoutDashboard,
+    grupo: 'Empezar a trabajar',
+    resumen: 'SAREGA STOCKS Y CADUCIDADES es una aplicación local (PWA) para gestionar inventario, caducidades, proveedores, producción, nutrición, alérgenos, escandallos, fichas técnicas, etiquetado, menús y trazabilidad de una empresa alimentaria. Todo se guarda en este navegador (IndexedDB): no hay servidor ni sincronización automática.',
+    pasos: [
+      'El menú lateral se organiza en cuatro bloques: Operaciones (panel, entradas y movimientos), Inventario (lotes, materias primas, proveedores y etiquetas QR), Sanidad y trazabilidad (trazabilidad, nutrición, recetas, escandallos, órdenes, fichas técnicas, etiquetado, menús, alérgenos, alertas y documentos) y Administración (informes, empresas, seguridad, auditoría, pruebas, migración y este manual).',
+      'Trabajas siempre dentro de un ámbito: la empresa y el establecimiento seleccionados en la barra superior. Cambiar de ámbito filtra listados, buscador y panel.',
+      'El flujo habitual es: crear empresa y establecimiento → proveedores y materias primas → entradas aceptadas (crean lotes) → movimientos y consumo → recetas y órdenes → producto terminado → trazabilidad, informes y copias de seguridad.',
+      'La aplicación es instalable (PWA) y funciona sin conexión una vez instalada. Las actualizaciones nunca borran los datos locales.',
+      'Usa el buscador rápido (Ctrl+K) para saltar a cualquier ficha y el botón «Escanear código» para leer QR de etiquetas.',
+    ],
+    nota: 'Los datos viven solo en este navegador. Si borras los datos del sitio se pierden: haz copias de seguridad periódicas desde «Seguridad y copias de respaldo». El panel avisa cuando la copia está atrasada (más de 7 días).',
+  },
+  {
+    id: 'panel',
+    titulo: 'Panel de control',
+    icono: LayoutDashboard,
+    ruta: '/',
+    grupo: 'Empezar a trabajar',
+    resumen: 'Resumen del ámbito seleccionado: inventario, caducidades, stock mínimo, valor, movimientos recientes y alertas operativas de producción, nutrición, alérgenos, escandallos y menús.',
+    pasos: [
+      'Pulsa cualquier tarjeta para ver su detalle con enlaces directos a las fichas.',
+      'Las tarjetas de inventario muestran proveedores activos, materias primas, lotes disponibles, caducados, próximos a caducar, consumo preferente superado, stock mínimo, agotados, valor del inventario, últimas entradas/salidas y alertas vigentes.',
+      'Las tarjetas operativas muestran órdenes planificadas y en curso, recetas con nutrición incompleta, recetas con grupos de alérgenos sin declarar, escandallos incompletos y menús próximos.',
+      'Si la copia de seguridad está atrasada (más de 7 días o sin registrar), aparece un aviso destacado con enlace a Seguridad.',
+      'Usa «Actualizar» para recalcular los indicadores tras registrar movimientos.',
+    ],
+  },
   {
     id: 'primeros-pasos',
     titulo: 'Primeros pasos: empresas y establecimientos',
@@ -55,6 +99,7 @@ const SECCIONES: SeccionAyuda[] = [
   {
     id: 'proveedores',
     titulo: 'Proveedores',
+    grupo: 'Inventario y almacén',
     icono: Truck,
     ruta: '/proveedores',
     resumen: 'Fichas completas de cada proveedor: datos fiscales, registro sanitario, homologación, incidencias y productos que suministra.',
@@ -68,6 +113,7 @@ const SECCIONES: SeccionAyuda[] = [
   {
     id: 'materias-primas',
     titulo: 'Materias primas (catálogo)',
+    grupo: 'Inventario y almacén',
     icono: Package,
     ruta: '/materias-primas',
     resumen: 'Catálogo de productos con unidad de medida, stock mínimo/máximo, precio, conservación, vida útil y alérgenos.',
@@ -81,6 +127,7 @@ const SECCIONES: SeccionAyuda[] = [
   {
     id: 'entradas',
     titulo: 'Entradas de mercancías',
+    grupo: 'Inventario y almacén',
     icono: ClipboardCheck,
     ruta: '/entradas',
     resumen: 'Control de recepción: cada entrada queda pendiente hasta que se acepta, rechaza o bloquea. Solo las aceptadas entran en el inventario.',
@@ -95,6 +142,7 @@ const SECCIONES: SeccionAyuda[] = [
   {
     id: 'lotes',
     titulo: 'Lotes y caducidades',
+    grupo: 'Inventario y almacén',
     icono: Box,
     ruta: '/lotes',
     resumen: 'Existencias por lote con semáforo de vencimiento, ubicación visible y movimientos de almacén.',
@@ -109,6 +157,7 @@ const SECCIONES: SeccionAyuda[] = [
   {
     id: 'movimientos',
     titulo: 'Movimientos de almacén',
+    grupo: 'Inventario y almacén',
     icono: ArrowRightLeft,
     ruta: '/movimientos',
     resumen: 'Historial completo de entradas y salidas de stock, con cantidad anterior y posterior, motivo y responsable.',
@@ -120,17 +169,23 @@ const SECCIONES: SeccionAyuda[] = [
   {
     id: 'trazabilidad',
     titulo: 'Trazabilidad sanitaria',
+    grupo: 'Sanidad, nutrición y trazabilidad',
     icono: Link2,
     ruta: '/trazabilidad',
     resumen: 'Cadena completa proveedor → entrada → lote → movimiento → producto terminado, lista para inspecciones.',
     pasos: [
-      'Busca por lote, producto o proveedor para ver toda la cadena hacia adelante y hacia atrás.',
+      'Busca por lote, producto, proveedor, factura, albarán, fecha, cliente o establecimiento para ver toda la cadena hacia adelante y hacia atrás.',
+      'Abre la cadena de un lote para ver proveedor → documento → recepción → materia prima → lote → movimientos → elaboraciones → productos terminados → destinos, con las relaciones rotas señaladas.',
+      'Simula una retirada para calcular, sin modificar nada, lotes derivados, elaboraciones, productos terminados, clientes alcanzados, stock y valor en riesgo.',
+      'Ejecuta la retirada guiada desde la simulación: bloquea sanitariamente los lotes afectados, retira el stock en riesgo y los productos terminados, y lo registra todo con motivo y responsable en movimientos y auditoría. Los clientes alcanzados deben notificarse fuera del sistema.',
       'Exporta el informe de trazabilidad cuando lo necesites para una auditoría o inspección.',
     ],
+    nota: 'La retirada ejecutada no borra el histórico: los movimientos de baja y el registro de auditoría conservan el alcance completo, incluidos los clientes alcanzados.',
   },
   {
     id: 'alergenos',
     titulo: 'Control de alérgenos',
+    grupo: 'Sanidad, nutrición y trazabilidad',
     icono: ShieldAlert,
     ruta: '/alergenos',
     resumen: 'Declaración de alérgenos y trazas por materia prima y producto terminado, siempre con fuente documental.',
@@ -143,6 +198,7 @@ const SECCIONES: SeccionAyuda[] = [
   {
     id: 'alergenos_recetas',
     titulo: 'Alérgenos automáticos en recetas',
+    grupo: 'Sanidad, nutrición y trazabilidad',
     icono: ShieldAlert,
     ruta: '/alergenos',
     resumen: 'Herencia automática de los 14 grupos de alérgenos desde ingredientes y subrecetas, con matriz por receta y foto histórica en cada elaboración.',
@@ -159,6 +215,7 @@ const SECCIONES: SeccionAyuda[] = [
   {
     id: 'nutricion',
     titulo: 'Valoración nutricional',
+    grupo: 'Sanidad, nutrición y trazabilidad',
     icono: Salad,
     ruta: '/nutricion',
     resumen: 'Composición nutricional por 100 g o 100 ml de cada materia prima, con procedencia documentada, y cálculo automático de recetas y elaboraciones.',
@@ -175,6 +232,7 @@ const SECCIONES: SeccionAyuda[] = [
   {
     id: 'recetas',
     titulo: 'Recetas maestras y subrecetas',
+    grupo: 'Producción: recetas, órdenes y menús',
     icono: ChefHat,
     ruta: '/recetas',
     resumen: 'Fórmula oficial de cada producto elaborado, con composición recursiva de subrecetas, escalado automático e historial de versiones.',
@@ -192,9 +250,10 @@ const SECCIONES: SeccionAyuda[] = [
   {
     id: 'escandallos',
     titulo: 'Escandallos económicos',
+    grupo: 'Producción: recetas, órdenes y menús',
     icono: ReceiptText,
-    ruta: '/recetas',
-    resumen: 'Coste completo y automático de cada receta: materias primas, mermas, mano de obra, energía, envases, otros costes, precio de venta, IVA, beneficio y rentabilidad.',
+    ruta: '/recetas?seccion=escandallo',
+    resumen: 'Coste completo y automático de cada receta: materias primas, mermas, mano de obra, energía, envases, otros costes, precio de venta, IVA, beneficio y rentabilidad. La entrada «Escandallos económicos» del menú lateral lleva directamente a este bloque.',
     pasos: [
       'En la ficha de cada receta maestra verás el escandallo económico vigente, calculado automáticamente con los precios actuales de las materias primas.',
       'Elige el método de precio en la edición de la receta: precio de compra real por lote (FEFO), último precio de compra, coste medio ponderado de las recepciones aprobadas o precio de ficha. Puedes fijar un método distinto por materia prima; el método y la fuente usados se identifican en cada línea del escandallo.',
@@ -210,21 +269,25 @@ const SECCIONES: SeccionAyuda[] = [
   {
     id: 'ordenes',
     titulo: 'Órdenes de elaboración',
+    grupo: 'Producción: recetas, órdenes y menús',
     icono: ClipboardCheck,
     ruta: '/ordenes',
     resumen: 'Órdenes de trabajo vinculadas a las recetas maestras y sus versiones, con cantidades previstas y reales, lotes consumidos, mermas, incidencias y controles.',
     pasos: [
       'Crea una orden desde una receta maestra: se escala a la cantidad prevista y se guarda la copia inmutable de la versión utilizada, con fecha y hora, responsable y estrategia FEFO/FIFO.',
+      'Consulta el aviso de disponibilidad de stock: muestra la cantidad apta, la reservada por otras órdenes planificadas o en curso y la libre para cada ingrediente. Es una reserva orientativa de planificación; la comprobación definitiva se hace al ejecutar.',
       'Al ejecutar la orden registra la cantidad realmente elaborada, el lote del producto terminado, las mermas reales, las incidencias y los controles de elaboración (temperatura, tiempo, pH…).',
-      'Puedes indicar los lotes concretos y las cantidades reales consumidas; si los dejas en blanco, se descuentan las cantidades previstas con la estrategia elegida. Los lotes caducados, rechazados o bloqueados nunca se utilizan.',
+      'Puedes indicar los lotes concretos y las cantidades reales consumidas, o escanear el QR de un lote con «Escanear lote» (cámara, escáner USB o búsqueda manual): si pertenece a los ingredientes de la orden, se añade como consumo real con la cantidad prevista. Si dejas los consumos en blanco, se descuentan las cantidades previstas con la estrategia elegida. Los lotes caducados, rechazados o bloqueados nunca se utilizan.',
       'El producto terminado se incorpora automáticamente al inventario, con la composición nutricional, el coste y los alérgenos de esa elaboración concreta como copias inmutables.',
       'La fecha de caducidad o consumo preferente solo se fija si aportas la justificación y la fuente documentadas: nunca se asigna una vida útil sin criterios.',
+      'Las órdenes también se generan desde un menú de colectividades (ver «Valoración nutricional de menús»): quedan enlazadas al día y la comida de origen.',
     ],
     nota: 'Las órdenes planificadas pueden iniciarse o cancelarse (con motivo). Una orden completada no puede cancelarse porque la elaboración ya está registrada.',
   },
   {
     id: 'fichas',
     titulo: 'Fichas técnicas automáticas',
+    grupo: 'Producción: recetas, órdenes y menús',
     icono: FileBarChart,
     ruta: '/fichas-tecnicas',
     resumen: 'Ficha técnica profesional en PDF y Word de cada producto elaborado, con logotipo, ingredientes, alérgenos, nutrición, proceso, conservación y responsable técnico.',
@@ -239,6 +302,7 @@ const SECCIONES: SeccionAyuda[] = [
   {
     id: 'etiquetado',
     titulo: 'Etiquetado alimentario',
+    grupo: 'Producción: recetas, órdenes y menús',
     icono: Tag,
     ruta: '/etiquetado',
     resumen: 'Generador de etiquetas alimentarias desde la información disponible, con declaración nutricional según el Reglamento (UE) 1169/2011 y vista previa antes de imprimir.',
@@ -253,6 +317,7 @@ const SECCIONES: SeccionAyuda[] = [
   {
     id: 'menus',
     titulo: 'Valoración nutricional de menús',
+    grupo: 'Producción: recetas, órdenes y menús',
     icono: Salad,
     ruta: '/menus',
     resumen: 'Planificación y valoración de menús para colectividades (diarios, semanales, mensuales, escolares, escuelas infantiles, residencias y dietas especiales) desde las recetas maestras.',
@@ -261,12 +326,15 @@ const SECCIONES: SeccionAyuda[] = [
       'La valoración calcula la composición por plato, comida, día y periodo, la media diaria por comensal y por grupo de edad, la distribución porcentual de la energía, la fibra, la sal, las vitaminas y minerales disponibles, la frecuencia de grupos de alimentos y la matriz de alérgenos.',
       'Configura los objetivos nutricionales del colectivo identificando la fuente y la versión utilizadas: las desviaciones se muestran frente a esos objetivos. Sin fuente no hay objetivos.',
       'Genera el menú imprimible, la matriz de alérgenos y el listado de compras para los comensales previstos. Los menús se relacionan con las recetas maestras, las órdenes de elaboración y el inventario.',
+      'Genera las órdenes de elaboración desde el menú: «Generar órdenes» crea una orden por plato de todo el periodo y «Órdenes del día» solo las del día indicado, escaladas a raciones por comensal × comensales previstos (la receta necesita gramaje de ración). Cada orden conserva la versión exacta de la receta y el enlace al menú (día y comida).',
+      'En la ficha de la orden verás el aviso de disponibilidad de stock (apto, reservado por otras órdenes y libre) antes de ejecutarla.',
     ],
     nota: 'Este módulo no inventa recomendaciones nutricionales ni requisitos legales: los objetivos los configura el usuario con su fuente y versión. Los nutrientes desconocidos se señalan como tales.',
   },
   {
     id: 'etiquetas',
     titulo: 'Etiquetas y códigos QR',
+    grupo: 'Inventario y almacén',
     icono: Tag,
     ruta: '/etiquetas',
     resumen: 'Genera e imprime etiquetas con código QR único por lote o producto terminado.',
@@ -279,6 +347,7 @@ const SECCIONES: SeccionAyuda[] = [
   {
     id: 'documentos',
     titulo: 'Gestión documental',
+    grupo: 'Documentos, informes y administración',
     icono: FolderOpen,
     ruta: '/documentos',
     resumen: 'Archivo de documentos (facturas, certificados, fichas técnicas…) vinculado a proveedores, materias primas y lotes.',
@@ -290,6 +359,7 @@ const SECCIONES: SeccionAyuda[] = [
   {
     id: 'informes',
     titulo: 'Informes y exportaciones',
+    grupo: 'Documentos, informes y administración',
     icono: FileBarChart,
     ruta: '/informes',
     resumen: 'Informes de inventario, caducidades, trazabilidad y alérgenos, con exportación a CSV, Excel y PDF.',
@@ -302,6 +372,7 @@ const SECCIONES: SeccionAyuda[] = [
   {
     id: 'alertas',
     titulo: 'Alertas',
+    grupo: 'Documentos, informes y administración',
     icono: AlertTriangle,
     ruta: '/alertas',
     resumen: 'Avisos de caducidad próxima, stock mínimo, consumo preferente superado y otras condiciones configurables.',
@@ -313,6 +384,7 @@ const SECCIONES: SeccionAyuda[] = [
   {
     id: 'escanear',
     titulo: 'Escanear códigos',
+    grupo: 'Inventario y almacén',
     icono: ScanBarcode,
     resumen: 'Lee códigos QR de etiquetas con la cámara, con escáner USB/Bluetooth o mediante búsqueda manual.',
     pasos: [
@@ -320,23 +392,27 @@ const SECCIONES: SeccionAyuda[] = [
       'Con la cámara: concede el permiso y apunta al QR de la etiqueta.',
       'Con escáner USB: escanea en cualquier pantalla; la ficha se abre automáticamente.',
       'Manual: escribe el código interno (SG-LT-…), el EAN o el número de lote.',
+      'En la ejecución de una orden, «Escanear lote» lee el QR del lote dentro del propio formulario: si pertenece a los ingredientes de la orden, se añade como consumo real con la cantidad prevista (ajustable).',
     ],
     nota: 'La cámara requiere conexión segura (HTTPS). El escáner USB funciona como teclado y no necesita permisos.',
   },
   {
     id: 'buscador',
     titulo: 'Buscador rápido (Ctrl+K)',
+    grupo: 'Empezar a trabajar',
     icono: Search,
-    resumen: 'Localiza cualquier proveedor, materia prima, lote o entrada sin navegar por los menús.',
+    resumen: 'Localiza proveedores, materias primas, lotes, entradas, recetas maestras, órdenes de elaboración, menús, productos terminados y documentos sin navegar por los menús.',
     pasos: [
       'Pulsa Ctrl+K (o ⌘K en Mac) o el campo «Buscar…» de la barra superior.',
-      'Escribe al menos 2 caracteres: nombre, código, CIF/NIF, EAN o número de lote.',
-      'Si escribes un código completo, se abre directamente su ficha.',
+      'Escribe al menos 2 caracteres: nombre, código, CIF/NIF, EAN, número de lote, código de orden (ORD-…), código de receta (REC-…) o nombre de documento.',
+      'Cada resultado abre directamente su ficha en la sección correspondiente.',
+      'Si escribes un código completo (QR interno, EAN o número de lote exacto), se abre directamente su ficha.',
     ],
   },
   {
     id: 'seguridad',
     titulo: 'Seguridad y copias de respaldo',
+    grupo: 'Documentos, informes y administración',
     icono: Database,
     ruta: '/seguridad',
     resumen: 'Copia de seguridad completa de los datos locales y restauración controlada.',
@@ -350,6 +426,7 @@ const SECCIONES: SeccionAyuda[] = [
   {
     id: 'auditoria',
     titulo: 'Registro de auditoría',
+    grupo: 'Documentos, informes y administración',
     icono: History,
     ruta: '/auditoria',
     resumen: 'Historial local de altas, modificaciones, bajas, cambios de stock, fechas, lotes, restauraciones, incidencias y retiradas.',
@@ -359,6 +436,90 @@ const SECCIONES: SeccionAyuda[] = [
       'Los registros no se pueden eliminar individualmente.',
     ],
     nota: 'Este registro local no es un sistema de auditoría inalterable ni una autenticación segura multiusuario.',
+  },
+  {
+    id: 'pruebas',
+    titulo: 'Pruebas y validaciones',
+    icono: FlaskConical,
+    ruta: '/pruebas',
+    grupo: 'Documentos, informes y administración',
+    resumen: 'Batería automática de comprobaciones de todos los módulos (inventario, caducidades, stock, trazabilidad, informes, copias, nutrición, recetas, escandallos, alérgenos, órdenes, fichas/etiquetas y menús) sobre una empresa ficticia aislada.',
+    pasos: [
+      'Ejecuta la batería completa o solo las pruebas que necesites desde «Pruebas y validaciones».',
+      'Todas las comprobaciones trabajan sobre la empresa ficticia «PRUEBA-FICTICIA» (CIF B00000000), creada solo para las pruebas y eliminada por completo al finalizar.',
+      'Nunca se escriben datos ficticios en tus registros reales: al terminar se restaura el ámbito de trabajo anterior.',
+      'Si una prueba falla, revisa el detalle del error y repite la ejecución tras corregir los datos afectados.',
+    ],
+    nota: 'Las pruebas no sustituyen la revisión técnica de fichas, etiquetas o criterios: verifican el funcionamiento del programa con datos ficticios claramente identificados.',
+  },
+  {
+    id: 'migracion',
+    titulo: 'Migración desde la versión anterior',
+    icono: Database,
+    ruta: '/migracion',
+    grupo: 'Documentos, informes y administración',
+    resumen: 'Importación segura de los datos guardados en la versión anterior (localStorage) a la base de datos actual (IndexedDB), con copia previa descargable y verificación de conteos.',
+    pasos: [
+      'Abre «Migración» y pulsa «Iniciar migración»: primero se descarga una copia JSON de los datos legados.',
+      'El proceso valida la integridad, migra los registros y verifica que los conteos coinciden.',
+      'Revisa el registro de ejecución: si hay diferencias, no limpies el origen hasta resolverlas.',
+      'Solo cuando la migración sea correcta, usa «Limpiar localStorage» (con confirmación) para eliminar las claves legadas.',
+    ],
+    nota: 'La migración es idempotente: ejecutarla dos veces no duplica los datos ya migrados.',
+  },
+  {
+    id: 'flujo-completo',
+    titulo: 'Flujo completo de trabajo (de la compra al cliente)',
+    icono: ClipboardList,
+    grupo: 'Empezar a trabajar',
+    resumen: 'Recorrido integral del programa: de la recepción de mercancías al producto terminado, la etiqueta y el cliente, con la trazabilidad completa en cada paso.',
+    pasos: [
+      '1. Configura empresa y establecimientos, proveedores homologados y el catálogo de materias primas (con alérgenos y nutrición documentados).',
+      '2. Registra las entradas de mercancías; al aceptarlas, los lotes entran en inventario con su semáforo de caducidad.',
+      '3. Crea las recetas maestras (con subrecetas si procede) y sus escandallos económicos; valida las fichas técnicas manuales con el responsable técnico.',
+      '4. Planifica menús de colectividades si procede y genera desde ellos las órdenes de elaboración, o crea las órdenes directamente desde las recetas.',
+      '5. Ejecuta las órdenes (FEFO/FIFO o lotes concretos escaneados): se descuentan las materias primas y el producto terminado entra en inventario con sus fotos históricas de nutrición, coste y alérgenos.',
+      '6. Genera la ficha técnica (PDF/Word) y la etiqueta alimentaria del producto; imprime las etiquetas QR de lotes y productos.',
+      '7. Vende o entrega el producto terminado registrando el cliente; la cadena completa queda disponible en Trazabilidad.',
+      '8. Ante una incidencia, simula la retirada y ejecútala de forma guiada (bloqueo, retirada de stock y productos, registro con motivo y responsable).',
+      '9. Cierra el ciclo con informes, alertas revisadas, auditoría consultada y copia de seguridad actualizada.',
+    ],
+    nota: 'Ningún paso inventa datos: lo desconocido se muestra como tal (nutrientes sin declarar, alérgenos sin declarar, precios ausentes) y bloquea las validaciones que lo requieren.',
+  },
+  {
+    id: 'reglas-datos',
+    titulo: 'Reglas de integridad de los datos',
+    icono: ShieldAlert,
+    grupo: 'Empezar a trabajar',
+    resumen: 'Principios que el programa aplica siempre para que el inventario y la documentación sean fiables.',
+    pasos: [
+      'El stock nunca es negativo: los consumos y bajas que superan lo disponible se rechazan sin modificar nada.',
+      'Solo las entradas aceptadas suman existencias; las rechazadas o bloqueadas nunca entran en el inventario.',
+      'Los lotes caducados, bloqueados o retirados nunca se consumen ni se elaboran; el consumo preferente superado exige evaluación documentada.',
+      'Todo cambio de stock, fecha, lote o estado sanitario exige motivo y responsable, y queda en movimientos y auditoría.',
+      'La ausencia de alérgenos solo se afirma con fuente documental y solo si todas las materias primas finales la declaran; «sin declarar» significa desconocido.',
+      'En nutrición, lo desconocido queda en blanco (nunca se inventa); el 0 solo se escribe cuando la fuente lo declara. Sin densidad documentada no se convierte entre gramos y mililitros.',
+      'Nunca se inventan precios: si falta el precio por el método elegido y el de ficha, el escandallo queda incompleto y así se muestra.',
+      'Nunca se asigna una vida útil sin justificación y fuente documentadas; los criterios microbiológicos exigen fuente; las etiquetas generadas no se presentan como legalmente validadas sin revisión técnica.',
+      'Las elaboraciones conservan copias inmutables (receta, nutrición, coste y alérgenos del momento): los cambios posteriores de fichas nunca reescriben el histórico.',
+      'El registro de auditoría no se puede eliminar individualmente.',
+    ],
+  },
+  {
+    id: 'atajos',
+    titulo: 'Atajos y uso diario',
+    icono: Search,
+    grupo: 'Empezar a trabajar',
+    resumen: 'Accesos rápidos para trabajar con fluidez en ordenador y móvil.',
+    pasos: [
+      'Ctrl+K (o ⌘K en Mac): abre el buscador rápido global desde cualquier pantalla.',
+      'Botón «Escanear código» del menú lateral (o el icono de la barra superior en móvil): lee QR con cámara, escáner USB o búsqueda manual.',
+      'En la ejecución de una orden, «Escanear lote» añade el lote escaneado como consumo real sin salir del formulario.',
+      'El selector de empresa/establecimiento de la barra superior cambia el ámbito de trabajo y filtra listados, buscador y panel.',
+      'En móvil, la navegación inferior da acceso directo a las secciones principales; el menú lateral completo se abre con el icono de menú.',
+      'La aplicación es instalable (PWA): añádela a la pantalla de inicio para usarla como una app, también sin conexión.',
+    ],
+    nota: 'La cámara requiere conexión segura (HTTPS) y permiso del navegador. El escáner USB/Bluetooth funciona como teclado y no necesita permisos.',
   },
 ];
 
@@ -371,9 +532,22 @@ export default function Ayuda() {
     const termino = normalizar(busqueda.trim());
     if (!termino) return SECCIONES;
     return SECCIONES.filter(s =>
-      normalizar(`${s.titulo} ${s.resumen} ${s.pasos.join(' ')} ${s.nota ?? ''}`).includes(termino),
+      normalizar(`${s.titulo} ${s.resumen} ${s.pasos.join(' ')} ${s.nota ?? ''} ${s.grupo ?? ''}`).includes(termino),
     );
   }, [busqueda]);
+
+  const porGrupo = useMemo(() => {
+    const mapa = new Map<string, SeccionAyuda[]>();
+    for (const s of visibles) {
+      const grupo = s.grupo ?? 'Empezar a trabajar';
+      const lista = mapa.get(grupo) ?? [];
+      lista.push(s);
+      mapa.set(grupo, lista);
+    }
+    return GRUPOS_MANUAL
+      .map(grupo => ({ grupo, secciones: mapa.get(grupo) ?? [] }))
+      .filter(g => g.secciones.length > 0);
+  }, [visibles]);
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
@@ -384,7 +558,7 @@ export default function Ayuda() {
         <div className="min-w-0 flex-1">
           <h1 className="text-2xl font-bold tracking-tight">Manual de usuario</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Guía integrada de {NOMBRE_APP}. Busca un tema o desplázate por las secciones.
+            Manual completo de {NOMBRE_APP}: visión general, flujo de trabajo, cada módulo paso a paso y las reglas de integridad de los datos. Busca un tema o desplázate por los grupos.
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Badge variant="outline" className="rounded-full">Versión {VERSION_APP}</Badge>
@@ -409,37 +583,42 @@ export default function Ayuda() {
           No se han encontrado secciones para «{busqueda.trim()}». Prueba con otra palabra.
         </p>
       ) : (
-        <div className="space-y-4">
-          {visibles.map(s => {
-            const Icono = s.icono;
-            return (
-              <Card key={s.id} id={s.id} className="scroll-mt-24 rounded-2xl">
-                <CardHeader className="pb-2">
-                  <CardTitle className="flex flex-wrap items-center gap-2 text-lg">
-                    <span className="rounded-xl bg-primary/10 p-2 text-primary"><Icono className="size-5" aria-hidden="true" /></span>
-                    <span className="min-w-0 flex-1">{s.titulo}</span>
-                    {s.ruta && (
-                      <Button asChild variant="outline" size="sm" className="rounded-xl">
-                        <Link to={s.ruta}>Abrir sección</Link>
-                      </Button>
-                    )}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  <p className="text-sm text-muted-foreground">{s.resumen}</p>
-                  <ol className="list-decimal space-y-1.5 pl-5 text-sm">
-                    {s.pasos.map((paso, i) => <li key={i}>{paso}</li>)}
-                  </ol>
-                  {s.nota && (
-                    <p className="flex gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
-                      <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                      <span>{s.nota}</span>
-                    </p>
-                  )}
-                </CardContent>
-              </Card>
-            );
-          })}
+        <div className="space-y-8">
+          {porGrupo.map(({ grupo, secciones }) => (
+            <section key={grupo} aria-label={grupo} className="space-y-4">
+              <h2 className="text-base font-bold tracking-tight text-primary">{grupo}</h2>
+              {secciones.map(s => {
+                const Icono = s.icono;
+                return (
+                  <Card key={s.id} id={s.id} className="scroll-mt-24 rounded-2xl">
+                    <CardHeader className="pb-2">
+                      <CardTitle className="flex flex-wrap items-center gap-2 text-lg">
+                        <span className="rounded-xl bg-primary/10 p-2 text-primary"><Icono className="size-5" aria-hidden="true" /></span>
+                        <span className="min-w-0 flex-1">{s.titulo}</span>
+                        {s.ruta && (
+                          <Button asChild variant="outline" size="sm" className="rounded-xl">
+                            <Link to={s.ruta}>Abrir sección</Link>
+                          </Button>
+                        )}
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-3">
+                      <p className="text-sm text-muted-foreground">{s.resumen}</p>
+                      <ol className="list-decimal space-y-1.5 pl-5 text-sm">
+                        {s.pasos.map((paso, i) => <li key={i}>{paso}</li>)}
+                      </ol>
+                      {s.nota && (
+                        <p className="flex gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+                          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                          <span>{s.nota}</span>
+                        </p>
+                      )}
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </section>
+          ))}
         </div>
       )}
 

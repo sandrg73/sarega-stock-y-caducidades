@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Link } from 'react-router-dom';
-import { CalendarDays, Plus, Printer, Salad, Search, Trash2, X } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { CalendarDays, ClipboardList, Plus, Printer, Salad, Search, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -14,6 +14,7 @@ import { ConfirmacionDialog, type SolicitudConfirmacion } from '@/components/Con
 import { AyudaContextual } from '@/components/AyudaContextual';
 import { menuService, valorarMenu, TIPOS_MENU, etiquetaTipoMenu } from '@/lib/services/menuService';
 import type { MenuColectividad, ValoracionMenu, TipoMenu } from '@/lib/services/menuService';
+import { ambitoInventario } from '@/lib/services/empresaHelper';
 import { recetaService } from '@/lib/services/recetaService';
 import type { Receta } from '@/lib/services/recetaService';
 import { GRUPOS_ALERGENOS } from '@/lib/alergenos';
@@ -39,6 +40,9 @@ export default function Menus() {
   const [confirmacion, setConfirmacion] = useState<SolicitudConfirmacion | null>(null);
   const [accionConfirmacion, setAccionConfirmacion] = useState<((texto: string) => Promise<void>) | null>(null);
   const { toast } = useToast();
+  const [searchParams] = useSearchParams();
+  const [generandoOrdenes, setGenerandoOrdenes] = useState(false);
+  const [establecimientosMenu, setEstablecimientosMenu] = useState<{ id: string; nombre: string }[]>([]);
 
   const cargar = useCallback(async () => {
     setCargando(true); setError('');
@@ -52,6 +56,21 @@ export default function Menus() {
   }, [seleccionadoId]);
 
   useEffect(() => { void cargar(); }, [cargar]);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const ambito = await ambitoInventario();
+        setEstablecimientosMenu(ambito.establecimientos ?? []);
+      } catch { /* se muestra el error al generar */ }
+    })();
+  }, []);
+
+  // Selección inicial desde el buscador global (?menu=<id>).
+  useEffect(() => {
+    const id = searchParams.get('menu');
+    if (id && menus.some(m => m.id === id)) setSeleccionadoId(id);
+  }, [searchParams, menus]);
 
   useEffect(() => {
     if (!seleccionadoId) { setValoracion(null); return; }
@@ -84,9 +103,10 @@ export default function Menus() {
     pedirConfirmacion({
       titulo: `Archivar el menú «${menu.nombre}»`,
       descripcion: 'El menú dejará de estar disponible en los listados. Esta acción queda registrada en la auditoría.',
-      etiquetaConfirmacion: 'Archivar menú',
-      requiereMotivo: true,
-      etiquetaMotivo: 'Motivo del archivado',
+      textoConfirmar: 'Archivar menú',
+      etiquetaCampo: 'Motivo del archivado',
+      obligatorio: true,
+      destructivo: true,
     }, async () => {
       try {
         await menuService.eliminarMenu(menu.id);
@@ -96,6 +116,41 @@ export default function Menus() {
       } catch (err) {
         toast({ title: 'No se pudo archivar el menú', description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
       }
+    });
+  }
+
+  async function generarOrdenes(menu: MenuColectividad, soloFecha?: string) {
+    if (generandoOrdenes) return;
+    if (!establecimientosMenu.length) {
+      toast({ title: 'Sin establecimientos', description: 'Crea o selecciona un establecimiento en Empresas y establecimientos antes de generar órdenes.', variant: 'destructive' });
+      return;
+    }
+    const establecimientoId = establecimientosMenu.length === 1 ? establecimientosMenu[0].id : establecimientosMenu[0].id;
+    pedirConfirmacion({
+      titulo: `Generar órdenes desde «${menu.nombre}»`,
+      descripcion: soloFecha
+        ? `Se creará una orden por plato del día ${soloFecha.split('-').reverse().join('/')} (${menu.comensales ?? 1} comensal(es) previstos), escalada desde las recetas maestras.`
+        : `Se creará una orden por plato de todo el menú (${menu.dias.length} día(s), ${menu.comensales ?? 1} comensal(es) previstos), escalada desde las recetas maestras.`,
+      etiquetaCampo: 'Responsable de las elaboraciones',
+      obligatorio: true,
+      textoConfirmar: 'Generar órdenes',
+    }, async responsable => {
+      setGenerandoOrdenes(true);
+      try {
+        const ordenes = await menuService.generarOrdenesDesdeMenu(menu.id, {
+          establecimientoId,
+          responsable,
+          soloFecha,
+        });
+        toast({
+          title: `${ordenes.length} orden(es) generada(s)`,
+          description: ordenes.map(o => o.codigo).join(', '),
+        });
+        const v = await menuService.valorarMenuPorId(menu.id);
+        setValoracion(v);
+      } catch (err) {
+        toast({ title: 'No se pudieron generar las órdenes', description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
+      } finally { setGenerandoOrdenes(false); }
     });
   }
 
@@ -135,7 +190,7 @@ export default function Menus() {
         <div className="flex flex-wrap gap-2">
           <AyudaContextual titulo="Menús de colectividades" ruta="/ayuda" ancla="menus">
             <p>Crea un menú con días, comidas y platos (recetas maestras). La valoración calcula la composición por plato, comida, día y periodo, la media diaria por comensal y por grupo de edad, la distribución de la energía y las desviaciones frente a tus objetivos configurados.</p>
-            <p className="mt-2">Los objetivos exigen fuente y versión: este módulo no inventa recomendaciones nutricionales ni requisitos legales.</p>
+            <p className="mt-2">Desde el menú puedes generar las órdenes de elaboración de un día o de todo el periodo (una por plato, escaladas a los comensales previstos). Los objetivos exigen fuente y versión: este módulo no inventa recomendaciones nutricionales ni requisitos legales.</p>
           </AyudaContextual>
           <Button variant="outline" className="rounded-xl" onClick={imprimirMenu} disabled={!valoracion}>
             <Printer className="mr-2 size-4" />Imprimir menú
@@ -191,7 +246,10 @@ export default function Menus() {
                           {etiquetaTipoMenu(seleccionado.tipo)}{seleccionado.colectivo ? ` · Colectivo: ${seleccionado.colectivo}` : ''}{seleccionado.grupoEdad ? ` · Grupo de edad: ${seleccionado.grupoEdad}` : ''}{seleccionado.comensales ? ` · ${seleccionado.comensales} comensales previstos` : ''}
                         </CardDescription>
                       </div>
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2">
+                        <Button className="rounded-xl" disabled={generandoOrdenes} onClick={() => void generarOrdenes(seleccionado)}>
+                          <ClipboardList className="mr-2 size-4" />Generar órdenes
+                        </Button>
                         <Button variant="outline" className="rounded-xl" onClick={() => setEditando(seleccionado)}>Editar</Button>
                         <Button variant="outline" className="rounded-xl text-red-700" onClick={() => eliminar(seleccionado)}><Trash2 className="mr-2 size-4" />Archivar</Button>
                       </div>
@@ -248,7 +306,12 @@ export default function Menus() {
                       <p className="flex items-center gap-2 text-sm font-semibold"><CalendarDays className="size-4 text-primary" aria-hidden="true" />Detalle por día</p>
                       {valoracion.dias.map(dia => (
                         <div key={dia.fecha} className="rounded-xl border p-3">
-                          <p className="font-semibold">{fechaCorta(dia.fecha)}</p>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-semibold">{fechaCorta(dia.fecha)}</p>
+                            <Button variant="outline" size="sm" className="rounded-lg" disabled={generandoOrdenes} onClick={() => void generarOrdenes(seleccionado, dia.fecha)}>
+                              <ClipboardList className="mr-1.5 size-3.5" />Órdenes del día
+                            </Button>
+                          </div>
                           <p className="mt-1 text-sm text-muted-foreground">
                             Energía: {fmt(dia.nutrientes.energiaKcal, 'kcal')} · Proteínas: {fmt(dia.nutrientes.proteinas, 'g')} · Fibra: {fmt(dia.nutrientes.fibra, 'g')} · Sal: {fmt(dia.nutrientes.sal, 'g')}
                             {dia.distribucionEnergia.grasas !== undefined ? ` · Distribución: grasas ${numero.format(dia.distribucionEnergia.grasas)} %, hidratos ${numero.format(dia.distribucionEnergia.hidratos ?? 0)} %, proteínas ${numero.format(dia.distribucionEnergia.proteinas ?? 0)} %` : ''}
@@ -296,7 +359,7 @@ export default function Menus() {
                       </ul>
                       {valoracion.ordenesRelacionadas.length > 0 && (
                         <p className="text-sm text-muted-foreground">
-                          Órdenes relacionadas: {valoracion.ordenesRelacionadas.map(o => `${o.codigo} (${o.recetaCodigo}, ${o.estado})`).join(' · ')}. <Link className="font-semibold text-primary hover:underline" to="/ordenes">Ver órdenes de elaboración</Link>
+                          Órdenes relacionadas: {valoracion.ordenesRelacionadas.map(o => `${o.codigo} (${o.recetaCodigo}, ${o.estado}${o.origenMenuFecha ? `, ${o.origenMenuFecha.split('-').reverse().join('/')} ${o.origenMenuComida ?? ''}` : ''})`).join(' · ')}. <Link className="font-semibold text-primary hover:underline" to="/ordenes">Ver órdenes de elaboración</Link>
                         </p>
                       )}
                       {valoracion.advertencias.map((a, i) => (
@@ -325,7 +388,7 @@ export default function Menus() {
 
       <ConfirmacionDialog
         solicitud={confirmacion}
-        onCerrar={() => { setConfirmacion(null); setAccionConfirmacion(null); }}
+        onCancelar={() => { setConfirmacion(null); setAccionConfirmacion(null); }}
         onConfirmar={async texto => {
           const accion = accionConfirmacion;
           setConfirmacion(null); setAccionConfirmacion(null);

@@ -914,7 +914,7 @@ async function informeRetirada(d: DatosInforme, f: FiltrosInforme): Promise<Info
         cantidad: el.cantidadProducida, unidad: el.unidadProducto,
       })),
     },
-  ], ['Este informe es una simulación de alcance: no modifica ningún registro. La retirada efectiva debe registrarse como movimiento y, cuando proceda, comunicarse a los clientes afectados.']);
+  ], ['Este informe calcula el alcance de la retirada sin modificar registros. La retirada efectiva se ejecuta desde Trazabilidad (retirada guiada con motivo y responsable) y debe comunicarse a los clientes afectados.']);
 }
 
 function informeValoracion(d: DatosInforme, f: FiltrosInforme): InformeGenerado {
@@ -1420,6 +1420,7 @@ async function informeOrdenes(d: DatosInforme, f: FiltrosInforme): Promise<Infor
     { clave: 'lote', titulo: 'Lote producto', ancho: 22 },
     { clave: 'estrategia', titulo: 'Estrategia', ancho: 14 },
     { clave: 'mermas', titulo: 'Mermas reales', ancho: 18, alineacion: 'right', formato: 'numero' },
+    { clave: 'origenMenu', titulo: 'Origen (menú)', ancho: 34 },
   ];
   const filas = ordenes.map(o => ({
     codigo: o.codigo,
@@ -1434,6 +1435,9 @@ async function informeOrdenes(d: DatosInforme, f: FiltrosInforme): Promise<Infor
     lote: o.loteProductoTerminado ?? '—',
     estrategia: o.estrategia,
     mermas: o.mermasReales ? redondear(o.mermasReales.cantidad) : null,
+    origenMenu: o.origenMenuId
+      ? `${o.origenMenuNombre ?? 'Menú'} · ${o.origenMenuFecha ?? ''} · ${o.origenMenuComida ?? ''}`.trim()
+      : '—',
   }));
   const secciones: SeccionInforme[] = [{
     titulo: 'Órdenes de elaboración',
@@ -1681,6 +1685,32 @@ async function informeMenus(d: DatosInforme, f: FiltrosInforme): Promise<Informe
     });
   }
 
+  const ordenMenuFilas: Record<string, string | number | null>[] = [];
+  for (const v of valoraciones) {
+    for (const o of v.ordenesRelacionadas) {
+      ordenMenuFilas.push({
+        menu: v.menu.nombre, orden: o.codigo, receta: o.recetaCodigo, estado: o.estado,
+        cantidad: redondear(o.cantidadPrevista), unidad: o.unidadPrevista,
+        origen: o.origenMenuFecha ? `${o.origenMenuFecha} · ${o.origenMenuComida ?? ''}` : '—',
+      });
+    }
+  }
+  if (ordenMenuFilas.length) {
+    secciones.push({
+      titulo: 'Órdenes de elaboración vinculadas a los menús',
+      columnas: [
+        { clave: 'menu', titulo: 'Menú', ancho: 32 },
+        { clave: 'orden', titulo: 'Orden', ancho: 14 },
+        { clave: 'receta', titulo: 'Receta', ancho: 16 },
+        { clave: 'estado', titulo: 'Estado', ancho: 16 },
+        { clave: 'cantidad', titulo: 'Cantidad prevista', ancho: 20, alineacion: 'right', formato: 'numero' },
+        { clave: 'unidad', titulo: 'Unidad', ancho: 12 },
+        { clave: 'origen', titulo: 'Día y comida de origen', ancho: 30 },
+      ],
+      filas: ordenMenuFilas,
+    });
+  }
+
   return baseInforme(d, 'menus', 'Valoración nutricional de menús', 'Valoración nutricional de los menús de colectividades por plato, comida, día y periodo, con media diaria por comensal, distribución porcentual de la energía, frecuencia de grupos de alimentos, desviaciones frente a los objetivos configurados (con su fuente y versión), matriz de alérgenos y listados de compras. Los menús se relacionan con las recetas maestras, las órdenes de elaboración y el inventario.', f, secciones,
     ['Este módulo no inventa recomendaciones nutricionales ni requisitos legales: los objetivos los configura el usuario identificando la fuente y la versión utilizadas.']);
 }
@@ -1727,7 +1757,7 @@ export const CATALOGO_INFORMES: { tipo: TipoInforme; titulo: string; descripcion
   { tipo: 'proveedores', titulo: 'Proveedores', descripcion: 'Ficha resumida de proveedores y homologación.', grupo: 'Proveedores y calidad' },
   { tipo: 'alergenos', titulo: 'Alérgenos', descripcion: 'Declaración de los 14 grupos por producto.', grupo: 'Proveedores y calidad' },
   { tipo: 'trazabilidad', titulo: 'Trazabilidad completa', descripcion: 'Cadena completa, cobertura y relaciones rotas.', grupo: 'Proveedores y calidad' },
-  { tipo: 'retirada', titulo: 'Retirada de productos', descripcion: 'Alcance de la retirada de un lote (simulación).', grupo: 'Proveedores y calidad' },
+  { tipo: 'retirada', titulo: 'Retirada de productos', descripcion: 'Alcance de la retirada de un lote: lotes, elaboraciones, productos y clientes afectados.', grupo: 'Proveedores y calidad' },
   { tipo: 'valoracion', titulo: 'Valoración económica de existencias', descripcion: 'Valor del stock actual a coste.', grupo: 'Economía' },
   { tipo: 'perdidas', titulo: 'Pérdidas económicas', descripcion: 'Caducidades, mermas, roturas y retiradas valoradas.', grupo: 'Economía' },
   { tipo: 'incidencias', titulo: 'Incidencias y medidas correctoras', descripcion: 'Incidencias de proveedores, recepciones, movimientos y documentos.', grupo: 'Proveedores y calidad' },
