@@ -8,6 +8,7 @@ import { SelectorOrganizacion, type Ambito } from '@/components/SelectorOrganiza
 import { leerAmbito, guardarAmbito } from '@/lib/services/empresaHelper';
 import { CAMBIO_ORGANIZACION } from '@/lib/services/organizacionService';
 import { dashboardService } from '@/lib/services/dashboardService';
+import { obtenerEstadoLicencia, DIAS_PRUEBA } from '@/lib/services/licenciaService';
 import { VERSION_APP } from '@/lib/version';
 import { BuscadorGlobal } from '@/components/BuscadorGlobal';
 import {
@@ -119,6 +120,11 @@ export function Layout({ children }: { children?: ReactNode }) {
   const [errorAmbito, setErrorAmbito] = useState(false);
   const [lectorAbierto, setLectorAbierto] = useState(false);
   const [alertasCount, setAlertasCount] = useState(0);
+  const [licencia, setLicencia] = useState(() => obtenerEstadoLicencia());
+
+  useEffect(() => {
+    setLicencia(obtenerEstadoLicencia());
+  }, [location.pathname]);
 
   const cargarAlertas = useCallback(async () => {
     try {
@@ -251,6 +257,24 @@ export function Layout({ children }: { children?: ReactNode }) {
           <Button className="w-full rounded-xl" onClick={() => setLectorAbierto(true)}>
             <ScanBarcode className="mr-2 h-5 w-5" />Escanear código
           </Button>
+          {licencia.tipo === 'prueba' && (
+            <p
+              role="status"
+              className={cn(
+                'rounded-xl border px-3 py-2 text-center text-xs font-medium',
+                licencia.diasRestantes <= 2
+                  ? 'border-destructive/40 bg-destructive/10 text-destructive'
+                  : 'border-amber-300 bg-amber-50 text-amber-900'
+              )}
+            >
+              Periodo de prueba: {licencia.diasRestantes} de {DIAS_PRUEBA} días restantes
+            </p>
+          )}
+          {licencia.tipo === 'activada' && (
+            <p role="status" className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-center text-xs font-medium text-emerald-900">
+              Licencia activada
+            </p>
+          )}
           <p className="text-xs text-muted-foreground text-center">
             SAREGA STOCKS Y CADUCIDADES · v{VERSION_APP}
           </p>

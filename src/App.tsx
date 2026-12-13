@@ -1,7 +1,10 @@
+import { useState } from "react";
 import { Toaster } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { PantallaLicencia } from "@/components/PantallaLicencia";
+import { obtenerEstadoLicencia } from "@/lib/services/licenciaService";
 import { Layout } from "@/components/layout/Layout";
 import Dashboard from "@/pages/Dashboard";
 import Proveedores from "@/pages/Proveedores";
@@ -32,7 +35,18 @@ import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
 
-const App = () => (
+const App = () => {
+  const [licencia, setLicencia] = useState(() => obtenerEstadoLicencia());
+
+  if (licencia.tipo === 'expirada') {
+    return (
+      <QueryClientProvider client={queryClient}>
+        <PantallaLicencia estado={licencia} onActivada={() => setLicencia(obtenerEstadoLicencia())} />
+      </QueryClientProvider>
+    );
+  }
+
+  return (
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
       <Toaster />
@@ -70,6 +84,7 @@ const App = () => (
       </BrowserRouter>
     </TooltipProvider>
   </QueryClientProvider>
-);
+  );
+};
 
 export default App;

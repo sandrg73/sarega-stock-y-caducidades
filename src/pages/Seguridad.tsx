@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Archive, BellRing, CheckCircle2, Database, Download, FileArchive, FileJson, HardDrive,
-  History, ShieldCheck, TriangleAlert, UploadCloud, XCircle,
+  History, KeyRound, ShieldCheck, TriangleAlert, UploadCloud, XCircle,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -16,6 +16,10 @@ import {
   obtenerEstadoSeguridad, restaurarCopia, solicitarPersistencia, validarArchivoCopia,
 } from '@/lib/services/seguridadService';
 import type { EstadoSeguridad, ValidacionCopia } from '@/lib/services/seguridadService';
+import {
+  DIAS_PRUEBA, activarConClave, generarClave, marcarActivada, obtenerEstadoLicencia, reiniciarPrueba,
+} from '@/lib/services/licenciaService';
+import type { EstadoLicencia } from '@/lib/services/licenciaService';
 
 const SELECT = 'h-10 w-full rounded-xl border border-input bg-background px-3 text-sm';
 const fmtFechaHora = (iso?: string) =>
@@ -34,6 +38,12 @@ export default function Seguridad() {
   const [recordatorioActivo, setRecordatorioActivo] = useState(false);
   const [recordatorioDias, setRecordatorioDias] = useState('7');
   const [guardandoRecordatorio, setGuardandoRecordatorio] = useState(false);
+
+  const [licencia, setLicencia] = useState<EstadoLicencia>(() => obtenerEstadoLicencia());
+  const [claveActivacion, setClaveActivacion] = useState('');
+  const [errorLicencia, setErrorLicencia] = useState('');
+  const [clavesGeneradas, setClavesGeneradas] = useState<string[]>([]);
+  const [copiada, setCopiada] = useState('');
 
   const [validacion, setValidacion] = useState<ValidacionCopia>();
   const [validando, setValidando] = useState(false);
@@ -128,6 +138,33 @@ export default function Seguridad() {
     } finally { setRestaurando(false); }
   }
 
+  function activarLicencia() {
+    const problema = activarConClave(claveActivacion);
+    if (problema) {
+      setErrorLicencia(problema);
+    } else {
+      setErrorLicencia('');
+      setClaveActivacion('');
+      setLicencia(obtenerEstadoLicencia());
+      toast({ title: 'Licencia activada', description: 'La aplicación queda activada en este dispositivo.' });
+    }
+  }
+
+  function generarClaves() {
+    const nuevas = Array.from({ length: 5 }, () => generarClave());
+    setClavesGeneradas(nuevas);
+    setCopiada('');
+  }
+
+  async function copiarClave(clave: string) {
+    try {
+      await navigator.clipboard.writeText(clave);
+      setCopiada(clave);
+    } catch {
+      setCopiada('');
+    }
+  }
+
   const puedeRestaurar = !!validacion?.valido && confirmacion.trim().toLocaleUpperCase('es') === 'RESTAURAR' && !restaurando;
   const porcentajeUso = estado?.cuotaBytes ? Math.min(100, Math.round(((estado.usoBytes ?? 0) / estado.cuotaBytes) * 100)) : undefined;
 
@@ -166,6 +203,110 @@ export default function Seguridad() {
 
       {error && <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{error}</p>}
       {mensaje && <p role="status" className="rounded-xl border border-primary/30 bg-primary/5 p-4 text-sm">{mensaje}</p>}
+
+      <Card className="rounded-2xl">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-lg"><KeyRound className="size-5 text-primary" aria-hidden="true" /> Licencia y periodo de prueba</CardTitle>
+          <CardDescription>
+            Al abrir la aplicación por primera vez comienza un periodo de prueba de {DIAS_PRUEBA} días.
+            Al terminar, la app se bloquea hasta introducir una clave de activación válida.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4 text-sm">
+          {licencia.tipo === 'activada' && (
+            <p className="flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 p-3 font-medium text-emerald-900" role="status">
+              <CheckCircle2 className="size-5 shrink-0" aria-hidden="true" /> Licencia activada en este dispositivo.
+            </p>
+          )}
+          {licencia.tipo === 'prueba' && (
+            <p className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 font-medium text-amber-900" role="status">
+              <TriangleAlert className="size-5 shrink-0" aria-hidden="true" />
+              Periodo de prueba: quedan {licencia.diasRestantes} de {DIAS_PRUEBA} días (hasta el {new Date(licencia.finPrueba).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' })}).
+            </p>
+          )}
+          {licencia.tipo === 'expirada' && (
+            <p className="flex items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3 font-medium text-destructive" role="alert">
+              <TriangleAlert className="size-5 shrink-0" aria-hidden="true" /> El periodo de prueba ha terminado. Introduce una clave de activación para seguir usando la aplicación.
+            </p>
+          )}
+
+          {licencia.tipo !== 'activada' && (
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="clave-seguridad">Clave de activación</Label>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Input
+                    id="clave-seguridad"
+                    value={claveActivacion}
+                    onChange={e => setClaveActivacion(e.target.value)}
+                    placeholder="SAREGA-XXXX-XXXX-XXXX"
+                    autoComplete="off"
+                    autoCapitalize="characters"
+                    spellCheck={false}
+                    className="rounded-xl font-mono uppercase"
+                  />
+                  <Button className="rounded-xl" disabled={!claveActivacion.trim()} onClick={activarLicencia}>
+                    <KeyRound className="mr-2 size-4" aria-hidden="true" /> Activar
+                  </Button>
+                </div>
+              </div>
+              {errorLicencia && <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-destructive">{errorLicencia}</p>}
+            </div>
+          )}
+
+          <div className="space-y-3 border-t pt-4">
+            <p className="font-medium">Generador de claves (solo para el propietario)</p>
+            <p className="text-muted-foreground">
+              Genera claves de activación para entregar a tus clientes. Cada clave es válida en cualquier instalación.
+              Guárdalas en un lugar seguro: quien tenga una clave puede activar la aplicación.
+            </p>
+            <Button variant="outline" className="rounded-xl" onClick={generarClaves}>
+              <KeyRound className="mr-2 size-4" aria-hidden="true" /> Generar 5 claves nuevas
+            </Button>
+            {clavesGeneradas.length > 0 && (
+              <ul className="space-y-2">
+                {clavesGeneradas.map(clave => (
+                  <li key={clave} className="flex items-center justify-between gap-2 rounded-xl bg-muted/60 px-3 py-2">
+                    <span className="font-mono text-sm font-medium">{clave}</span>
+                    <Button variant="ghost" size="sm" className="rounded-lg" onClick={() => void copiarClave(clave)}>
+                      {copiada === clave ? 'Copiada' : 'Copiar'}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="space-y-2 border-t pt-4 text-xs text-muted-foreground">
+            <p>
+              <strong className="text-foreground">Uso propio:</strong> si esta es tu instalación, puedes activarla directamente
+              o reiniciar el periodo de prueba cuando lo necesites.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                className="rounded-xl"
+                onClick={() => { marcarActivada(); setLicencia(obtenerEstadoLicencia()); toast({ title: 'Licencia activada', description: 'Activación directa guardada en este dispositivo.' }); }}
+              >
+                Activar mi instalación (propietario)
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="rounded-xl"
+                onClick={() => { reiniciarPrueba(); setLicencia(obtenerEstadoLicencia()); toast({ title: 'Periodo de prueba reiniciado', description: `Tienes ${DIAS_PRUEBA} días de prueba en este dispositivo.` }); }}
+              >
+                Reiniciar periodo de prueba
+              </Button>
+            </div>
+            <p>
+              Nota: la prueba se guarda en este navegador. Si se borran los datos del navegador, el contador vuelve a empezar;
+              es un sistema de buena fe para uso local, no una protección absoluta.
+            </p>
+          </div>
+        </CardContent>
+      </Card>
 
       <div className="grid gap-5 lg:grid-cols-[1.4fr_1fr]">
         <Card className="rounded-2xl">
