@@ -126,6 +126,16 @@ export function Layout({ children }: { children?: ReactNode }) {
     setLicencia(obtenerEstadoLicencia());
   }, [location.pathname]);
 
+  useEffect(() => {
+    const refrescar = () => setLicencia(obtenerEstadoLicencia());
+    window.addEventListener('sarega-licencia-cambio', refrescar);
+    window.addEventListener('focus', refrescar);
+    return () => {
+      window.removeEventListener('sarega-licencia-cambio', refrescar);
+      window.removeEventListener('focus', refrescar);
+    };
+  }, []);
+
   const cargarAlertas = useCallback(async () => {
     try {
       const datos = await dashboardService.getStats();

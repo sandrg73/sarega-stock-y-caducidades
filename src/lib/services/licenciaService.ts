@@ -18,6 +18,20 @@ const CLAVE_INICIO = 'sarega_licencia_inicio';
 const CLAVE_ACTIVADA = 'sarega_licencia_activada';
 const CLAVE_ULTIMA_FECHA = 'sarega_licencia_ultima_fecha';
 const CLAVE_INTENTOS = 'sarega_licencia_intentos';
+const CLAVE_PROPIETARIO = 'sarega_licencia_propietario';
+const CLAVE_INTENTOS_PROPIETARIO = 'sarega_licencia_intentos_propietario';
+
+/**
+ * Contraseña de propietario (solo la conoce la propietaria).
+ * Se guarda como códigos numéricos para que no aparezca en texto claro al
+ * buscar en el código. Protege el generador de claves y la activación
+ * directa: sin ella, un cliente no puede autoactivarse ni emitir sus
+ * propias claves pulsando un botón.
+ * Limitación: al ser todo local, una persona muy técnica que inspeccione
+ * el código podría encontrarla; es un candado de buena fe para el uso
+ * normal, no una protección absoluta.
+ */
+const CODIGOS_PROPIETARIO = [83, 97, 114, 101, 103, 97, 45, 50, 48, 50, 54, 45, 80, 114, 111, 112, 105, 101, 116, 97, 114, 105, 97];
 
 const MS_DIA = 24 * 60 * 60 * 1000;
 
@@ -165,13 +179,24 @@ export function activarConClave(valor: string): string | null {
 
   guardar(CLAVE_ACTIVADA, '1');
   borrar(CLAVE_INTENTOS);
+  avisarCambio();
   return null;
+}
+
+/** Avisa a la interfaz de que el estado de la licencia ha cambiado. */
+function avisarCambio(): void {
+  try {
+    window.dispatchEvent(new Event('sarega-licencia-cambio'));
+  } catch {
+    // Sin ventana (entorno de pruebas): no pasa nada.
+  }
 }
 
 /** Marca la licencia como activada sin clave (uso del propietario en su propio equipo). */
 export function marcarActivada(): void {
   guardar(CLAVE_ACTIVADA, '1');
   borrar(CLAVE_INTENTOS);
+  avisarCambio();
 }
 
 /** Reinicia el periodo de prueba (solo para el propietario; no visible al cliente). */
@@ -179,4 +204,56 @@ export function reiniciarPrueba(): void {
   borrar(CLAVE_INICIO);
   borrar(CLAVE_ULTIMA_FECHA);
   borrar(CLAVE_INTENTOS);
+  avisarCambio();
+}
+
+/** Contraseña de propietario reconstruida desde sus códigos numéricos. */
+function contrasenaPropietario(): string {
+  return String.fromCharCode(...CODIGOS_PROPIETARIO);
+}
+
+/** ¿La zona de propietario está desbloqueada en este dispositivo? */
+export function propietarioDesbloqueado(): boolean {
+  return leer(CLAVE_PROPIETARIO) === '1';
+}
+
+/**
+ * Intenta desbloquear la zona de propietario con la contraseña.
+ * Devuelve un mensaje de error o null si se ha desbloqueado.
+ * Tras 5 intentos fallidos se bloquea 1 minuto.
+ */
+export async function desbloquearPropietario(contrasena: string): Promise<string | null> {
+  const ahora = Date.now();
+  let intentos = 0;
+  let bloqueadoHasta = 0;
+  const raw = leer(CLAVE_INTENTOS_PROPIETARIO);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as { n?: number; hasta?: number };
+      intentos = parsed.n ?? 0;
+      bloqueadoHasta = parsed.hasta ?? 0;
+    } catch {
+      intentos = 0;
+    }
+  }
+  if (bloqueadoHasta > ahora) {
+    const segundos = Math.ceil((bloqueadoHasta - ahora) / 1000);
+    return `Demasiados intentos. Espera ${segundos} s y vuelve a intentarlo.`;
+  }
+
+  if (contrasena !== contrasenaPropietario()) {
+    intentos += 1;
+    const nuevoBloqueo = intentos >= 5 ? ahora + 60_000 : 0;
+    guardar(CLAVE_INTENTOS_PROPIETARIO, JSON.stringify({ n: intentos >= 5 ? 0 : intentos, hasta: nuevoBloqueo }));
+    return 'La contraseña de propietario no es correcta.';
+  }
+
+  guardar(CLAVE_PROPIETARIO, '1');
+  borrar(CLAVE_INTENTOS_PROPIETARIO);
+  return null;
+}
+
+/** Bloquea de nuevo la zona de propietario en este dispositivo. */
+export function bloquearPropietario(): void {
+  borrar(CLAVE_PROPIETARIO);
 }

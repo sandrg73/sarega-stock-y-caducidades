@@ -17,7 +17,8 @@ import {
 } from '@/lib/services/seguridadService';
 import type { EstadoSeguridad, ValidacionCopia } from '@/lib/services/seguridadService';
 import {
-  DIAS_PRUEBA, activarConClave, generarClave, marcarActivada, obtenerEstadoLicencia, reiniciarPrueba,
+  DIAS_PRUEBA, activarConClave, bloquearPropietario, desbloquearPropietario, generarClave,
+  marcarActivada, obtenerEstadoLicencia, propietarioDesbloqueado, reiniciarPrueba,
 } from '@/lib/services/licenciaService';
 import type { EstadoLicencia } from '@/lib/services/licenciaService';
 
@@ -44,6 +45,9 @@ export default function Seguridad() {
   const [errorLicencia, setErrorLicencia] = useState('');
   const [clavesGeneradas, setClavesGeneradas] = useState<string[]>([]);
   const [copiada, setCopiada] = useState('');
+  const [propietario, setPropietario] = useState(() => propietarioDesbloqueado());
+  const [contrasenaPropietario, setContrasenaPropietario] = useState('');
+  const [errorPropietario, setErrorPropietario] = useState('');
 
   const [validacion, setValidacion] = useState<ValidacionCopia>();
   const [validando, setValidando] = useState(false);
@@ -150,6 +154,25 @@ export default function Seguridad() {
     }
   }
 
+  async function desbloquearZonaPropietario() {
+    const problema = await desbloquearPropietario(contrasenaPropietario);
+    if (problema) {
+      setErrorPropietario(problema);
+    } else {
+      setErrorPropietario('');
+      setContrasenaPropietario('');
+      setPropietario(true);
+      toast({ title: 'Zona de propietario desbloqueada', description: 'Ya puedes generar claves y activar tu instalación.' });
+    }
+  }
+
+  function bloquearZonaPropietario() {
+    bloquearPropietario();
+    setPropietario(false);
+    setClavesGeneradas([]);
+    setCopiada('');
+  }
+
   function generarClaves() {
     const nuevas = Array.from({ length: 5 }, () => generarClave());
     setClavesGeneradas(nuevas);
@@ -254,57 +277,93 @@ export default function Seguridad() {
             </div>
           )}
 
-          <div className="space-y-3 border-t pt-4">
-            <p className="font-medium">Generador de claves (solo para el propietario)</p>
-            <p className="text-muted-foreground">
-              Genera claves de activación para entregar a tus clientes. Cada clave es válida en cualquier instalación.
-              Guárdalas en un lugar seguro: quien tenga una clave puede activar la aplicación.
-            </p>
-            <Button variant="outline" className="rounded-xl" onClick={generarClaves}>
-              <KeyRound className="mr-2 size-4" aria-hidden="true" /> Generar 5 claves nuevas
-            </Button>
-            {clavesGeneradas.length > 0 && (
-              <ul className="space-y-2">
-                {clavesGeneradas.map(clave => (
-                  <li key={clave} className="flex items-center justify-between gap-2 rounded-xl bg-muted/60 px-3 py-2">
-                    <span className="font-mono text-sm font-medium">{clave}</span>
-                    <Button variant="ghost" size="sm" className="rounded-lg" onClick={() => void copiarClave(clave)}>
-                      {copiada === clave ? 'Copiada' : 'Copiar'}
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <div className="space-y-2 border-t pt-4 text-xs text-muted-foreground">
-            <p>
-              <strong className="text-foreground">Uso propio:</strong> si esta es tu instalación, puedes activarla directamente
-              o reiniciar el periodo de prueba cuando lo necesites.
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                className="rounded-xl"
-                onClick={() => { marcarActivada(); setLicencia(obtenerEstadoLicencia()); toast({ title: 'Licencia activada', description: 'Activación directa guardada en este dispositivo.' }); }}
-              >
-                Activar mi instalación (propietario)
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="rounded-xl"
-                onClick={() => { reiniciarPrueba(); setLicencia(obtenerEstadoLicencia()); toast({ title: 'Periodo de prueba reiniciado', description: `Tienes ${DIAS_PRUEBA} días de prueba en este dispositivo.` }); }}
-              >
-                Reiniciar periodo de prueba
-              </Button>
+          {!propietario ? (
+            <div className="space-y-3 border-t pt-4">
+              <p className="font-medium">Zona de propietario</p>
+              <p className="text-muted-foreground">
+                El generador de claves y la activación directa de la propietaria están protegidos con contraseña.
+                Si eres cliente, introduce la clave de activación que te haya entregado la propietaria.
+              </p>
+              <div className="space-y-1.5">
+                <Label htmlFor="contrasena-propietario">Contraseña de propietario</Label>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Input
+                    id="contrasena-propietario"
+                    type="password"
+                    value={contrasenaPropietario}
+                    onChange={e => setContrasenaPropietario(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Enter' && contrasenaPropietario) void desbloquearZonaPropietario(); }}
+                    placeholder="Solo para la propietaria"
+                    autoComplete="off"
+                    className="rounded-xl"
+                  />
+                  <Button variant="outline" className="rounded-xl" disabled={!contrasenaPropietario} onClick={() => void desbloquearZonaPropietario()}>
+                    <KeyRound className="mr-2 size-4" aria-hidden="true" /> Desbloquear
+                  </Button>
+                </div>
+              </div>
+              {errorPropietario && <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-destructive">{errorPropietario}</p>}
             </div>
-            <p>
-              Nota: la prueba se guarda en este navegador. Si se borran los datos del navegador, el contador vuelve a empezar;
-              es un sistema de buena fe para uso local, no una protección absoluta.
-            </p>
-          </div>
+          ) : (
+            <>
+              <div className="space-y-3 border-t pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-medium">Generador de claves (solo para el propietario)</p>
+                  <Button variant="ghost" size="sm" className="rounded-lg" onClick={bloquearZonaPropietario}>
+                    Bloquear zona de propietario
+                  </Button>
+                </div>
+                <p className="text-muted-foreground">
+                  Genera claves de activación para entregar a tus clientes. Cada clave es válida en cualquier instalación.
+                  Guárdalas en un lugar seguro: quien tenga una clave puede activar la aplicación.
+                </p>
+                <Button variant="outline" className="rounded-xl" onClick={generarClaves}>
+                  <KeyRound className="mr-2 size-4" aria-hidden="true" /> Generar 5 claves nuevas
+                </Button>
+                {clavesGeneradas.length > 0 && (
+                  <ul className="space-y-2">
+                    {clavesGeneradas.map(clave => (
+                      <li key={clave} className="flex items-center justify-between gap-2 rounded-xl bg-muted/60 px-3 py-2">
+                        <span className="font-mono text-sm font-medium">{clave}</span>
+                        <Button variant="ghost" size="sm" className="rounded-lg" onClick={() => void copiarClave(clave)}>
+                          {copiada === clave ? 'Copiada' : 'Copiar'}
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="space-y-2 border-t pt-4 text-xs text-muted-foreground">
+                <p>
+                  <strong className="text-foreground">Uso propio:</strong> puedes activar tu instalación directamente
+                  o reiniciar el periodo de prueba cuando lo necesites.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="rounded-xl"
+                    onClick={() => { marcarActivada(); setLicencia(obtenerEstadoLicencia()); toast({ title: 'Licencia activada', description: 'Activación directa guardada en este dispositivo.' }); }}
+                  >
+                    Activar mi instalación (propietario)
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="rounded-xl"
+                    onClick={() => { reiniciarPrueba(); setLicencia(obtenerEstadoLicencia()); toast({ title: 'Periodo de prueba reiniciado', description: `Tienes ${DIAS_PRUEBA} días de prueba en este dispositivo.` }); }}
+                  >
+                    Reiniciar periodo de prueba
+                  </Button>
+                </div>
+                <p>
+                  Nota: la prueba se guarda en este navegador. Si se borran los datos del navegador, el contador vuelve a empezar;
+                  es un sistema de buena fe para uso local, no una protección absoluta.
+                </p>
+              </div>
+            </>
+          )}
         </CardContent>
       </Card>
 
