@@ -20,6 +20,7 @@ import Seguridad from "@/pages/Seguridad";
 import Empresas from "@/pages/Empresas";
 import Auditoria from "@/pages/Auditoria";
 import NotFound from "./pages/NotFound";
+import { PWAUpdate } from "@/components/PWAUpdate";
 
 const queryClient = new QueryClient();
 
@@ -27,6 +28,7 @@ const App = () => (
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
       <Toaster />
+      <PWAUpdate onUpdate={() => window.location.reload()} />
       <BrowserRouter>
         <Routes>
           <Route element={<Layout />}>
