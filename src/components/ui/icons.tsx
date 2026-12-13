@@ -88,6 +88,7 @@ import {
   Play,
   MinusCircle,
   Circle,
+  Salad,
 } from 'lucide-react';
 
 export {
@@ -180,4 +181,5 @@ export {
   Play,
   MinusCircle,
   Circle,
+  Salad,
 };

@@ -20,6 +20,7 @@ import Seguridad from "@/pages/Seguridad";
 import Empresas from "@/pages/Empresas";
 import Auditoria from "@/pages/Auditoria";
 import Pruebas from "@/pages/Pruebas";
+import Nutricion from "@/pages/Nutricion";
 import Ayuda from "@/pages/Ayuda";
 import NotFound from "./pages/NotFound";
 
@@ -47,6 +48,7 @@ const App = () => (
             <Route path="/seguridad" element={<Seguridad />} />
             <Route path="/auditoria" element={<Auditoria />} />
             <Route path="/pruebas" element={<Pruebas />} />
+            <Route path="/nutricion" element={<Nutricion />} />
             <Route path="/ayuda" element={<Ayuda />} />
             <Route path="/migracion" element={<MigrationPage />} />
             <Route path="/empresas" element={<Empresas />} />

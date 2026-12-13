@@ -10,7 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { NUTRIENTES, normalizarNutricion, type Nutriente, type ValoracionNutricional } from '@/lib/nutricion';
+import { NUTRIENTES, PROCEDENCIAS_NUTRICIONALES, normalizarNutricion, validarComposicion, type ComponenteNutricional, type Nutriente, type ProcedenciaNutricionalTipo, type ValoracionNutricional } from '@/lib/nutricion';
 import { GRUPOS_ALERGENOS } from '@/lib/alergenos';
 import { AlergenoIcono } from '@/components/AlergenoIcono';
 import type { DeclaracionAlergeno, GrupoAlergeno } from '@/db/schema';
@@ -57,6 +57,19 @@ export function MateriaPrimaFicha({ materia, proveedores, onGuardar, onCerrar }:
   const [valoresNutricion, setValoresNutricion] = useState<Partial<Record<Nutriente, string>>>(() => Object.fromEntries(
     NUTRIENTES.map(([clave]) => [clave, String(materia?.nutricion?.valores[clave] ?? '')]),
   ));
+  const [procedenciaTipo, setProcedenciaTipo] = useState<ProcedenciaNutricionalTipo | ''>(materia?.nutricion?.procedencia?.tipo ?? '');
+  const [procedenciaFecha, setProcedenciaFecha] = useState(materia?.nutricion?.procedencia?.fecha ?? '');
+  const [procedenciaVersion, setProcedenciaVersion] = useState(materia?.nutricion?.procedencia?.version ?? '');
+  const [procedenciaResponsable, setProcedenciaResponsable] = useState(materia?.nutricion?.procedencia?.responsable ?? '');
+  const [densidad, setDensidad] = useState(materia?.nutricion?.densidadGml !== undefined ? String(materia.nutricion.densidadGml) : '');
+  const [pesoUnidad, setPesoUnidad] = useState(materia?.nutricion?.pesoUnidadGramos !== undefined ? String(materia.nutricion.pesoUnidadGramos) : '');
+  const [volumenUnidad, setVolumenUnidad] = useState(materia?.nutricion?.volumenUnidadMl !== undefined ? String(materia.nutricion.volumenUnidadMl) : '');
+  const [vitaminasTexto, setVitaminasTexto] = useState(() => (materia?.nutricion?.vitaminas ?? []).map(c => `${c.nombre}: ${c.cantidad} ${c.unidad}`).join('; '));
+  const [mineralesTexto, setMineralesTexto] = useState(() => (materia?.nutricion?.minerales ?? []).map(c => `${c.nombre}: ${c.cantidad} ${c.unidad}`).join('; '));
+  const [otrosTexto, setOtrosTexto] = useState(() => (materia?.nutricion?.otrosComponentes ?? []).map(c => `${c.nombre}: ${c.cantidad} ${c.unidad}`).join('; '));
+  const [validadaNutricion, setValidadaNutricion] = useState(!!materia?.nutricion?.validada);
+  const [validadaPor, setValidadaPor] = useState(materia?.nutricion?.validadaPor ?? '');
+  const [validadaFecha, setValidadaFecha] = useState(materia?.nutricion?.fechaValidacion ?? '');
   const set = <K extends keyof DatosMateriaPrima>(key: K, value: DatosMateriaPrima[K]) => setForm(prev => ({ ...prev, [key]: value }));
 
   async function guardar(e: FormEvent) {
@@ -73,7 +86,44 @@ export function MateriaPrimaFicha({ materia, proveedores, onGuardar, onCerrar }:
           if (!/^(?:\d+(?:[.,]\d+)?|[.,]\d+)(?:e[+-]?\d+)?$/i.test(texto)) throw new Error(`${etiqueta} (${unidad}): introduce un número igual o mayor que cero.`);
           valores[clave] = Number(texto.replace(',', '.'));
         }
-        nutricion = normalizarNutricion({ base: baseNutricion, fuente: fuenteNutricion, valores });
+        const parsearComponentes = (texto: string, etiqueta: string): ComponenteNutricional[] | undefined => {
+          const partes = texto.split(';').map(p => p.trim()).filter(Boolean);
+          if (!partes.length) return undefined;
+          return partes.map(parte => {
+            const m = parte.match(/^(.+?)\s*[:=]\s*([0-9]+(?:[.,][0-9]+)?)\s*([^\s:;]+)$/);
+            if (!m) throw new Error(`${etiqueta}: formato «Nombre: cantidad unidad» (ej.: Vitamina C: 12 mg).`);
+            return { nombre: m[1].trim(), cantidad: Number(m[2].replace(',', '.')), unidad: m[3].trim() };
+          });
+        };
+        const numeroOpcional = (texto: string, etiqueta: string): number | undefined => {
+          const limpio = texto.trim();
+          if (!limpio) return undefined;
+          if (!/^(?:\d+(?:[.,]\d+)?|[.,]\d+)(?:e[+-]?\d+)?$/i.test(limpio)) throw new Error(`${etiqueta}: introduce un número igual o mayor que cero.`);
+          return Number(limpio.replace(',', '.'));
+        };
+        nutricion = normalizarNutricion({
+          base: baseNutricion, fuente: fuenteNutricion, valores,
+          procedencia: {
+            tipo: procedenciaTipo || undefined,
+            detalle: fuenteNutricion.trim() || undefined,
+            fecha: procedenciaFecha || undefined,
+            version: procedenciaVersion.trim() || undefined,
+            responsable: procedenciaResponsable.trim() || undefined,
+          },
+          vitaminas: parsearComponentes(vitaminasTexto, 'Vitaminas'),
+          minerales: parsearComponentes(mineralesTexto, 'Minerales'),
+          otrosComponentes: parsearComponentes(otrosTexto, 'Otros componentes'),
+          densidadGml: numeroOpcional(densidad, 'Densidad (g/ml)'),
+          pesoUnidadGramos: numeroOpcional(pesoUnidad, 'Peso por unidad (g)'),
+          volumenUnidadMl: numeroOpcional(volumenUnidad, 'Volumen por unidad (ml)'),
+          validada: validadaNutricion || undefined,
+          validadaPor: validadaNutricion ? validadaPor.trim() || undefined : undefined,
+          fechaValidacion: validadaNutricion ? validadaFecha || undefined : undefined,
+        });
+        if (nutricion && validadaNutricion) {
+          const validacion = validarComposicion(nutricion);
+          if (!validacion.completa) throw new Error(`No se puede marcar como validada: ${validacion.bloqueantes.join(' ')}`);
+        }
       } catch (e) { setTab('nutricion'); throw e; }
       if (!form.nombre.trim() || !form.categoria?.trim() || !form.unidad.trim()) setTab('datos');
       const datos = { ...form, nutricion };
@@ -117,15 +167,40 @@ export function MateriaPrimaFicha({ materia, proveedores, onGuardar, onCerrar }:
         <TabsList className="h-auto w-full flex-wrap justify-start gap-1 rounded-xl">{[['datos','Datos'],['proveedores','Proveedores'],['conservacion','Conservación'],['alergenos','Alérgenos'],['nutricion','Nutrición'],['adjuntos','Adjuntos']].map(([id,label]) => <TabsTrigger key={id} value={id} className="rounded-lg">{label}</TabsTrigger>)}</TabsList>
         <TabsContent value="nutricion" className="space-y-4">
           <div className="space-y-3 rounded-xl border bg-muted/40 p-4">
-            <div><h3 className="font-semibold">Valoración nutricional</h3><p className="text-sm text-muted-foreground">Introduce los valores de la etiqueta o ficha técnica. Deja en blanco lo que no esté declarado; escribe 0 solo si la fuente lo indica.</p></div>
+            <div><h3 className="font-semibold">Valoración nutricional</h3><p className="text-sm text-muted-foreground">Introduce los valores de la etiqueta o ficha técnica. Deja en blanco lo que no esté declarado (desconocido); escribe 0 solo si la fuente lo indica expresamente. Nunca se inventan valores.</p></div>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="space-y-1 text-sm font-medium">Base de referencia<select className={SELECT} value={baseNutricion} onChange={e => setBaseNutricion(e.target.value === '100ml' ? '100ml' : '100g')}><option value="100g">Por 100 g</option><option value="100ml">Por 100 ml</option></select></label>
-              <label className="space-y-1 text-sm font-medium">Fuente (opcional)<Input className="rounded-xl bg-background" value={fuenteNutricion} onChange={e => setFuenteNutricion(e.target.value)} placeholder="Ej.: ficha técnica del proveedor" /></label>
+              <label className="space-y-1 text-sm font-medium">Procedencia de los datos<select className={SELECT} value={procedenciaTipo} onChange={e => setProcedenciaTipo(e.target.value as ProcedenciaNutricionalTipo | '')}><option value="">Sin especificar</option>{PROCEDENCIAS_NUTRICIONALES.map(p => <option key={p.valor} value={p.valor}>{p.etiqueta}</option>)}</select></label>
+              <label className="space-y-1 text-sm font-medium">Fuente / documento<Input className="rounded-xl bg-background" value={fuenteNutricion} onChange={e => setFuenteNutricion(e.target.value)} placeholder="Ej.: ficha técnica del proveedor, rev. 2026-01" /></label>
+              <label className="space-y-1 text-sm font-medium">Fecha de la fuente o revisión<Input className="rounded-xl bg-background" type="date" value={procedenciaFecha} onChange={e => setProcedenciaFecha(e.target.value)} /></label>
+              <label className="space-y-1 text-sm font-medium">Versión<Input className="rounded-xl bg-background" value={procedenciaVersion} onChange={e => setProcedenciaVersion(e.target.value)} placeholder="Ej.: Rev. 3 / BEDCA 2024" /></label>
+              <label className="space-y-1 text-sm font-medium">Responsable de la revisión<Input className="rounded-xl bg-background" value={procedenciaResponsable} onChange={e => setProcedenciaResponsable(e.target.value)} placeholder="Nombre del responsable" /></label>
             </div>
-            <p className="text-xs text-muted-foreground">Cambiar la base no convierte los valores automáticamente.</p>
+            <p className="text-xs text-muted-foreground">Cambiar la base no convierte los valores automáticamente. Sin densidad documentada no se convierte entre gramos y mililitros.</p>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             {NUTRIENTES.map(([clave, etiqueta, unidad]) => <label key={clave} className="space-y-1 text-sm font-medium">{etiqueta} ({unidad})<Input className="rounded-xl" inputMode="decimal" value={valoresNutricion[clave] ?? ''} onChange={e => setValoresNutricion(prev => ({ ...prev, [clave]: e.target.value }))} placeholder="Sin declarar" /></label>)}
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="space-y-1 text-sm font-medium">Densidad (g/ml)<Input className="rounded-xl" inputMode="decimal" value={densidad} onChange={e => setDensidad(e.target.value)} placeholder="Solo si está documentada" /></label>
+            <label className="space-y-1 text-sm font-medium">Peso por unidad (g)<Input className="rounded-xl" inputMode="decimal" value={pesoUnidad} onChange={e => setPesoUnidad(e.target.value)} placeholder="Si la unidad es «ud»" /></label>
+            <label className="space-y-1 text-sm font-medium">Volumen por unidad (ml)<Input className="rounded-xl" inputMode="decimal" value={volumenUnidad} onChange={e => setVolumenUnidad(e.target.value)} placeholder="Si la unidad es «ud»" /></label>
+          </div>
+          <div className="space-y-3">
+            <label className="block space-y-1 text-sm font-medium">Vitaminas (formato «Nombre: cantidad unidad», separados por «;»)<Input className="rounded-xl" value={vitaminasTexto} onChange={e => setVitaminasTexto(e.target.value)} placeholder="Ej.: Vitamina C: 12 mg; Vitamina A: 80 µg" /></label>
+            <label className="block space-y-1 text-sm font-medium">Minerales (mismo formato)<Input className="rounded-xl" value={mineralesTexto} onChange={e => setMineralesTexto(e.target.value)} placeholder="Ej.: Calcio: 120 mg; Hierro: 2,1 mg" /></label>
+            <label className="block space-y-1 text-sm font-medium">Otros componentes relevantes (mismo formato)<Input className="rounded-xl" value={otrosTexto} onChange={e => setOtrosTexto(e.target.value)} placeholder="Ej.: Cafeína: 40 mg" /></label>
+          </div>
+          <div className="space-y-3 rounded-xl border p-4">
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <input type="checkbox" className="size-4 accent-primary" checked={validadaNutricion} onChange={e => { setValidadaNutricion(e.target.checked); if (e.target.checked && !validadaFecha) setValidadaFecha(new Date().toISOString().slice(0, 10)); }} />
+              Marcar composición como validada definitivamente
+            </label>
+            {validadaNutricion && <div className="grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-sm font-medium">Validada por<Input className="rounded-xl" value={validadaPor} onChange={e => setValidadaPor(e.target.value)} placeholder="Responsable de la validación" /></label>
+              <label className="space-y-1 text-sm font-medium">Fecha de validación<Input className="rounded-xl" type="date" value={validadaFecha} onChange={e => setValidadaFecha(e.target.value)} /></label>
+            </div>}
+            <p className="text-xs text-muted-foreground">La validación definitiva se bloquea si faltan datos esenciales (energía, grasas, hidratos, proteínas o sal/sodio) o hay incoherencias. Puedes importar composiciones desde Excel/CSV en «Valoración nutricional».</p>
           </div>
         </TabsContent>
         <TabsContent value="datos" className="grid gap-3 sm:grid-cols-2">

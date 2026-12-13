@@ -16,11 +16,13 @@ import {
 } from './movimientoService';
 import type { ResumenPerdidas } from './movimientoService';
 import { ETIQUETA_CATEGORIA } from './documentoService';
+import { estadoNutricional, etiquetaProcedencia, validarComposicion } from '@/lib/nutricion';
+import { calcularNutricionElaboracion } from './nutricionService';
 
 /**
  * Informes y exportaciones (módulo 14).
  *
- * Recopila los datos de los 16 informes del ámbito actual (empresa y
+ * Recopila los datos de los 17 informes del ámbito actual (empresa y
  * establecimientos seleccionados) y los normaliza en un modelo común
  * (`InformeGenerado`) que consumen los exportadores PDF, Excel y CSV.
  * Los informes describen los registros existentes; no acreditan por sí
@@ -43,7 +45,8 @@ export type TipoInforme =
   | 'retirada'
   | 'valoracion'
   | 'perdidas'
-  | 'incidencias';
+  | 'incidencias'
+  | 'nutricion';
 
 export interface FiltrosInforme {
   establecimientoId?: string;
@@ -951,6 +954,104 @@ function informeIncidencias(d: DatosInforme, f: FiltrosInforme): InformeGenerado
   }]);
 }
 
+function informeNutricion(d: DatosInforme, f: FiltrosInforme): InformeGenerado {
+  const materias = d.materias
+    .filter(m => (!f.materiaPrimaId || m.id === f.materiaPrimaId) && (!f.proveedorId || m.proveedorPreferidoId === f.proveedorId))
+    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+  const columnas: ColumnaInforme[] = [
+    { clave: 'producto', titulo: 'Materia prima', ancho: 40 },
+    { clave: 'codigo', titulo: 'Código', ancho: 16 },
+    { clave: 'base', titulo: 'Base', ancho: 12 },
+    { clave: 'energiaKj', titulo: 'Energía (kJ)', ancho: 16, alineacion: 'right', formato: 'numero' },
+    { clave: 'energiaKcal', titulo: 'Energía (kcal)', ancho: 16, alineacion: 'right', formato: 'numero' },
+    { clave: 'grasas', titulo: 'Grasas (g)', ancho: 14, alineacion: 'right', formato: 'numero' },
+    { clave: 'saturadas', titulo: 'Saturadas (g)', ancho: 16, alineacion: 'right', formato: 'numero' },
+    { clave: 'hidratos', titulo: 'Hidratos (g)', ancho: 16, alineacion: 'right', formato: 'numero' },
+    { clave: 'azucares', titulo: 'Azúcares (g)', ancho: 16, alineacion: 'right', formato: 'numero' },
+    { clave: 'proteinas', titulo: 'Proteínas (g)', ancho: 16, alineacion: 'right', formato: 'numero' },
+    { clave: 'sal', titulo: 'Sal (g)', ancho: 12, alineacion: 'right', formato: 'numero' },
+    { clave: 'fibra', titulo: 'Fibra (g)', ancho: 12, alineacion: 'right', formato: 'numero' },
+    { clave: 'procedencia', titulo: 'Procedencia', ancho: 34 },
+    { clave: 'estado', titulo: 'Estado', ancho: 18 },
+  ];
+  const filas = materias.map(m => {
+    const n = m.nutricion;
+    const estado = estadoNutricional(n);
+    return {
+      producto: m.nombre,
+      codigo: m.codigo ?? '—',
+      base: n ? (n.base === '100g' ? '100 g' : '100 ml') : '—',
+      energiaKj: n?.valores.energiaKj ?? null,
+      energiaKcal: n?.valores.energiaKcal ?? null,
+      grasas: n?.valores.grasas ?? null,
+      saturadas: n?.valores.saturadas ?? null,
+      hidratos: n?.valores.hidratos ?? null,
+      azucares: n?.valores.azucares ?? null,
+      proteinas: n?.valores.proteinas ?? null,
+      sal: n?.valores.sal ?? null,
+      fibra: n?.valores.fibra ?? null,
+      procedencia: n?.procedencia?.tipo || n?.fuente
+        ? `${etiquetaProcedencia(n.procedencia?.tipo)}${n.procedencia?.fecha ? ` · ${n.procedencia.fecha}` : ''}${n.procedencia?.version ? ` · ${n.procedencia.version}` : ''}${n.procedencia?.responsable ? ` · ${n.procedencia.responsable}` : ''}`
+        : 'Sin procedencia registrada',
+      estado: estado === 'completa' ? (n?.validada ? 'Validada' : 'Completa') : estado === 'incompleta' ? 'Incompleta' : 'Sin datos',
+    };
+  });
+  const completas = materias.filter(m => estadoNutricional(m.nutricion) === 'completa').length;
+  const sinDatos = materias.filter(m => estadoNutricional(m.nutricion) === 'sin_datos').length;
+  const validadas = materias.filter(m => m.nutricion?.validada).length;
+
+  const secciones: SeccionInforme[] = [{
+    titulo: 'Composición nutricional por materia prima',
+    columnas,
+    filas,
+    resumen: [
+      { etiqueta: 'Materias primas incluidas', valor: String(materias.length) },
+      { etiqueta: 'Composición completa', valor: String(completas) },
+      { etiqueta: 'Validadas definitivamente', valor: String(validadas) },
+      { etiqueta: 'Sin datos nutricionales', valor: String(sinDatos) },
+    ],
+  }];
+
+  // Elaboraciones calculadas (por 100 g cuando el peso final es en gramos).
+  const elaboraciones = d.elaboraciones
+    .filter(e => (!f.establecimientoId || e.establecimientoId === f.establecimientoId) && (!f.loteId || e.productoTerminadoId === f.loteId))
+    .sort((a, b) => b.fecha.localeCompare(a.fecha));
+  if (elaboraciones.length) {
+    const filasElab = elaboraciones.map(el => {
+      const resultado = calcularNutricionElaboracion(el, d.materiaPorId);
+      const por100 = resultado.por100g;
+      return {
+        producto: d.productos.find(p => p.id === el.productoTerminadoId)?.nombre ?? 'Producto terminado',
+        lote: el.numeroLoteProducto,
+        energiaKcal: por100?.energiaKcal !== undefined ? Math.round(por100.energiaKcal) : null,
+        grasas: por100?.grasas !== undefined ? Math.round(por100.grasas * 10) / 10 : null,
+        hidratos: por100?.hidratos !== undefined ? Math.round(por100.hidratos * 10) / 10 : null,
+        proteinas: por100?.proteinas !== undefined ? Math.round(por100.proteinas * 10) / 10 : null,
+        sal: por100?.sal !== undefined ? Math.round(por100.sal * 10) / 10 : null,
+        estado: resultado.completa ? 'Completa' : 'Incompleta',
+      };
+    });
+    secciones.push({
+      titulo: 'Valoración nutricional de elaboraciones (por 100 g)',
+      columnas: [
+        { clave: 'producto', titulo: 'Producto elaborado', ancho: 44 },
+        { clave: 'lote', titulo: 'Lote', ancho: 22 },
+        { clave: 'energiaKcal', titulo: 'Energía (kcal/100 g)', ancho: 24, alineacion: 'right', formato: 'numero' },
+        { clave: 'grasas', titulo: 'Grasas (g/100 g)', ancho: 20, alineacion: 'right', formato: 'numero' },
+        { clave: 'hidratos', titulo: 'Hidratos (g/100 g)', ancho: 22, alineacion: 'right', formato: 'numero' },
+        { clave: 'proteinas', titulo: 'Proteínas (g/100 g)', ancho: 22, alineacion: 'right', formato: 'numero' },
+        { clave: 'sal', titulo: 'Sal (g/100 g)', ancho: 18, alineacion: 'right', formato: 'numero' },
+        { clave: 'estado', titulo: 'Estado', ancho: 16 },
+      ],
+      filas: filasElab,
+    });
+  }
+
+  const bloqueantes = materias.flatMap(m => validarComposicion(m.nutricion).bloqueantes.map(b => `${m.nombre}: ${b}`));
+  return baseInforme(d, 'nutricion', 'Valoración nutricional', 'Composición nutricional por 100 g o 100 ml de las materias primas, con procedencia documentada, y valoración calculada de las elaboraciones registradas. Los valores ausentes figuran como desconocidos: nunca se inventan.', f, secciones,
+    bloqueantes.length ? [`Pendientes de completar o corregir: ${bloqueantes.slice(0, 10).join(' ')}`] : []);
+}
+
 /** Genera el informe solicitado con los filtros indicados. */
 export async function generarInforme(tipo: TipoInforme, filtros: FiltrosInforme = {}): Promise<InformeGenerado> {
   const d = await cargarDatos();
@@ -971,6 +1072,7 @@ export async function generarInforme(tipo: TipoInforme, filtros: FiltrosInforme 
     case 'valoracion': return informeValoracion(d, filtros);
     case 'perdidas': return informePerdidas(d, filtros);
     case 'incidencias': return informeIncidencias(d, filtros);
+    case 'nutricion': return informeNutricion(d, filtros);
   }
 }
 
@@ -991,4 +1093,5 @@ export const CATALOGO_INFORMES: { tipo: TipoInforme; titulo: string; descripcion
   { tipo: 'valoracion', titulo: 'Valoración económica de existencias', descripcion: 'Valor del stock actual a coste.', grupo: 'Economía' },
   { tipo: 'perdidas', titulo: 'Pérdidas económicas', descripcion: 'Caducidades, mermas, roturas y retiradas valoradas.', grupo: 'Economía' },
   { tipo: 'incidencias', titulo: 'Incidencias y medidas correctoras', descripcion: 'Incidencias de proveedores, recepciones, movimientos y documentos.', grupo: 'Proveedores y calidad' },
+  { tipo: 'nutricion', titulo: 'Valoración nutricional', descripcion: 'Composición por 100 g/ml con procedencia y cálculo de elaboraciones.', grupo: 'Proveedores y calidad' },
 ];

@@ -16,6 +16,8 @@ import { buscarGlobal } from './buscadorService';
 import { resolverCodigo } from './codigoService';
 import { dashboardService } from './dashboardService';
 import { consultarAuditoria } from './auditoriaService';
+import { nutricionService, calcularNutricionReceta } from './nutricionService';
+import { normalizarNutricion, validarComposicion, energiaDesdeMacros } from '@/lib/nutricion';
 import { VERSION_APP } from '@/lib/version';
 
 /**
@@ -451,7 +453,7 @@ const PRUEBAS: DefinicionPrueba[] = [
   {
     id: 'informes',
     titulo: 'Los informes se generan correctamente',
-    descripcion: 'Genera los 16 informes del catálogo con los datos de pruebas y comprueba que contienen filas y corresponden a la empresa ficticia.',
+    descripcion: 'Genera los 17 informes del catálogo con los datos de pruebas y comprueba que contienen filas y corresponden a la empresa ficticia.',
     ejecutar: async ctx => {
       const loteId = exigirLoteAceptado(ctx);
       // Datos de apoyo: un lote con consumo preferente superado y una merma registrada.
@@ -551,6 +553,97 @@ const PRUEBAS: DefinicionPrueba[] = [
     },
   },
   {
+    id: 'nutricion',
+    titulo: 'Valoración nutricional: cálculo, validaciones e importación',
+    descripcion: 'Comprueba la composición con procedencia, el motor de cálculo (Anexo XIV, sal desde sodio, sin conversión g/ml sin densidad), las validaciones que bloquean y la importación CSV con vista previa. Todo con datos ficticios de la empresa de pruebas.',
+    ejecutar: async ctx => {
+      // 1) Composición completa con procedencia documentada.
+      const completa = normalizarNutricion({
+        base: '100g',
+        valores: {
+          energiaKj: 1500, energiaKcal: 360, grasas: 12, saturadas: 4, monoinsaturadas: 5, poliinsaturadas: 2,
+          hidratos: 45, azucares: 10, polialcoholes: 0, almidon: 30, fibra: 3, proteinas: 8, sal: 0.5, sodio: 200,
+        },
+        procedencia: {
+          tipo: 'ficha_tecnica_proveedor', detalle: 'Ficha técnica de prueba', fecha: '2026-01-15',
+          version: 'Rev. 1', responsable: RESPONSABLE,
+        },
+        vitaminas: [{ nombre: 'Vitamina C', cantidad: 12, unidad: 'mg' }],
+        minerales: [{ nombre: 'Calcio', cantidad: 120, unidad: 'mg' }],
+      });
+      assert(completa, 'La composición completa de prueba no se normaliza.');
+      assert(completa.valores.polialcoholes === 0, 'El cero declarado debe conservarse como cero (no como desconocido).');
+      assert(completa.valores.almidon === 30, 'El almidón declarado no se conserva.');
+      const validacionCompleta = validarComposicion(completa);
+      assert(validacionCompleta.completa, `La composición completa no debería tener bloqueantes: ${validacionCompleta.bloqueantes.join(' ')}`);
+
+      // 2) Incoherencias detectadas: azúcares > hidratos y saturadas > grasas.
+      const incoherente = normalizarNutricion({
+        base: '100g',
+        valores: { grasas: 5, saturadas: 9, hidratos: 10, azucares: 20, proteinas: 5, sal: 0.1 },
+      });
+      const validacionIncoherente = validarComposicion(incoherente);
+      assert(!validacionIncoherente.completa, 'Una composición incoherente no debería validarse.');
+      assert(validacionIncoherente.bloqueantes.some(b => b.includes('azúcares')), 'No se detectan los azúcares superiores a los hidratos.');
+      assert(validacionIncoherente.bloqueantes.some(b => b.includes('saturados')), 'No se detectan las saturadas superiores a las grasas.');
+
+      // 3) Energía calculada con factores del Anexo XIV.
+      const energia = energiaDesdeMacros({ grasas: 10, hidratos: 50, proteinas: 10, fibra: 5 });
+      assert(energia, 'La energía calculada debería poder obtenerse de los macronutrientes.');
+      assertEq(Math.round(energia.kcal), 10 * 9 + 50 * 4 + 10 * 4 + 5 * 2, 'Energía calculada (kcal) según Anexo XIV');
+
+      // 4) Motor de cálculo: 200 g de ingrediente completo → por 100 g = mitad de la composición.
+      const db = await getDB();
+      const materiaPrueba = await db.get('materiasPrimas', ctx.materiaPrimaId);
+      assert(materiaPrueba, 'No se encuentra la materia prima de pruebas.');
+      await nutricionService.guardarComposicion(ctx.materiaPrimaId, completa);
+      const materias = await nutricionService.materias();
+      const mapa = new Map(materias.map(m => [m.id, m]));
+      const resultado = calcularNutricionReceta(
+        [{ materiaPrimaId: ctx.materiaPrimaId, cantidad: 200, unidad: 'kg' }],
+        mapa,
+        { pesoFinal: 200000, unidadFinal: 'g', raciones: 4, pesoRacion: 50000 },
+      );
+      assert(resultado.por100g?.energiaKcal !== undefined, 'El cálculo por 100 g no produce energía.');
+      assert(Math.abs(resultado.por100g!.energiaKcal! - 360) < 0.001, 'La energía por 100 g debería coincidir con la composición.');
+      assert(resultado.porRacion?.energiaKcal !== undefined && Math.abs(resultado.porRacion.energiaKcal - 180000) < 1, 'La energía por ración no coincide.');
+      assert(resultado.por100ml === undefined, 'Sin densidad no debe calcularse por 100 ml (no se convierte g↔ml).');
+      assert(resultado.vitaminas.some(v => v.nombre === 'Vitamina C'), 'Las vitaminas no se suman en el cálculo.');
+
+      // 5) Sin composición: el cálculo es parcial y bloquea la validación.
+      const sinComposicion = calcularNutricionReceta(
+        [{ materiaPrimaId: 'materia-inexistente-prueba', cantidad: 1, unidad: 'kg' }],
+        mapa,
+        {},
+      );
+      assert(!sinComposicion.completa, 'Un ingrediente sin composición no debería dar un cálculo completo.');
+      assert(sinComposicion.bloqueantes.length > 0, 'Debe existir un bloqueante cuando falta la composición.');
+
+      // 6) Importación CSV: vista previa sin aplicar y aplicación posterior.
+      const { previsualizarImportacionNutricional, aplicarImportacionNutricional } = await import('./nutricionImportService');
+      const materiaActual = (await nutricionService.materias()).find(m => m.id === ctx.materiaPrimaId);
+      assert(materiaActual?.codigo, 'La materia prima de pruebas no tiene código interno.');
+      const csv = [
+        'codigo,base,energiaKj,energiaKcal,grasas,saturadas,hidratos,azucares,proteinas,sal,sodio,procedencia,fuente,fecha,version,responsable',
+        `${materiaActual.codigo},100g,1600,380,13,5,46,11,9,0.6,240,ficha_tecnica_proveedor,Ficha de prueba importada,2026-02-01,Rev. 2,${RESPONSABLE}`,
+        'MP-INEXISTENTE,100g,100,25,1,0,4,1,1,0.1,40,manual,Prueba,2026-02-01,,Responsable',
+      ].join('\n');
+      const vista = await previsualizarImportacionNutricional(new File([csv], 'nutricion-prueba.csv', { type: 'text/csv' }));
+      assertEq(vista.validas, 1, 'La vista previa debería tener 1 fila válida');
+      assertEq(vista.conErrores, 1, 'La vista previa debería tener 1 fila con errores');
+      const { aplicadas } = await aplicarImportacionNutricional(vista);
+      assertEq(aplicadas, 1, 'La importación debería aplicar 1 composición');
+      const trasImportar = (await nutricionService.materias()).find(m => m.id === ctx.materiaPrimaId);
+      assertEq(trasImportar?.nutricion?.valores.energiaKcal, 380, 'La energía importada no se ha guardado');
+      assertEq(trasImportar?.nutricion?.procedencia?.version, 'Rev. 2', 'La versión importada no se ha guardado');
+
+      // 7) Informe de valoración nutricional generado.
+      const informe = await generarInforme('nutricion');
+      assert(informe.empresa.id === ctx.empresaId, 'El informe nutricional no corresponde a la empresa de pruebas.');
+      assert(informe.secciones.length >= 1, 'El informe nutricional no tiene secciones.');
+    },
+  },
+  {
     id: 'entorno',
     titulo: 'La aplicación funciona en ordenador y móvil',
     descripcion: 'Comprueba el entorno de ejecución: raíz de la aplicación, tamaño de pantalla válido, IndexedDB, manifiesto PWA y service worker registrado.',
@@ -586,6 +679,7 @@ const PRUEBAS: DefinicionPrueba[] = [
         ['buscador global', buscarGlobal],
         ['panel', dashboardService],
         ['auditoría', consultarAuditoria],
+        ['valoración nutricional', nutricionService],
         ['códigos', resolverCodigo],
         ['configuración', configuracionRepository],
       ];

@@ -14,6 +14,8 @@ export * from './dashboardService';
 export * from './seguridadService';
 export * from './alertaService';
 export * from './auditoriaService';
+export * from './nutricionService';
+export * from './nutricionImportService';
 export * from './pruebasService';
 export * from './initializeData';
 export * from './csvExport';

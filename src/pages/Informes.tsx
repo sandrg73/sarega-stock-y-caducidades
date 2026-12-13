@@ -42,6 +42,7 @@ const ICONO_INFORME: Partial<Record<TipoInforme, typeof Package>> = {
   valoracion: Coins,
   perdidas: Coins,
   incidencias: AlertTriangle,
+  nutricion: ShieldAlert,
 };
 
 const NECESITA_LOTE: TipoInforme[] = ['retirada'];
@@ -131,7 +132,7 @@ export default function Informes() {
             <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Informes y exportaciones</h1>
             <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
               Genera informes profesionales en PDF, Excel y CSV listos para presentar en una inspección sanitaria.
-              Los informes describen los registros existentes; no acreditan por sí mismos el cumplimiento legal.
+              Los informes describen los registros existentes; no acreditan por sí mismos el cumplimiento legal. Incluye la valoración nutricional (módulo 21).
             </p>
           </div>
         </div>
@@ -157,7 +158,7 @@ export default function Informes() {
           <Card>
             <CardHeader>
               <CardTitle>1 · Elige el informe</CardTitle>
-              <CardDescription>16 informes disponibles, agrupados por ámbito.</CardDescription>
+              <CardDescription>17 informes disponibles, agrupados por ámbito.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
               {grupos.map(([grupo, items]) => {
