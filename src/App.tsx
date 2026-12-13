@@ -27,6 +27,7 @@ import FichasTecnicas from "@/pages/FichasTecnicas";
 import Etiquetado from "@/pages/Etiquetado";
 import Menus from "@/pages/Menus";
 import Ayuda from "@/pages/Ayuda";
+import Dossier from "@/pages/Dossier";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -60,6 +61,7 @@ const App = () => (
             <Route path="/etiquetado" element={<Etiquetado />} />
             <Route path="/menus" element={<Menus />} />
             <Route path="/ayuda" element={<Ayuda />} />
+            <Route path="/dossier" element={<Dossier />} />
             <Route path="/migracion" element={<MigrationPage />} />
             <Route path="/empresas" element={<Empresas />} />
             <Route path="*" element={<NotFound />} />

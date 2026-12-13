@@ -103,6 +103,7 @@ const navSecciones: NavSeccion[] = [
       { path: '/pruebas', label: 'Pruebas y validaciones', icon: <FlaskConical className="h-5 w-5" /> },
       { path: '/migracion', label: 'Migración', icon: <Database className="h-5 w-5" /> },
       { path: '/ayuda', label: 'Manual de usuario', icon: <BookOpen className="h-5 w-5" /> },
+      { path: '/dossier', label: 'Dossier del programa', icon: <FileTextIcon className="h-5 w-5" /> },
     ],
   },
 ];
@@ -293,7 +294,7 @@ export function Layout({ children }: { children?: ReactNode }) {
           </div>
         </div>
         <SelectorOrganizacion ambito={errorAmbito ? undefined : ambito} cambiar={cambiarAmbito} />
-        <div className="flex-1 p-4 md:p-6 lg:p-8 pb-24 lg:pb-8">
+        <div id="contenido-principal" className="flex-1 p-4 md:p-6 lg:p-8 pb-24 lg:pb-8">
           {errorAmbito && <p role="alert" className="mb-4 text-sm text-destructive">No se pudo consultar la organización local.</p>}
           {ambito?.sedeNoDisponible && !errorAmbito && <p role="status" className="mb-4 rounded-xl border bg-card p-3 text-sm">El establecimiento seleccionado ya no está disponible. Elige otro establecimiento o selecciona «Todos los establecimientos» para consultar el inventario.</p>}
           {(ambito && !errorAmbito) || ['/seguridad', '/migracion'].includes(location.pathname) ? <Fragment key={JSON.stringify([ambito?.empresa?.id, ambito?.establecimiento?.id, ambito?.sedeNoDisponible])}>{children ?? <Outlet />}</Fragment> : !errorAmbito && <p role="status" className="text-sm text-muted-foreground">Cargando ámbito de trabajo…</p>}
