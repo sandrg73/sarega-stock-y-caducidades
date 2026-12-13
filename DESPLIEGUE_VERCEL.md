@@ -3,8 +3,8 @@
 Este proyecto ya está configurado para Vercel (`vercel.json`):
 
 - Framework: Vite
-- Comando de instalación: `npm install`
-- Comando de compilación: `npm run build`
+- Comando de instalación: `pnpm install --frozen-lockfile`
+- Comando de compilación: `pnpm run build`
 - Carpeta de salida: `dist`
 - Reescritura SPA: todas las rutas sirven `index.html` (necesario para React Router)
 
