@@ -419,6 +419,8 @@ function FormularioNuevaOrden({ recetas, establecimientos, onCerrar, onGuardado 
   });
   const [responsable, setResponsable] = useState('');
   const [cantidadPrevista, setCantidadPrevista] = useState('');
+  const [modoCantidad, setModoCantidad] = useState<'peso' | 'unidades'>('peso');
+  const [unidadesPrevistas, setUnidadesPrevistas] = useState('');
   const [estrategia, setEstrategia] = useState<'FEFO' | 'FIFO'>('FEFO');
   const [conservacion, setConservacion] = useState('');
   const [observaciones, setObservaciones] = useState('');
@@ -428,18 +430,28 @@ function FormularioNuevaOrden({ recetas, establecimientos, onCerrar, onGuardado 
   const recetaElegida = recetas.find(r => r.id === recetaId);
 
   useEffect(() => {
-    if (recetaElegida?.pesoFinal !== undefined && !cantidadPrevista) {
+    if (recetaElegida?.pesoFinal !== undefined && !cantidadPrevista && modoCantidad === 'peso') {
       setCantidadPrevista(String(recetaElegida.pesoFinal));
     }
+    if (recetaElegida?.pesoUnidad !== undefined && !unidadesPrevistas && modoCantidad === 'unidades') {
+      setUnidadesPrevistas('1');
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recetaId]);
+  }, [recetaId, modoCantidad]);
 
   async function guardar(e: FormEvent) {
     e.preventDefault();
     if (guardando) return;
     setGuardando(true); setError('');
     try {
-      const cantidad = Number(cantidadPrevista.replace(',', '.'));
+      const cantidad = modoCantidad === 'unidades'
+        ? Number(unidadesPrevistas.replace(',', '.')) * (recetaElegida?.pesoUnidad ?? 1)
+        : Number(cantidadPrevista.replace(',', '.'));
+      if (!Number.isFinite(cantidad) || cantidad <= 0) {
+        throw new Error(modoCantidad === 'unidades'
+          ? 'Indica un número de unidades válido (mayor que cero).'
+          : 'Indica una cantidad prevista válida (mayor que cero).');
+      }
       const orden = await ordenElaboracionService.crearOrden({
         establecimientoId,
         recetaId,
@@ -486,9 +498,22 @@ function FormularioNuevaOrden({ recetas, establecimientos, onCerrar, onGuardado 
             <label className="space-y-1 text-sm font-medium">Responsable
               <Input required className="rounded-xl" value={responsable} onChange={e => setResponsable(e.target.value)} placeholder="Nombre del responsable" />
             </label>
-            <label className="space-y-1 text-sm font-medium">Cantidad prevista ({recetaElegida?.unidadFinal ?? 'g'})
-              <Input required type="number" min="0" step="any" className="rounded-xl" value={cantidadPrevista} onChange={e => setCantidadPrevista(e.target.value)} />
-            </label>
+            <label className="space-y-1 text-sm font-medium">Cantidad prevista</label>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <label className="flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium">
+                <input type="radio" name="modo-cantidad" checked={modoCantidad === 'peso'} onChange={() => setModoCantidad('peso')} /> Por peso
+              </label>
+              {recetaElegida?.pesoUnidad ? (
+                <label className="flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium">
+                  <input type="radio" name="modo-cantidad" checked={modoCantidad === 'unidades'} onChange={() => setModoCantidad('unidades')} /> Por unidades
+                </label>
+              ) : null}
+            </div>
+            {modoCantidad === 'peso' ? (
+              <label className="space-y-1 text-sm font-medium">Cantidad prevista ({recetaElegida?.unidadFinal ?? 'g'})<Input required type="number" min="0" step="any" className="rounded-xl" value={cantidadPrevista} onChange={e => setCantidadPrevista(e.target.value)} /></label>
+            ) : (
+              <label className="space-y-1 text-sm font-medium">Número de unidades (1 unidad = {recetaElegida?.pesoUnidad ?? 0} {recetaElegida?.unidadFinal ?? 'g'})<Input required type="number" min="0" step="any" className="rounded-xl" value={unidadesPrevistas} onChange={e => setUnidadesPrevistas(e.target.value)} /></label>
+            )}
             <label className="space-y-1 text-sm font-medium">Estrategia de consumo
               <select className={SELECT} value={estrategia} onChange={e => setEstrategia(e.target.value as 'FEFO' | 'FIFO')}>
                 <option value="FEFO">FEFO (primero en caducar)</option>

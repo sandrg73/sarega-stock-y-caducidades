@@ -241,8 +241,6 @@ export function validarComposicion(nutricion: ValoracionNutricional | undefined)
   if (v.grasas === undefined) bloqueantes.push('Faltan las grasas totales.');
   if (v.hidratos === undefined) bloqueantes.push('Faltan los hidratos de carbono.');
   if (v.proteinas === undefined) bloqueantes.push('Faltan las proteínas.');
-  if (v.sal === undefined && v.sodio === undefined) bloqueantes.push('Faltan la sal y el sodio.');
-
   // Incoherencias entre nutrientes.
   if (v.azucares !== undefined && v.hidratos !== undefined && v.azucares > v.hidratos) {
     bloqueantes.push(`Los azúcares (${v.azucares} g) superan los hidratos de carbono (${v.hidratos} g).`);
