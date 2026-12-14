@@ -951,7 +951,7 @@ export default function Ventas() {
             <div className="space-y-2">
               <p className="text-sm font-semibold">Líneas del pedido</p>
               <div id="lineas-pedido" className="space-y-2">
-                {lineasIniciales.map((l, i) => renderLineaPedido(i, l))}
+                {lineasIniciales.map((_, i) => renderLineaPedido(i))}
               </div>
               <Button type="button" variant="outline" size="sm" className="rounded-lg" onClick={() => {
                 // Añadir línea vacía (se maneja en el submit filtrando vacías)
@@ -1024,7 +1024,7 @@ export default function Ventas() {
             <div className="space-y-2">
               <p className="text-sm font-semibold">Líneas del albarán</p>
               <div id="lineas-albaran" className="space-y-2">
-                {lineasAlbaranIniciales.map((l, i) => renderLineaAlbaran(i, l))}
+                {lineasAlbaranIniciales.map((_, i) => renderLineaAlbaran(i))}
               </div>
               <Button type="button" variant="outline" size="sm" className="rounded-lg">
                 <Plus className="mr-1 size-3.5" />Añadir línea
@@ -1108,7 +1108,7 @@ export default function Ventas() {
             <div className="space-y-2">
               <p className="text-sm font-semibold">Líneas de la factura</p>
               <div id="lineas-factura" className="space-y-2">
-                {lineasFacturaIniciales.map((l, i) => renderLineaFactura(i, l))}
+                {lineasFacturaIniciales.map((_, i) => renderLineaFactura(i))}
               </div>
               <Button type="button" variant="outline" size="sm" className="rounded-lg">
                 <Plus className="mr-1 size-3.5" />Añadir línea
@@ -1235,10 +1235,71 @@ export default function Ventas() {
       />
     </div>
   );
+
+  /* ==========================================================================
+     LÍNEAS DE LOS FORMULARIOS (dentro del componente: usan el estado
+     `productosTerminados`, por lo que no pueden vivir fuera de él)
+     ========================================================================== */
+
+  function renderLineaPedido(idx: number) {
+    return (
+      <div key={idx} className="grid gap-2 sm:grid-cols-[1fr_120px_100px_100px_100px_80px_auto] p-2 rounded-lg border">
+        <select className="h-9 rounded-xl border border-input px-2 text-sm" name="lineaProductoId">
+          <option value="">Producto…</option>
+          {productosTerminados.map(p => (
+            <option key={p.id} value={p.id}>{p.nombre} (lote {p.numeroLote}) · {p.cantidadActual} {p.unidad}</option>
+          ))}
+        </select>
+        <Input name="lineaNombre" placeholder="Nombre del producto" />
+        <Input name="lineaLote" placeholder="Lote (opcional)" />
+        <Input type="number" step="any" min="0" name="lineaCantidad" placeholder="Cant." />
+        <Input name="lineaUnidad" placeholder="Unidad" />
+        <Input type="number" step="any" min="0" name="lineaPrecio" placeholder="Precio" />
+        <Input type="number" step="any" min="0" max="100" name="lineaIva" defaultValue="21" placeholder="IVA %" />
+        <Input type="number" step="any" min="0" max="100" name="lineaDescuento" defaultValue="0" placeholder="Dto %" />
+      </div>
+    );
+  }
+
+  function renderLineaAlbaran(idx: number) {
+    return (
+      <div key={idx} className="grid gap-2 sm:grid-cols-[1fr_120px_120px_100px_auto] p-2 rounded-lg border">
+        <select className="h-9 rounded-xl border border-input px-2 text-sm" name="albProductoId">
+          <option value="">Producto…</option>
+          {productosTerminados.map(p => (
+            <option key={p.id} value={p.id}>{p.nombre} (lote {p.numeroLote}) · {p.cantidadActual} {p.unidad}</option>
+          ))}
+        </select>
+        <Input name="albNombre" placeholder="Nombre del producto" />
+        <Input name="albLote" placeholder="Lote" />
+        <Input type="number" step="any" min="0" name="albCantidad" placeholder="Cant." />
+        <Input name="albUnidad" placeholder="Unidad" />
+      </div>
+    );
+  }
+
+  function renderLineaFactura(idx: number) {
+    return (
+      <div key={idx} className="grid gap-2 sm:grid-cols-[1fr_120px_100px_100px_100px_80px_auto] p-2 rounded-lg border">
+        <select className="h-9 rounded-xl border border-input px-2 text-sm" name="facProductoId">
+          <option value="">Producto…</option>
+          {productosTerminados.map(p => (
+            <option key={p.id} value={p.id}>{p.nombre} (lote {p.numeroLote}) · {p.cantidadActual} {p.unidad}</option>
+          ))}
+        </select>
+        <Input name="facNombre" placeholder="Nombre del producto" />
+        <Input type="number" step="any" min="0" name="facCantidad" placeholder="Cant." />
+        <Input name="facUnidad" placeholder="Unidad" />
+        <Input type="number" step="any" min="0" name="facPrecio" placeholder="Precio" />
+        <Input type="number" step="any" min="0" max="100" name="facIva" defaultValue="21" placeholder="IVA %" />
+        <Input type="number" step="any" min="0" max="100" name="facDescuento" defaultValue="0" placeholder="Dto %" />
+      </div>
+    );
+  }
 }
 
 /* ============================================================================
-   LÍNEAS DINÁMICAS (estáticas para simplicidad; en producción usarían estado)
+   LÍNEAS INICIALES DE LOS FORMULARIOS
    ============================================================================ */
 
 const lineasIniciales: { productoTerminadoId: string; nombreProducto: string; loteProducto: string; cantidad: number; unidad: string; precioUnitario: number; iva: number; descuento: number }[] = [
@@ -1252,59 +1313,3 @@ const lineasAlbaranIniciales: { productoTerminadoId: string; nombreProducto: str
 const lineasFacturaIniciales: { productoTerminadoId?: string; nombreProducto: string; cantidad: number; unidad: string; precioUnitario: number; iva: number; descuento: number }[] = [
   { productoTerminadoId: undefined, nombreProducto: '', cantidad: 1, unidad: '', precioUnitario: 0, iva: 21, descuento: 0 },
 ];
-
-function renderLineaPedido(idx: number, l: typeof lineasIniciales[0]) {
-  return (
-    <div key={idx} className="grid gap-2 sm:grid-cols-[1fr_120px_100px_100px_100px_80px_auto] p-2 rounded-lg border">
-      <select className="h-9 rounded-xl border border-input px-2 text-sm" name="lineaProductoId">
-        <option value="">Producto…</option>
-        {productosTerminados.map(p => (
-          <option key={p.id} value={p.id}>{p.nombre} (lote {p.numeroLote}) · {p.cantidadActual} {p.unidad}</option>
-        ))}
-      </select>
-      <Input name="lineaNombre" placeholder="Nombre del producto" />
-      <Input name="lineaLote" placeholder="Lote (opcional)" />
-      <Input type="number" step="any" min="0" name="lineaCantidad" placeholder="Cant." />
-      <Input name="lineaUnidad" placeholder="Unidad" />
-      <Input type="number" step="any" min="0" name="lineaPrecio" placeholder="Precio" />
-      <Input type="number" step="any" min="0" max="100" name="lineaIva" defaultValue="21" placeholder="IVA %" />
-      <Input type="number" step="any" min="0" max="100" name="lineaDescuento" defaultValue="0" placeholder="Dto %" />
-    </div>
-  );
-}
-
-function renderLineaAlbaran(idx: number, l: typeof lineasAlbaranIniciales[0]) {
-  return (
-    <div key={idx} className="grid gap-2 sm:grid-cols-[1fr_120px_120px_100px_auto] p-2 rounded-lg border">
-      <select className="h-9 rounded-xl border border-input px-2 text-sm" name="albProductoId">
-        <option value="">Producto…</option>
-        {productosTerminados.map(p => (
-          <option key={p.id} value={p.id}>{p.nombre} (lote {p.numeroLote}) · {p.cantidadActual} {p.unidad}</option>
-        ))}
-      </select>
-      <Input name="albNombre" placeholder="Nombre del producto" />
-      <Input name="albLote" placeholder="Lote" />
-      <Input type="number" step="any" min="0" name="albCantidad" placeholder="Cant." />
-      <Input name="albUnidad" placeholder="Unidad" />
-    </div>
-  );
-}
-
-function renderLineaFactura(idx: number, l: typeof lineasFacturaIniciales[0]) {
-  return (
-    <div key={idx} className="grid gap-2 sm:grid-cols-[1fr_120px_100px_100px_100px_80px_auto] p-2 rounded-lg border">
-      <select className="h-9 rounded-xl border border-input px-2 text-sm" name="facProductoId">
-        <option value="">Producto…</option>
-        {productosTerminados.map(p => (
-          <option key={p.id} value={p.id}>{p.nombre} (lote {p.numeroLote}) · {p.cantidadActual} {p.unidad}</option>
-        ))}
-      </select>
-      <Input name="facNombre" placeholder="Nombre del producto" />
-      <Input type="number" step="any" min="0" name="facCantidad" placeholder="Cant." />
-      <Input name="facUnidad" placeholder="Unidad" />
-      <Input type="number" step="any" min="0" name="facPrecio" placeholder="Precio" />
-      <Input type="number" step="any" min="0" max="100" name="facIva" defaultValue="21" placeholder="IVA %" />
-      <Input type="number" step="any" min="0" max="100" name="facDescuento" defaultValue="0" placeholder="Dto %" />
-    </div>
-  );
-}
