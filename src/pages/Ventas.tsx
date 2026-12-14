@@ -442,7 +442,7 @@ export default function Ventas() {
               </CardHeader>
               <CardContent>
                 <ul className="space-y-2 text-sm">
-                  {[['borrador', 'Borrador'], ['confirmado', 'Confirmado'], ['enviado', 'Enviado'], ['facturado', 'Facturado'], ['cancelado', 'Cancelado']] as const}.map(([estado, label]) => {
+                  {([['borrador', 'Borrador'], ['confirmado', 'Confirmado'], ['enviado', 'Enviado'], ['facturado', 'Facturado'], ['cancelado', 'Cancelado']] as const).map(([estado, label]) => {
                     const count = pedidos.filter(p => p.estado === estado).length;
                     return (
                       <li key={estado} className="flex justify-between">
@@ -460,7 +460,7 @@ export default function Ventas() {
               </CardHeader>
               <CardContent>
                 <ul className="space-y-2 text-sm">
-                  {[['emitido', 'Pendiente de entrega'], ['entregado', 'Entregado'], ['cancelado', 'Cancelado']] as const}.map(([estado, label]) => {
+                  {([['emitido', 'Pendiente de entrega'], ['entregado', 'Entregado'], ['cancelado', 'Cancelado']] as const).map(([estado, label]) => {
                     const count = albaranes.filter(a => a.estado === estado).length;
                     return (
                       <li key={estado} className="flex justify-between">
@@ -478,7 +478,7 @@ export default function Ventas() {
               </CardHeader>
               <CardContent>
                 <ul className="space-y-2 text-sm">
-                  {[['emitida', 'Pendiente de cobro'], ['pagada', 'Pagada'], ['vencida', 'Vencida'], ['anulada', 'Anulada']] as const}.map(([estado, label]) => {
+                  {([['emitida', 'Pendiente de cobro'], ['pagada', 'Pagada'], ['vencida', 'Vencida'], ['anulada', 'Anulada']] as const).map(([estado, label]) => {
                     const count = facturas.filter(f => f.estado === estado).length;
                     return (
                       <li key={estado} className="flex justify-between">
