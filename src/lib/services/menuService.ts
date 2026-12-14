@@ -266,8 +266,9 @@ export async function valorarMenu(menu: MenuColectividad): Promise<ValoracionMen
         // divide entre las raciones que rinde la receta para obtener la
         // cantidad por ración, y luego se escala a raciones × comensales.
         const racionesReceta = receta.raciones ?? 1;
-        const cantidadTotal = (det.cantidad / racionesReceta) * raciones * comensales;
-        const previo = compras.get(det.materiaPrimaId);
+        for (const det of calculo.detalle) {
+          const cantidadTotal = (det.cantidad / racionesReceta) * raciones * comensales;
+          const previo = compras.get(det.materiaPrimaId);
           if (previo) previo.cantidad = redondear(previo.cantidad + cantidadTotal);
           else compras.set(det.materiaPrimaId, { materiaPrimaId: det.materiaPrimaId, nombre: det.nombre, cantidad: redondear(cantidadTotal), unidad: det.unidad });
         }
