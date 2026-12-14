@@ -104,6 +104,7 @@ import {
   ClipboardList as ClipboardListIcon,
   FileText as FileTextIcon,
   CalendarDays,
+  CreditCard,
 } from 'lucide-react';
 
 export {
@@ -212,4 +213,5 @@ export {
   ClipboardListIcon,
   FileTextIcon,
   CalendarDays,
+  CreditCard,
 };
