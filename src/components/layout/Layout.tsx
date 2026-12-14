@@ -37,7 +37,8 @@ import {
   ReceiptText,
   ClipboardListIcon,
   FileTextIcon,
-  CalendarDays
+  CalendarDays,
+  CreditCard
 } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -67,6 +68,7 @@ const navSecciones: NavSeccion[] = [
       { path: '/', label: 'Panel', icon: <LayoutDashboard className="h-5 w-5" /> },
       { path: '/entradas', label: 'Entradas de mercancías', icon: <ClipboardCheck className="h-5 w-5" /> },
       { path: '/movimientos', label: 'Movimientos de almacén', icon: <ArrowRightLeft className="h-5 w-5" /> },
+      { path: '/ventas', label: 'Ventas', icon: <CreditCard className="h-5 w-5" /> },
     ],
   },
   {

@@ -26,6 +26,7 @@ import Pruebas from "@/pages/Pruebas";
 import Nutricion from "@/pages/Nutricion";
 import Recetas from "@/pages/Recetas";
 import Ordenes from "@/pages/Ordenes";
+import Ventas from "@/pages/Ventas";
 import FichasTecnicas from "@/pages/FichasTecnicas";
 import Etiquetado from "@/pages/Etiquetado";
 import Menus from "@/pages/Menus";
@@ -71,6 +72,7 @@ const App = () => {
             <Route path="/nutricion" element={<Nutricion />} />
             <Route path="/recetas" element={<Recetas />} />
             <Route path="/ordenes" element={<Ordenes />} />
+            <Route path="/ventas" element={<Ventas />} />
             <Route path="/fichas-tecnicas" element={<FichasTecnicas />} />
             <Route path="/etiquetado" element={<Etiquetado />} />
             <Route path="/menus" element={<Menus />} />
