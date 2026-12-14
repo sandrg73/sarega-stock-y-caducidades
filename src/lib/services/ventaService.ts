@@ -200,10 +200,10 @@ export class VentaService {
 
   async listarClientes(): Promise<Cliente[]> {
     const empresaId = await empresaIdActual();
-    const { incluye } = await ambitoInventario();
+    // Los clientes pertenecen a la empresa (no a un establecimiento), por lo que
+    // no se filtran por el ámbito de establecimiento: se listan todos los de la empresa.
     const clientes = await leerLista<Cliente>(CLAVE_CLIENTES, empresaId);
-    return clientes.filter(c => incluye({ empresaId: c.empresaId, establecimientoId: c.empresaId }))
-      .sort((a, b) => a.nombre.localeCompare(b.nombre));
+    return clientes.sort((a, b) => a.nombre.localeCompare(b.nombre));
   }
 
   async obtenerCliente(id: string): Promise<Cliente | undefined> {
