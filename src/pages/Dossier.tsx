@@ -16,11 +16,12 @@ const MODULOS: [string, string, string, string][] = [
   ['Operaciones', 'Panel de control', '/', 'Indicadores del ámbito: inventario, caducidades, stock mínimo, valor, órdenes pendientes, recetas con datos incompletos, menús próximos y aviso de copia atrasada.'],
   ['Operaciones', 'Entradas de mercancías', '/entradas', 'Recepción de mercancías con control de temperatura, envase y transporte. Solo las entradas aceptadas incorporan el lote al inventario.'],
   ['Operaciones', 'Movimientos de almacén', '/movimientos', 'Historial completo de entradas y salidas de stock con cantidad anterior y posterior, motivo y responsable.'],
+  ['Operaciones', 'Ventas', '/ventas', 'Ciclo comercial del producto terminado: clientes, pedidos (borrador → confirmado → enviado → facturado), albaranes de entrega con descuento automático de stock y facturas con base imponible, IVA y total, todo enlazado con la trazabilidad.'],
   ['Inventario', 'Lotes y caducidades', '/lotes', 'Existencias por lote con semáforo de vencimiento, ubicación y movimientos. Nunca se permite stock negativo.'],
   ['Inventario', 'Materias primas', '/materias-primas', 'Catálogo de productos con unidad, stock mínimo/máximo, precio, conservación, vida útil, nutrición y alérgenos documentados.'],
   ['Inventario', 'Proveedores', '/proveedores', 'Fichas de proveedores con datos fiscales, registro sanitario, homologación e incidencias con medidas correctivas.'],
   ['Inventario', 'Etiquetas y códigos QR', '/etiquetas', 'Etiquetas con QR único por lote o producto terminado para identificar y localizar existencias escaneando.'],
-  ['Sanidad y producción', 'Trazabilidad sanitaria', '/trazabilidad', 'Cadena completa proveedor → entrada → lote → elaboración → producto terminado → cliente, con simulación y ejecución guiada de retiradas.'],
+  ['Sanidad y producción', 'Trazabilidad sanitaria', '/trazabilidad', 'Cadena completa proveedor → entrada → lote → elaboración → producto terminado → pedido/albarán/factura de venta → cliente, con cascada desde cada documento de venta y simulación y ejecución guiada de retiradas.'],
   ['Sanidad y producción', 'Valoración nutricional', '/nutricion', 'Composición nutricional documentada por materia prima y cálculo automático en recetas y elaboraciones.'],
   ['Sanidad y producción', 'Recetas maestras', '/recetas', 'Fórmula oficial de cada producto, con subrecetas recursivas, escalado de cantidades e historial de versiones.'],
   ['Sanidad y producción', 'Escandallos económicos', '/recetas?seccion=escandallo', 'Coste completo de cada receta: materias primas, mermas, mano de obra, energía, envases, precio, IVA, beneficio y rentabilidad.'],
@@ -52,6 +53,7 @@ const REGLAS: [string, string][] = [
   ['Los precios nunca se inventan', 'Si falta el precio por el método elegido y el precio de ficha, el escandallo queda incompleto y así se muestra.'],
   ['La vida útil exige justificación y fuente', 'Nunca se asigna una fecha de caducidad o consumo preferente sin criterios documentados.'],
   ['El histórico es inmutable', 'Cada elaboración conserva copias exactas (receta, nutrición, coste y alérgenos del momento); los cambios posteriores nunca reescriben el pasado.'],
+  ['Las ventas descuentan y devuelven stock con registro', 'El albarán descuenta el stock del producto terminado con su movimiento de salida; cancelarlo lo devuelve automáticamente con un movimiento compensatorio y libera lo pendiente del pedido. El pedido solo pasa a «enviado» cuando no queda nada pendiente.'],
   ['La auditoría no se borra', 'Los registros de auditoría no pueden eliminarse individualmente: el historial permanece completo.'],
 ];
 
@@ -63,7 +65,7 @@ const INDICE: [string, string][] = [
   ['d-integridad', '5. Reglas de integridad de los datos'],
   ['d-trazabilidad', '6. Trazabilidad y seguridad alimentaria'],
   ['d-nutricion', '7. Nutrición, alérgenos y etiquetado'],
-  ['d-economia', '8. Economía: escandallos y rentabilidad'],
+  ['d-economia', '8. Economía: escandallos, rentabilidad y ventas'],
   ['d-datos', '9. Datos, copias de seguridad y continuidad'],
   ['d-limites', '10. Límites y responsabilidades'],
   ['d-puesta', '11. Puesta en marcha (lista de comprobación)'],
@@ -139,7 +141,7 @@ export default function Dossier() {
           <p className="text-xs font-semibold uppercase tracking-widest text-primary">SAREGA · Stocks y caducidades</p>
           <h2 className="mt-2 text-3xl font-bold tracking-tight">Dossier explicativo del programa</h2>
           <p className="mt-2 text-muted-foreground">
-            Sistema local de gestión de inventario, caducidades, producción, nutrición, alérgenos, escandallos, fichas técnicas, etiquetado, menús y trazabilidad para empresas alimentarias. Versión {VERSION_APP} · {hoy}.
+            Sistema local de gestión de inventario, caducidades, producción, nutrición, alérgenos, escandallos, fichas técnicas, etiquetado, menús, ventas y trazabilidad para empresas alimentarias. Versión {VERSION_APP} · {hoy}.
           </p>
         </div>
 
@@ -155,7 +157,7 @@ export default function Dossier() {
         <section id="d-que-es" className="scroll-mt-24">
           <h3 className="border-b-2 border-primary pb-1 text-xl font-bold text-primary">1. Qué es SAREGA y para quién</h3>
           <p className="mt-3">
-            SAREGA STOCKS Y CADUCIDADES es una aplicación web instalable (PWA) que centraliza, en un solo programa y sin necesidad de servidor, todo el ciclo de vida de los alimentos en una empresa alimentaria: la compra a proveedores, la recepción y el control de lotes y caducidades, el almacén, la producción (recetas, órdenes de elaboración y menús), la documentación sanitaria (fichas técnicas, etiquetado, alérgenos y nutrición), la economía de cada producto (escandallos) y la trazabilidad completa hasta el cliente.
+            SAREGA STOCKS Y CADUCIDADES es una aplicación web instalable (PWA) que centraliza, en un solo programa y sin necesidad de servidor, todo el ciclo de vida de los alimentos en una empresa alimentaria: la compra a proveedores, la recepción y el control de lotes y caducidades, el almacén, la producción (recetas, órdenes de elaboración y menús), la documentación sanitaria (fichas técnicas, etiquetado, alérgenos y nutrición), la economía de cada producto (escandallos), la venta del producto terminado (clientes, pedidos, albaranes y facturas) y la trazabilidad completa hasta el cliente.
           </p>
           <p className="mt-3">Está pensado para:</p>
           <ul className="mt-2 list-disc space-y-1.5 pl-5">
@@ -208,7 +210,7 @@ export default function Dossier() {
             </table>
           </div>
           <p className="mt-3 text-sm text-muted-foreground">
-            Además, el buscador rápido (Ctrl+K) localiza cualquier proveedor, materia prima, lote, entrada, receta, orden, menú, producto terminado o documento, y el lector de códigos abre la ficha correspondiente al escanear el QR de una etiqueta.
+            Además, el buscador rápido (Ctrl+K) localiza cualquier proveedor, materia prima, lote, entrada, receta, orden, menú, producto terminado, documento o documento de venta (pedido PV-…, albarán ALB-…, factura FAC-…), y el lector de códigos abre la ficha correspondiente al escanear el QR de una etiqueta.
           </p>
         </section>
 
@@ -221,7 +223,7 @@ export default function Dossier() {
             <li><strong>Recetas y costes.</strong> Se definen las recetas maestras (con subrecetas si procede) y sus escandallos económicos, que se actualizan solos cuando cambian los precios de compra.</li>
             <li><strong>Planificación.</strong> En colectividades, los menús se valoran nutricionalmente y generan las órdenes de elaboración; en producción directa, las órdenes nacen de las recetas. Antes de ejecutar, el programa avisa de la disponibilidad real de stock (apto, reservado por otras órdenes y libre).</li>
             <li><strong>Elaboración.</strong> Al ejecutar una orden se descuentan las materias primas de lotes aptos (FEFO/FIFO o lotes concretos escaneados) y el producto terminado entra en inventario con sus copias históricas de nutrición, coste y alérgenos.</li>
-            <li><strong>Documentación y venta.</strong> Se generan la ficha técnica (PDF/Word) y la etiqueta alimentaria del producto; al entregarlo se registra el cliente y la cadena queda completa en Trazabilidad.</li>
+            <li><strong>Documentación y venta.</strong> Se generan la ficha técnica (PDF/Word) y la etiqueta alimentaria del producto. La venta se gestiona en «Ventas»: se registra el cliente, se crea el pedido (borrador → confirmado, editable mientras está en borrador) y, desde él, el albarán de entrega con las líneas pendientes precargadas, que descuenta automáticamente el stock del producto terminado. El pedido solo pasa a «enviado» cuando no queda nada pendiente; las entregas parciales mantienen el pendiente visible. Desde el albarán se emite la factura (base imponible, cuota de IVA y total por línea), que puede pagarse o anularse con motivo. Cancelar un albarán devuelve el stock automáticamente y libera lo pendiente del pedido. La cadena completa queda disponible en Trazabilidad, también desde el botón «Trazabilidad» de cada documento de venta.</li>
             <li><strong>Incidencias.</strong> Ante un problema sanitario, la trazabilidad simula la retirada (lotes, elaboraciones, productos y clientes alcanzados, valor en riesgo) y puede ejecutarla de forma guiada, bloqueando y retirando lo afectado con registro completo.</li>
             <li><strong>Cierre y control.</strong> Informes, revisión de alertas, consulta de auditoría y copia de seguridad actualizada (el panel avisa si la copia supera los 7 días).</li>
           </ol>
@@ -253,7 +255,7 @@ export default function Dossier() {
         <section id="d-trazabilidad" className="scroll-mt-24">
           <h3 className="border-b-2 border-primary pb-1 text-xl font-bold text-primary">6. Trazabilidad y seguridad alimentaria</h3>
           <p className="mt-3">
-            La trazabilidad reconstruye la cadena completa en ambos sentidos: hacia atrás (proveedor, documento de compra, recepción, materia prima y lote) y hacia adelante (movimientos, elaboraciones, productos terminados y clientes). Las relaciones rotas o incompletas se señalan expresamente, para que ningún eslabón se dé por bueno sin evidencia.
+            La trazabilidad reconstruye la cadena completa en ambos sentidos: hacia atrás (proveedor, documento de compra, recepción, materia prima y lote) y hacia adelante (movimientos, elaboraciones, productos terminados, documentos de venta —pedido, albarán y factura— y clientes). Las relaciones rotas o incompletas se señalan expresamente, para que ningún eslabón se dé por bueno sin evidencia. Desde cualquier documento de venta, el botón «Trazabilidad» muestra la cascada completa de ese documento (producto terminado → elaboración → lotes de materia prima consumidos → proveedor), y la búsqueda global también encuentra los documentos de venta por su número (PV-…, ALB-…, FAC-…).
           </p>
           <p className="mt-3">
             Cuando se detecta un lote problemático, el programa permite <strong>simular una retirada</strong> sin modificar nada: calcula los lotes derivados, las elaboraciones y productos terminados afectados, los clientes alcanzados, el stock y el valor en riesgo. Si se decide actuar, la <strong>retirada guiada</strong> bloquea sanitariamente los lotes, retira el stock y los productos terminados, y lo registra todo con motivo y responsable en movimientos y auditoría. Los clientes alcanzados deben notificarse fuera del sistema.
@@ -281,7 +283,7 @@ export default function Dossier() {
         </section>
 
         <section id="d-economia" className="scroll-mt-24">
-          <h3 className="border-b-2 border-primary pb-1 text-xl font-bold text-primary">8. Economía: escandallos y rentabilidad</h3>
+          <h3 className="border-b-2 border-primary pb-1 text-xl font-bold text-primary">8. Economía: escandallos, rentabilidad y ventas</h3>
           <p className="mt-3">
             El escandallo económico calcula automáticamente el coste completo de cada receta: materias primas (incluidas las subrecetas, sin duplicar), la parte imputable a mermas, la mano de obra, la energía, los envases y otros costes directos e indirectos, con el coste por kilogramo, por unidad y por ración.
           </p>
@@ -290,6 +292,9 @@ export default function Dossier() {
           </p>
           <p className="mt-3">
             Con el precio de venta se calculan el precio con IVA, el importe del impuesto, el beneficio estimado (sin IVA), el margen sobre ventas (beneficio ÷ ingreso sin IVA), el recargo sobre costes (beneficio ÷ coste total) y la rentabilidad. El escandallo vigente se actualiza solo cuando cambian los precios; el de cada elaboración queda guardado como copia histórica inmutable.
+          </p>
+          <p className="mt-3">
+            El módulo de <strong>ventas</strong> cierra el ciclo económico: los clientes se registran una sola vez por empresa y se reutilizan en pedidos, albaranes y facturas. Cada pedido admite varias líneas (producto terminado, cantidad, precio unitario, IVA y descuento), con autocompletado de nombre, lote y unidad desde el producto. El albarán descuenta el stock y genera el movimiento de salida por venta; la factura calcula por línea el importe, la cuota de IVA y el total, y suma la base imponible y la cuota del documento. El resumen de ventas muestra los totales por estado y la facturación emitida y pagada.
           </p>
         </section>
 
@@ -316,6 +321,7 @@ export default function Dossier() {
             <li><strong>Un solo dispositivo.</strong> La aplicación es local y monousuario: no hay sincronización entre equipos ni control de acceso por roles. Si un equipo de varias personas necesita trabajar a la vez, haría falta una evolución a la nube, que hoy no forma parte del programa.</li>
             <li><strong>La auditoría es local.</strong> El registro de auditoría conserva el historial con motivo y responsable declarado, pero no es un sistema inalterable ni una autenticación segura de identidad.</li>
             <li><strong>Notificaciones externas.</strong> En una retirada, el aviso a clientes y autoridades se realiza fuera del sistema; el programa aporta el alcance completo y el registro de lo actuado.</li>
+            <li><strong>Gestión comercial interna.</strong> El módulo de ventas (clientes, pedidos, albaranes y facturas) es un apoyo de gestión interna: no es un programa de facturación certificado, no genera ficheros para la AEAT ni sustituye la contabilidad oficial. La numeración y los cálculos de IVA son los registrados por el usuario.</li>
           </ul>
         </section>
 
@@ -329,6 +335,7 @@ export default function Dossier() {
             <li>Definir las recetas maestras y sus escandallos (método de precio y costes de elaboración).</li>
             <li>Completar los datos manuales de las fichas técnicas con el responsable técnico.</li>
             <li>Planificar los menús de colectividades si procede, con sus objetivos nutricionales y su fuente.</li>
+            <li>Registrar los clientes de venta en «Ventas» antes de crear el primer pedido.</li>
             <li>Generar una copia de seguridad inicial y guardarla en un lugar seguro.</li>
             <li>Ejecutar la batería de «Pruebas y validaciones» para comprobar el funcionamiento con datos ficticios.</li>
             <li>Revisar el manual de usuario (sección «Ayuda») ante cualquier duda de uso.</li>
@@ -361,6 +368,14 @@ export default function Dossier() {
             <div>
               <dt className="font-semibold">¿Qué ocurre si borro los datos del navegador?</dt>
               <dd className="text-muted-foreground">La información local se pierde. Por eso deben hacerse copias de seguridad periódicas y conservarlas fuera del navegador.</dd>
+            </div>
+            <div>
+              <dt className="font-semibold">¿El módulo de ventas sustituye a un programa de facturación?</dt>
+              <dd className="text-muted-foreground">No. Es un apoyo de gestión interna (clientes, pedidos, albaranes y facturas con sus cálculos de IVA) pensado para cerrar el ciclo del producto terminado y su trazabilidad. No está certificado ni genera ficheros para la AEAT; la facturación oficial y la contabilidad deben llevarse con el programa correspondiente.</dd>
+            </div>
+            <div>
+              <dt className="font-semibold">¿Qué pasa con el stock si cancelo un albarán?</dt>
+              <dd className="text-muted-foreground">El stock descontado al emitir el albarán se devuelve automáticamente al producto terminado, con un movimiento compensatorio registrado, y el pedido recupera la cantidad pendiente. Un albarán ya entregado no puede cancelarse.</dd>
             </div>
           </dl>
         </section>
