@@ -28,6 +28,9 @@ const ICONO_NODO: Record<NodoTrazabilidad['tipo'], typeof Package> = {
   elaboracion: ChefHat,
   productoTerminado: Package,
   destino: Users,
+  pedidoVenta: FileText,
+  albaranVenta: Truck,
+  facturaVenta: FileText,
 };
 
 const COLOR_NODO: Record<NodoTrazabilidad['tipo'], string> = {
@@ -40,6 +43,9 @@ const COLOR_NODO: Record<NodoTrazabilidad['tipo'], string> = {
   elaboracion: 'bg-orange-100 text-orange-900',
   productoTerminado: 'bg-pink-100 text-pink-900',
   destino: 'bg-emerald-100 text-emerald-900',
+  pedidoVenta: 'bg-blue-100 text-blue-900',
+  albaranVenta: 'bg-indigo-100 text-indigo-900',
+  facturaVenta: 'bg-emerald-100 text-emerald-900',
 };
 
 export default function Trazabilidad() {
@@ -187,7 +193,7 @@ export default function Trazabilidad() {
             <Button onClick={() => void buscar()} className="rounded-xl"><Search className="mr-2 h-4 w-4" /> Buscar</Button>
             <Button variant="outline" onClick={() => { setBusqueda(''); void cargar(''); }} className="rounded-xl">Ver todos</Button>
           </div>
-          <p className="text-xs text-muted-foreground">La búsqueda recorre toda la cadena: número de lote (interno y de fabricante), producto, proveedor, documento, fechas de entrada y vencimiento, establecimiento, cliente/destino y producto terminado.</p>
+          <p className="text-xs text-muted-foreground">La búsqueda recorre toda la cadena: número de lote (interno y de fabricante), producto, proveedor, documento, fechas de entrada y vencimiento, establecimiento, cliente/destino, producto terminado y documentos de venta (pedido, albarán y factura).</p>
           {cargando ? <p className="text-sm text-muted-foreground">Cargando trazabilidad…</p> : (
             <div className="overflow-x-auto rounded-xl border">
               <Table>

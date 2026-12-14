@@ -4,10 +4,12 @@ import { ambitoInventario } from './empresaHelper';
 import { etiquetaMovimiento, fechaMovimiento } from './movimientoService';
 import { stockService } from '@/services/stockService';
 import { registrarAccion } from './auditoriaService';
+import { ventaService } from './ventaService';
+import type { AlbaranVenta, FacturaVenta, PedidoVenta } from './ventaService';
 
 /** Nodo de la cadena de trazabilidad (un eslabón del grafo). */
 export interface NodoTrazabilidad {
-  tipo: 'proveedor' | 'documento' | 'recepcion' | 'materiaPrima' | 'lote' | 'movimiento' | 'elaboracion' | 'productoTerminado' | 'destino';
+  tipo: 'proveedor' | 'documento' | 'recepcion' | 'materiaPrima' | 'lote' | 'movimiento' | 'elaboracion' | 'productoTerminado' | 'destino' | 'pedidoVenta' | 'albaranVenta' | 'facturaVenta';
   id: string;
   titulo: string;
   detalle: string;
@@ -30,6 +32,27 @@ export interface CadenaLote {
   destinos: { texto: string; cantidad: number; unidad: string; fecha?: string }[];
   nodos: NodoTrazabilidad[];
   huerfanos: string[];
+  /** Documentos comerciales de venta que cierran la cascada hacia el cliente. */
+  pedidosVenta: PedidoVenta[];
+  albaranesVenta: AlbaranVenta[];
+  facturasVenta: FacturaVenta[];
+}
+
+/** Resultado de la cascada completa desde un documento de venta. */
+export interface CascadaVenta {
+  tipo: 'factura' | 'albaran' | 'pedido';
+  documento: FacturaVenta | AlbaranVenta | PedidoVenta;
+  numero: string;
+  clienteNombre: string;
+  fecha: string;
+  /** Productos terminados alcanzados (con su elaboración, si la tienen). */
+  productos: { productoTerminadoId?: string; elaboracionId?: string; nombreProducto: string; loteProducto?: string; cantidad: number; unidad: string }[];
+  elaboraciones: Elaboracion[];
+  /** Lotes de materia prima consumidos por esas elaboraciones. */
+  lotesMateriaPrima: { lote: Lote; materiaPrima?: MateriaPrima; proveedor?: Proveedor; cantidadConsumida: number; unidad: string }[];
+  /** Eslabones rotos detectados en la cascada. */
+  huerfanos: string[];
+  nodos: NodoTrazabilidad[];
 }
 
 export interface ResultadoBusqueda {
@@ -92,7 +115,7 @@ export class TrazabilidadService {
   private async cargarTodo() {
     const { empresaId, incluye } = await this.ambito();
     const db = await getDB();
-    const [lotes, movimientos, documentos, entradas, proveedores, materias, establecimientos, productos, elaboraciones] = await Promise.all([
+    const [lotes, movimientos, documentos, entradas, proveedores, materias, establecimientos, productos, elaboraciones, pedidosVenta, albaranesVenta, facturasVenta] = await Promise.all([
       db.getAllFromIndex('lotes', 'by-empresa', empresaId),
       db.getAllFromIndex('movimientos', 'by-empresa', empresaId),
       db.getAllFromIndex('documentos', 'by-empresa', empresaId),
@@ -102,6 +125,9 @@ export class TrazabilidadService {
       db.getAllFromIndex('establecimientos', 'by-empresa', empresaId),
       db.getAllFromIndex('productosTerminados', 'by-empresa', empresaId),
       db.getAllFromIndex('elaboraciones', 'by-empresa', empresaId),
+      ventaService.listarPedidos().catch(() => [] as PedidoVenta[]),
+      ventaService.listarAlbaranes().catch(() => [] as AlbaranVenta[]),
+      ventaService.listarFacturas().catch(() => [] as FacturaVenta[]),
     ]);
     const visibles = <T extends { deletedAt?: string }>(arr: T[]) => arr.filter(x => !x.deletedAt);
     return {
@@ -114,6 +140,9 @@ export class TrazabilidadService {
       establecimientos: visibles(establecimientos),
       productos: visibles(productos).filter(incluye),
       elaboraciones: visibles(elaboraciones).filter(incluye),
+      pedidosVenta: visibles(pedidosVenta),
+      albaranesVenta: visibles(albaranesVenta),
+      facturasVenta: visibles(facturasVenta),
     };
   }
 
@@ -142,6 +171,19 @@ export class TrazabilidadService {
       .filter(m => m.destino)
       .map(m => ({ texto: m.destino as string, cantidad: Math.abs(m.cantidad), unidad: m.unidad, fecha: fechaMovimiento(m) }));
 
+    // Documentos comerciales de venta que entregan/facturan estos productos:
+    // cierran la cascada lote → elaboración → producto → albarán → factura → cliente.
+    const idsProductos = new Set(productosTerminados.map(p => p.id));
+    const idsElaboraciones = new Set(elaboraciones.map(e => e.id));
+    const tocaProducto = (productoTerminadoId?: string, elaboracionId?: string) =>
+      (!!productoTerminadoId && idsProductos.has(productoTerminadoId)) ||
+      (!!elaboracionId && idsElaboraciones.has(elaboracionId));
+    const pedidosVenta = datos.pedidosVenta.filter(p => p.lineas.some(l => tocaProducto(l.productoTerminadoId, l.elaboracionId)));
+    const albaranesVenta = datos.albaranesVenta.filter(a => a.lineas.some(l => tocaProducto(l.productoTerminadoId, l.elaboracionId)));
+    const facturasVenta = datos.facturasVenta.filter(f =>
+      f.lineas.some(l => tocaProducto(l.productoTerminadoId, l.elaboracionId)) ||
+      (!!f.albaranId && albaranesVenta.some(a => a.id === f.albaranId)));
+
     const huerfanos: string[] = [];
     if (!proveedor && lote.proveedorId) huerfanos.push('El proveedor vinculado ya no existe.');
     if (!documento && lote.documentoEntradaId) huerfanos.push('El documento de entrada vinculado ya no existe.');
@@ -169,8 +211,17 @@ export class TrazabilidadService {
     for (const d of destinos) {
       nodos.push({ tipo: 'destino', id: `destino-${d.texto}-${d.fecha ?? ''}`, titulo: d.texto, detalle: 'Destino final', fecha: d.fecha, cantidad: d.cantidad, unidad: d.unidad });
     }
+    for (const p of pedidosVenta) {
+      nodos.push({ tipo: 'pedidoVenta', id: p.id, titulo: `Pedido de venta ${p.numero}`, detalle: `Cliente: ${p.clienteNombre}`, fecha: p.fechaPedido, estado: p.estado });
+    }
+    for (const a of albaranesVenta) {
+      nodos.push({ tipo: 'albaranVenta', id: a.id, titulo: `Albarán de venta ${a.numero}`, detalle: `Cliente: ${a.clienteNombre}${a.pedidoId ? ' · con pedido de origen' : ''}`, fecha: a.fecha, estado: a.estado });
+    }
+    for (const f of facturasVenta) {
+      nodos.push({ tipo: 'facturaVenta', id: f.id, titulo: `Factura de venta ${f.serie ? `${f.serie}-` : ''}${f.numero}`, detalle: `Cliente: ${f.clienteNombre}${f.albaranId ? ' · desde albarán' : ''}`, fecha: f.fecha, estado: f.estado });
+    }
 
-    return { lote, proveedor, documento, recepcion, materiaPrima, establecimiento, movimientos, elaboraciones, productosTerminados, destinos, nodos, huerfanos };
+    return { lote, proveedor, documento, recepcion, materiaPrima, establecimiento, movimientos, elaboraciones, productosTerminados, destinos, nodos, huerfanos, pedidosVenta, albaranesVenta, facturasVenta };
   }
 
   /** Buscador general por lote, producto, proveedor, factura, albarán, fecha, cliente o establecimiento. */
@@ -192,6 +243,9 @@ export class TrazabilidadService {
         ['Establecimiento', cadena.establecimiento?.nombre ?? ''],
         ['Cliente/destino', cadena.destinos.map(d => d.texto).join(' ')],
         ['Producto terminado', cadena.productosTerminados.map(p => `${p.nombre} ${p.numeroLote}`).join(' ')],
+        ['Pedido de venta', cadena.pedidosVenta.map(p => p.numero).join(' ')],
+        ['Albarán de venta', cadena.albaranesVenta.map(a => a.numero).join(' ')],
+        ['Factura de venta', cadena.facturasVenta.map(f => `${f.serie ? `${f.serie}-` : ''}${f.numero}`).join(' ')],
       ];
       const coincidencias = q ? campos.filter(([, v]) => normalizar(v).includes(q)).map(([k]) => k) : [];
       if (!q || coincidencias.length) {
@@ -209,6 +263,115 @@ export class TrazabilidadService {
       }
     }
     return resultados.sort((a, b) => b.fechaEntrada.localeCompare(a.fechaEntrada));
+  }
+
+  /**
+   * Cascada completa desde un documento comercial de venta:
+   * factura/albarán/pedido → líneas → producto terminado → elaboración →
+   * lotes de materia prima consumidos → proveedor de cada lote.
+   * Resuelve `elaboracionId` desde el propio producto cuando la línea no lo trae
+   * (documentos antiguos) y hereda desde el albarán cuando la factura no lo trae.
+   */
+  async cascadaDesdeVenta(tipo: 'factura' | 'albaran' | 'pedido', id: string): Promise<CascadaVenta> {
+    const datos = await this.cargarTodo();
+    const factura = tipo === 'factura' ? datos.facturasVenta.find(f => f.id === id) : undefined;
+    const albaran = tipo === 'albaran' ? datos.albaranesVenta.find(a => a.id === id) : undefined;
+    const pedido = tipo === 'pedido' ? datos.pedidosVenta.find(p => p.id === id) : undefined;
+    const documento = factura ?? albaran ?? pedido;
+    if (!documento) throw new Error('No se encontró el documento de venta en el ámbito actual.');
+
+    const huerfanos: string[] = [];
+    const nodos: NodoTrazabilidad[] = [];
+    const productos: CascadaVenta['productos'] = [];
+
+    const resolverLinea = (linea: { productoTerminadoId?: string; elaboracionId?: string; loteProducto?: string; nombreProducto: string; cantidad: number; unidad: string }) => {
+      const producto = linea.productoTerminadoId ? datos.productos.find(p => p.id === linea.productoTerminadoId) : undefined;
+      const elaboracionId = linea.elaboracionId ?? producto?.elaboracionId;
+      if (linea.productoTerminadoId && !producto) huerfanos.push(`El producto terminado de «${linea.nombreProducto}» ya no existe.`);
+      if (producto && !elaboracionId) huerfanos.push(`El producto «${linea.nombreProducto}» (lote ${producto.numeroLote}) no tiene elaboración vinculada.`);
+      if (elaboracionId && !datos.elaboraciones.some(e => e.id === elaboracionId)) huerfanos.push(`La elaboración vinculada a «${linea.nombreProducto}» ya no existe.`);
+      productos.push({
+        productoTerminadoId: linea.productoTerminadoId,
+        elaboracionId,
+        nombreProducto: linea.nombreProducto,
+        loteProducto: linea.loteProducto ?? producto?.numeroLote,
+        cantidad: linea.cantidad,
+        unidad: linea.unidad,
+      });
+    };
+
+    if (factura) {
+      nodos.push({ tipo: 'facturaVenta', id: factura.id, titulo: `Factura de venta ${factura.serie ? `${factura.serie}-` : ''}${factura.numero}`, detalle: `Cliente: ${factura.clienteNombre}`, fecha: factura.fecha, estado: factura.estado });
+      if (factura.albaranId) {
+        const alb = datos.albaranesVenta.find(a => a.id === factura.albaranId);
+        if (alb) nodos.push({ tipo: 'albaranVenta', id: alb.id, titulo: `Albarán de venta ${alb.numero}`, detalle: `Cliente: ${alb.clienteNombre}`, fecha: alb.fecha, estado: alb.estado });
+        else huerfanos.push('El albarán de origen de la factura ya no existe.');
+      }
+      for (const l of factura.lineas) {
+        // Herencia en cascada desde el albarán si la línea de factura no trae el enlace
+        const lineaAlb = factura.albaranId
+          ? datos.albaranesVenta.find(a => a.id === factura.albaranId)?.lineas.find(la =>
+              (l.albaranLineaId && la.id === l.albaranLineaId) ||
+              (l.productoTerminadoId && la.productoTerminadoId === l.productoTerminadoId))
+          : undefined;
+        resolverLinea({
+          productoTerminadoId: l.productoTerminadoId ?? lineaAlb?.productoTerminadoId,
+          elaboracionId: l.elaboracionId ?? lineaAlb?.elaboracionId,
+          loteProducto: l.loteProducto ?? lineaAlb?.loteProducto,
+          nombreProducto: l.nombreProducto, cantidad: l.cantidad, unidad: l.unidad,
+        });
+      }
+    } else if (albaran) {
+      nodos.push({ tipo: 'albaranVenta', id: albaran.id, titulo: `Albarán de venta ${albaran.numero}`, detalle: `Cliente: ${albaran.clienteNombre}`, fecha: albaran.fecha, estado: albaran.estado });
+      if (albaran.pedidoId) {
+        const ped = datos.pedidosVenta.find(p => p.id === albaran.pedidoId);
+        if (ped) nodos.push({ tipo: 'pedidoVenta', id: ped.id, titulo: `Pedido de venta ${ped.numero}`, detalle: `Cliente: ${ped.clienteNombre}`, fecha: ped.fechaPedido, estado: ped.estado });
+        else huerfanos.push('El pedido de origen del albarán ya no existe.');
+      }
+      for (const l of albaran.lineas) resolverLinea(l);
+    } else if (pedido) {
+      nodos.push({ tipo: 'pedidoVenta', id: pedido.id, titulo: `Pedido de venta ${pedido.numero}`, detalle: `Cliente: ${pedido.clienteNombre}`, fecha: pedido.fechaPedido, estado: pedido.estado });
+      for (const l of pedido.lineas) resolverLinea(l);
+    }
+
+    const idsElaboraciones = [...new Set(productos.map(p => p.elaboracionId).filter((x): x is string => !!x))];
+    const elaboraciones = datos.elaboraciones.filter(e => idsElaboraciones.includes(e.id));
+    for (const el of elaboraciones) {
+      nodos.push({ tipo: 'elaboracion', id: el.id, titulo: `Elaboración · Lote producto ${el.numeroLoteProducto}`, detalle: `Responsable: ${el.responsable}`, fecha: el.fecha, cantidad: el.cantidadProducida, unidad: el.unidadProducto });
+    }
+    for (const p of productos) {
+      if (p.productoTerminadoId) {
+        const prod = datos.productos.find(x => x.id === p.productoTerminadoId);
+        if (prod) nodos.push({ tipo: 'productoTerminado', id: prod.id, titulo: `${prod.nombre} · Lote ${prod.numeroLote}`, detalle: prod.cliente ? `Cliente: ${prod.cliente}` : 'Producto terminado', fecha: prod.fechaElaboracion, cantidad: p.cantidad, unidad: p.unidad, estado: prod.estado });
+      }
+    }
+
+    const lotesMateriaPrima: CascadaVenta['lotesMateriaPrima'] = [];
+    for (const el of elaboraciones) {
+      for (const ing of el.ingredientes) {
+        const lote = datos.lotes.find(l => l.id === ing.loteId);
+        if (!lote) { huerfanos.push(`Falta el lote de materia prima consumido en la elaboración ${el.numeroLoteProducto}.`); continue; }
+        const materiaPrima = datos.materias.find(m => m.id === lote.materiaPrimaId);
+        const proveedor = lote.proveedorId ? datos.proveedores.find(p => p.id === lote.proveedorId) : undefined;
+        lotesMateriaPrima.push({ lote, materiaPrima, proveedor, cantidadConsumida: ing.cantidad, unidad: ing.unidad });
+        nodos.push({ tipo: 'lote', id: lote.id, titulo: `Lote ${lote.numeroLote} · ${materiaPrima?.nombre ?? 'Materia prima'}`, detalle: proveedor ? `Proveedor: ${proveedor.nombre}` : 'Sin proveedor', fecha: lote.fechaEntrada, cantidad: ing.cantidad, unidad: ing.unidad, estado: lote.estadoSanitario ?? lote.estado });
+      }
+    }
+
+    const numero = factura ? `${factura.serie ? `${factura.serie}-` : ''}${factura.numero}` : documento.numero;
+    const fecha = factura ? factura.fecha : albaran ? albaran.fecha : pedido!.fechaPedido;
+    return {
+      tipo,
+      documento,
+      numero,
+      clienteNombre: documento.clienteNombre,
+      fecha,
+      productos,
+      elaboraciones,
+      lotesMateriaPrima,
+      huerfanos: [...new Set(huerfanos)],
+      nodos,
+    };
   }
 
   /** Informe específico de trazabilidad: cobertura de la cadena, huérfanos y destinos. */

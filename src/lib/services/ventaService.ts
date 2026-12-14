@@ -35,6 +35,7 @@ export type EstadoPedido = 'borrador' | 'confirmado' | 'enviado' | 'facturado' |
 export interface LineaPedido {
   id: string;
   productoTerminadoId: string;
+  elaboracionId?: string; // trazabilidad en cascada: elaboración que generó el producto
   nombreProducto: string;
   loteProducto?: string; // lote específico del producto terminado, si se conoce
   cantidad: number;
@@ -69,6 +70,7 @@ export type EstadoAlbaran = 'borrador' | 'emitido' | 'entregado' | 'cancelado';
 export interface LineaAlbaran {
   id: string;
   productoTerminadoId: string;
+  elaboracionId?: string; // trazabilidad en cascada: elaboración que generó el producto entregado
   nombreProducto: string;
   loteProducto: string;
   cantidad: number;
@@ -98,6 +100,9 @@ export type EstadoFactura = 'borrador' | 'emitida' | 'pagada' | 'vencida' | 'can
 export interface LineaFactura {
   id: string;
   productoTerminadoId?: string;
+  elaboracionId?: string; // trazabilidad en cascada: elaboración que generó el producto facturado
+  loteProducto?: string; // lote del producto terminado (heredado del albarán o del producto)
+  albaranLineaId?: string; // línea del albarán de origen, si la factura procede de un albarán
   nombreProducto: string;
   cantidad: number;
   unidad: string;
@@ -290,7 +295,7 @@ export class VentaService {
     clienteId: string;
     fechaPedido: string;
     fechaEntregaPrevista?: string;
-    lineas: { productoTerminadoId: string; nombreProducto: string; loteProducto?: string; cantidad: number; unidad: string; precioUnitario: number; iva: number; descuento: number }[];
+    lineas: { productoTerminadoId: string; elaboracionId?: string; nombreProducto: string; loteProducto?: string; cantidad: number; unidad: string; precioUnitario: number; iva: number; descuento: number }[];
     notas?: string;
     responsable: string;
   }): Promise<PedidoVenta> {
@@ -317,6 +322,7 @@ export class VentaService {
       lineas: datos.lineas.map(l => ({
         id: crypto.randomUUID(),
         productoTerminadoId: l.productoTerminadoId,
+        elaboracionId: l.elaboracionId || undefined,
         nombreProducto: l.nombreProducto,
         loteProducto: l.loteProducto || undefined,
         cantidad: l.cantidad,
@@ -421,7 +427,7 @@ export class VentaService {
     pedidoId?: string;
     clienteId: string;
     fecha: string;
-    lineas: { productoTerminadoId: string; nombreProducto: string; loteProducto: string; cantidad: number; unidad: string }[];
+    lineas: { productoTerminadoId: string; elaboracionId?: string; nombreProducto: string; loteProducto: string; cantidad: number; unidad: string }[];
     notas?: string;
     responsable: string;
   }): Promise<AlbaranVenta> {
@@ -464,6 +470,7 @@ export class VentaService {
       lineas: datos.lineas.map(l => ({
         id: crypto.randomUUID(),
         productoTerminadoId: l.productoTerminadoId,
+        elaboracionId: l.elaboracionId || undefined,
         nombreProducto: l.nombreProducto,
         loteProducto: l.loteProducto,
         cantidad: l.cantidad,
@@ -607,7 +614,7 @@ export class VentaService {
     fecha: string;
     fechaVencimiento?: string;
     serie?: string;
-    lineas: { productoTerminadoId?: string; nombreProducto: string; cantidad: number; unidad: string; precioUnitario: number; iva: number; descuento: number }[];
+    lineas: { productoTerminadoId?: string; elaboracionId?: string; loteProducto?: string; albaranLineaId?: string; nombreProducto: string; cantidad: number; unidad: string; precioUnitario: number; iva: number; descuento: number }[];
     notas?: string;
     responsable: string;
   }): Promise<FacturaVenta> {
@@ -633,9 +640,17 @@ export class VentaService {
     const lineas: LineaFactura[] = datos.lineas.map(l => {
       const importe = redondear(l.cantidad * l.precioUnitario * (1 - l.descuento / 100));
       const importeIva = redondear(importe * l.iva / 100);
+      // Trazabilidad en cascada: si la línea no trae elaboración/lote, se heredan
+      // de la línea del albarán de origen con el mismo producto terminado.
+      const lineaAlbaran = albaranOrigen?.lineas.find(la =>
+        (l.albaranLineaId && la.id === l.albaranLineaId) ||
+        (l.productoTerminadoId && la.productoTerminadoId === l.productoTerminadoId));
       return {
         id: crypto.randomUUID(),
-        productoTerminadoId: l.productoTerminadoId || undefined,
+        productoTerminadoId: l.productoTerminadoId || lineaAlbaran?.productoTerminadoId || undefined,
+        elaboracionId: l.elaboracionId || lineaAlbaran?.elaboracionId || undefined,
+        loteProducto: l.loteProducto || lineaAlbaran?.loteProducto || undefined,
+        albaranLineaId: lineaAlbaran?.id || l.albaranLineaId || undefined,
         nombreProducto: l.nombreProducto,
         cantidad: l.cantidad,
         unidad: l.unidad,

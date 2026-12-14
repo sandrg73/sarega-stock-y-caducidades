@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   Calendar, ClipboardList, CreditCard, FileText, Plus, Search, Trash2, User, Users,
-  CheckCircle2, X, AlertTriangle, Truck, Send, RefreshCw, EuroSign, BarChart3,
+  CheckCircle2, X, AlertTriangle, Truck, Send, RefreshCw, EuroSign, BarChart3, Link2, ChefHat, Package,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -22,6 +22,8 @@ import { ConfirmacionDialog, type SolicitudConfirmacion } from '@/components/Con
 import { AyudaContextual } from '@/components/AyudaContextual';
 import { ventaService, formatoMoneda, formatoNumero } from '@/lib/services/ventaService';
 import type { Cliente, PedidoVenta, AlbaranVenta, FacturaVenta } from '@/lib/services/ventaService';
+import { trazabilidadService } from '@/lib/services/trazabilidadService';
+import type { CascadaVenta } from '@/lib/services/trazabilidadService';
 import type { ProductoTerminado } from '@/db/schema';
 import { ambitoInventario } from '@/lib/services/empresaHelper';
 
@@ -81,6 +83,19 @@ export default function Ventas() {
   // Acciones de confirmación
   const [confirmacion, setConfirmacion] = useState<SolicitudConfirmacion | null>(null);
   const [accionConfirmacion, setAccionConfirmacion] = useState<((texto: string) => Promise<void>) | null>(null);
+
+  // Trazabilidad en cascada desde el documento de venta
+  const [cascada, setCascada] = useState<CascadaVenta | null>(null);
+  const [cascadaCargando, setCascadaCargando] = useState(false);
+
+  const verTrazabilidad = useCallback(async (tipo: 'factura' | 'albaran' | 'pedido', id: string) => {
+    setCascadaCargando(true);
+    try {
+      setCascada(await trazabilidadService.cascadaDesdeVenta(tipo, id));
+    } catch (err) {
+      toast({ title: 'No se pudo cargar la trazabilidad', description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
+    } finally { setCascadaCargando(false); }
+  }, [toast]);
 
   const cargar = useCallback(async () => {
     setCargando(true); setError('');
@@ -183,7 +198,7 @@ export default function Ventas() {
 
   async function crearPedido(datos: {
     establecimientoId: string; clienteId: string; fechaPedido: string; fechaEntregaPrevista?: string;
-    lineas: { productoTerminadoId: string; nombreProducto: string; loteProducto?: string; cantidad: number; unidad: string; precioUnitario: number; iva: number; descuento: number }[];
+    lineas: { productoTerminadoId: string; elaboracionId?: string; nombreProducto: string; loteProducto?: string; cantidad: number; unidad: string; precioUnitario: number; iva: number; descuento: number }[];
     notas?: string; responsable: string;
   }) {
     try {
@@ -222,7 +237,7 @@ export default function Ventas() {
 
   async function crearAlbaran(datos: {
     establecimientoId: string; pedidoId?: string; clienteId: string; fecha: string;
-    lineas: { productoTerminadoId: string; nombreProducto: string; loteProducto: string; cantidad: number; unidad: string }[];
+    lineas: { productoTerminadoId: string; elaboracionId?: string; nombreProducto: string; loteProducto: string; cantidad: number; unidad: string }[];
     notas?: string; responsable: string;
   }) {
     try {
@@ -263,7 +278,7 @@ export default function Ventas() {
   async function crearFactura(datos: {
     establecimientoId: string; albaranId?: string; pedidoId?: string; clienteId: string;
     fecha: string; fechaVencimiento?: string; serie?: string;
-    lineas: { productoTerminadoId?: string; nombreProducto: string; cantidad: number; unidad: string; precioUnitario: number; iva: number; descuento: number }[];
+    lineas: { productoTerminadoId?: string; elaboracionId?: string; loteProducto?: string; albaranLineaId?: string; nombreProducto: string; cantidad: number; unidad: string; precioUnitario: number; iva: number; descuento: number }[];
     notas?: string; responsable: string;
   }) {
     try {
@@ -677,6 +692,9 @@ export default function Ventas() {
                       </TableCell>
                       <TableCell className="text-right tabular-nums">{a.lineas.length}</TableCell>
                       <TableCell className="text-right">
+                        <Button size="sm" variant="outline" className="rounded-lg" onClick={() => void verTrazabilidad('albaran', a.id)}>
+                          <Link2 className="mr-1 size-3.5" />Trazabilidad
+                        </Button>
                         {a.estado === 'emitido' && (
                           <Button size="sm" className="rounded-lg" onClick={() => void entregarAlbaran(a.id)}>
                             <CheckCircle2 className="mr-1 size-3.5" />Entregar
@@ -746,6 +764,9 @@ export default function Ventas() {
                       </TableCell>
                       <TableCell className="text-right tabular-nums">{formatoMoneda.format(f.total)}</TableCell>
                       <TableCell className="text-right">
+                        <Button size="sm" variant="outline" className="rounded-lg" onClick={() => void verTrazabilidad('factura', f.id)}>
+                          <Link2 className="mr-1 size-3.5" />Trazabilidad
+                        </Button>
                         {f.estado === 'emitida' && (
                           <>
                             <Button size="sm" className="rounded-lg" onClick={() => void pagarFactura(f.id)}>
@@ -885,7 +906,8 @@ export default function Ventas() {
               const precio = Number(formData.getAll('lineaPrecio')[i]);
               const iva = Number(formData.getAll('lineaIva')[i]);
               const descuento = Number(formData.getAll('lineaDescuento')[i]);
-              return { productoTerminadoId: productoId as string, nombreProducto: nombre, loteProducto: lote || undefined, cantidad, unidad, precioUnitario: precio, iva, descuento };
+              const prod = productosTerminados.find(p => p.id === productoId);
+              return { productoTerminadoId: productoId as string, elaboracionId: prod?.elaboracionId, nombreProducto: nombre || prod?.nombre || '', loteProducto: lote || prod?.numeroLote || undefined, cantidad, unidad: unidad || prod?.unidad || '', precioUnitario: precio, iva, descuento };
             }).filter(l => l.productoTerminadoId && l.cantidad > 0);
             await crearPedido({
               establecimientoId,
@@ -961,7 +983,8 @@ export default function Ventas() {
               const lote = formData.getAll('albLote')[i] as string;
               const cantidad = Number(formData.getAll('albCantidad')[i]);
               const unidad = formData.getAll('albUnidad')[i] as string;
-              return { productoTerminadoId: productoId as string, nombreProducto: nombre, loteProducto: lote, cantidad, unidad };
+              const prod = productosTerminados.find(p => p.id === productoId);
+              return { productoTerminadoId: productoId as string, elaboracionId: prod?.elaboracionId, nombreProducto: nombre || prod?.nombre || '', loteProducto: lote || prod?.numeroLote || '', cantidad, unidad: unidad || prod?.unidad || '' };
             }).filter(l => l.productoTerminadoId && l.cantidad > 0);
             await crearAlbaran({
               establecimientoId,
@@ -1033,7 +1056,8 @@ export default function Ventas() {
               const precio = Number(formData.getAll('facPrecio')[i]);
               const iva = Number(formData.getAll('facIva')[i]);
               const descuento = Number(formData.getAll('facDescuento')[i]);
-              return { productoTerminadoId: productoId || undefined, nombreProducto: nombre, cantidad, unidad, precioUnitario: precio, iva, descuento };
+              const prod = productosTerminados.find(p => p.id === productoId);
+              return { productoTerminadoId: (productoId as string) || undefined, elaboracionId: prod?.elaboracionId, loteProducto: prod?.numeroLote, nombreProducto: nombre || prod?.nombre || '', cantidad, unidad: unidad || prod?.unidad || '', precioUnitario: precio, iva, descuento };
             }).filter(l => l.nombreProducto && l.cantidad > 0);
             await crearFactura({
               establecimientoId,
@@ -1095,6 +1119,107 @@ export default function Ventas() {
               <Button type="submit" className="rounded-xl">Crear factura</Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ========================================================================
+         MODAL: TRAZABILIDAD EN CASCADA DEL DOCUMENTO DE VENTA
+         ======================================================================== */}
+      <Dialog open={!!cascada || cascadaCargando} onOpenChange={abierto => { if (!abierto) setCascada(null); }}>
+        <DialogContent className="max-h-[90dvh] w-[calc(100%-1rem)] max-w-2xl overflow-y-auto rounded-2xl p-4 sm:p-6">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Link2 className="size-5 text-primary" />
+              Trazabilidad en cascada{cascada ? ` · ${cascada.tipo === 'factura' ? 'Factura' : cascada.tipo === 'albaran' ? 'Albarán' : 'Pedido'} ${cascada.numero}` : ''}
+            </DialogTitle>
+            <DialogDescription>
+              {cascada
+                ? `Cliente: ${cascada.clienteNombre} · ${fechaES(cascada.fecha)}. Cadena: documento de venta → producto terminado → elaboración → lotes de materia prima → proveedor.`
+                : 'Cargando la cadena de trazabilidad…'}
+            </DialogDescription>
+          </DialogHeader>
+
+          {cascadaCargando && !cascada && (
+            <div className="flex items-center justify-center py-10">
+              <div className="rounded-full border-4 border-primary border-t-transparent animate-spin h-8 w-8" />
+            </div>
+          )}
+
+          {cascada && (
+            <div className="space-y-4">
+              {cascada.huerfanos.length > 0 && (
+                <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <div>
+                    <p className="font-medium">Eslabones rotos en la cascada</p>
+                    <ul className="list-disc pl-5">{cascada.huerfanos.map((h, i) => <li key={i}>{h}</li>)}</ul>
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <p className="text-sm font-semibold">Productos entregados/facturados ({cascada.productos.length})</p>
+                {cascada.productos.map((p, i) => (
+                  <div key={i} className="flex items-start gap-3 rounded-xl border bg-background px-3 py-2">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-pink-100 text-pink-900"><Package className="h-4 w-4" /></span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium">{p.nombreProducto}{p.loteProducto ? ` · Lote ${p.loteProducto}` : ''}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {numero.format(p.cantidad)} {p.unidad}
+                        {p.elaboracionId ? ' · Con elaboración vinculada' : ' · Sin elaboración vinculada'}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+                {!cascada.productos.length && <p className="text-sm text-muted-foreground">El documento no tiene líneas.</p>}
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-sm font-semibold">Elaboraciones ({cascada.elaboraciones.length})</p>
+                {cascada.elaboraciones.map(el => (
+                  <div key={el.id} className="flex items-start gap-3 rounded-xl border bg-background px-3 py-2">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-orange-100 text-orange-900"><ChefHat className="h-4 w-4" /></span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium">Elaboración · Lote producto {el.numeroLoteProducto}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {fechaHoraES(el.fecha)} · Responsable: {el.responsable} · {numero.format(el.cantidadProducida)} {el.unidadProducto}
+                        {el.ordenCodigo ? ` · Orden ${el.ordenCodigo}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+                {!cascada.elaboraciones.length && <p className="text-sm text-muted-foreground">Ninguna elaboración alcanzada desde este documento.</p>}
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-sm font-semibold">Lotes de materia prima consumidos ({cascada.lotesMateriaPrima.length})</p>
+                {cascada.lotesMateriaPrima.map((lm, i) => (
+                  <div key={i} className="flex items-start gap-3 rounded-xl border bg-background px-3 py-2">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-violet-100 text-violet-900"><Package className="h-4 w-4" /></span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium">{lm.materiaPrima?.nombre ?? 'Materia prima'} · Lote {lm.lote.numeroLote}</p>
+                      <p className="text-xs text-muted-foreground">
+                        Consumido: {numero.format(lm.cantidadConsumida)} {lm.unidad}
+                        {lm.proveedor ? ` · Proveedor: ${lm.proveedor.nombre}` : ' · Sin proveedor'}
+                        {` · Vence ${fechaES(lm.lote.fechaCaducidad)}`}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+                {!cascada.lotesMateriaPrima.length && <p className="text-sm text-muted-foreground">Sin lotes de materia prima alcanzados.</p>}
+              </div>
+
+              <p className="text-xs text-muted-foreground">
+                La cadena completa también está disponible en{' '}
+                <Link className="font-semibold text-primary hover:underline" to="/trazabilidad">Trazabilidad sanitaria</Link>,
+                buscando por el número de albarán o factura.
+              </p>
+            </div>
+          )}
+
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" className="rounded-xl" onClick={() => setCascada(null)}>Cerrar</Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
