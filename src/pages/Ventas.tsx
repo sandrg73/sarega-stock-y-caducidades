@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   Calendar, ClipboardList, CreditCard, FileText, Plus, Search, Trash2, User, Users,
-  CheckCircle2, X, AlertTriangle, Truck, Send, RefreshCw, EuroSign, BarChart3, Link2, ChefHat, Package,
+  CheckCircle2, X, AlertTriangle, Truck, Send, RefreshCw, Banknote, BarChart3, Link2, ChefHat, Package,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -404,7 +404,7 @@ export default function Ventas() {
         <Card className="rounded-2xl p-4 bg-primary text-primary-foreground">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Facturación</CardTitle>
-            <EuroSign className="h-4 w-4 text-primary-foreground" aria-hidden="true" />
+            <Banknote className="h-4 w-4 text-primary-foreground" aria-hidden="true" />
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{formatoMoneda.format(resumen.facturacionTotal)}</div>
