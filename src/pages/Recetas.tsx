@@ -1165,9 +1165,10 @@ function FormularioElaboracionDesdeReceta({ receta, recetasPorId, materiasPorId,
     const pad = (n: number) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   });
-  const [modo, setModo] = useState<'peso' | 'raciones' | 'formula'>('formula');
+  const [modo, setModo] = useState<'peso' | 'raciones' | 'unidades' | 'formula'>('formula');
   const [pesoObjetivo, setPesoObjetivo] = useState(receta.pesoFinal !== undefined ? String(receta.pesoFinal) : '');
   const [racionesObjetivo, setRacionesObjetivo] = useState(receta.raciones !== undefined ? String(receta.raciones) : '');
+  const [unidadesObjetivo, setUnidadesObjetivo] = useState('');
   const [error, setError] = useState('');
   const [guardando, setGuardando] = useState(false);
 
@@ -1190,11 +1191,16 @@ function FormularioElaboracionDesdeReceta({ receta, recetasPorId, materiasPorId,
         if (!pesoObjetivo.trim() || !Number.isFinite(peso) || peso <= 0) return null;
         return escalarReceta(receta, recetasPorId, materiasPorId, { pesoFinal: peso, unidadFinal: receta.unidadFinal ?? 'g' });
       }
+      if (modo === 'unidades') {
+        const unidades = Number(unidadesObjetivo.replace(',', '.'));
+        if (!unidadesObjetivo.trim() || !Number.isFinite(unidades) || unidades <= 0) return null;
+        return escalarReceta(receta, recetasPorId, materiasPorId, { pesoFinal: unidades * (receta.pesoUnidad ?? 0), unidadFinal: receta.unidadFinal ?? 'g' });
+      }
       const raciones = Number(racionesObjetivo.replace(',', '.'));
       if (!racionesObjetivo.trim() || !Number.isFinite(raciones) || raciones <= 0) return null;
       return escalarReceta(receta, recetasPorId, materiasPorId, { raciones });
     } catch { return null; }
-  }, [modo, pesoObjetivo, racionesObjetivo, receta, recetasPorId, materiasPorId]);
+  }, [modo, pesoObjetivo, racionesObjetivo, unidadesObjetivo, receta, recetasPorId, materiasPorId]);
 
   async function guardar(e: FormEvent) {
     e.preventDefault();
@@ -1204,7 +1210,10 @@ function FormularioElaboracionDesdeReceta({ receta, recetasPorId, materiasPorId,
       if (!establecimientoId) throw new Error('Selecciona el establecimiento.');
       if (!numeroLoteProducto.trim()) throw new Error('Indica el lote del producto terminado.');
       if (!responsable.trim()) throw new Error('Indica el responsable de la elaboración.');
-      if (!escalada) throw new Error('Indica un peso final o un número de raciones válido para escalar la receta.');
+      if (modo === 'unidades' && (!unidadesObjetivo.trim() || !Number.isFinite(Number(unidadesObjetivo.replace(',', '.'))) || Number(unidadesObjetivo.replace(',', '.')) <= 0)) {
+        throw new Error('Indica un número de unidades válido (mayor que cero).');
+      }
+      if (!escalada) throw new Error('Indica un peso final, un número de raciones o un número de unidades válido para escalar la receta.');
       const ingredientesStock = escalada.resolucion.ingredientes.map(i => ({
         materiaPrimaId: i.materiaPrimaId,
         cantidad: i.cantidad,
@@ -1300,12 +1309,20 @@ function FormularioElaboracionDesdeReceta({ receta, recetasPorId, materiasPorId,
             <label className="flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium">
               <input type="radio" name="modo-elaboracion" checked={modo === 'raciones'} onChange={() => setModo('raciones')} /> Nº de raciones
             </label>
+            {receta.pesoUnidad ? (
+              <label className="flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium">
+                <input type="radio" name="modo-elaboracion" checked={modo === 'unidades'} onChange={() => setModo('unidades')} /> Por unidades
+              </label>
+            ) : null}
           </div>
           {modo === 'peso' && (
             <label className="block space-y-1 text-sm font-medium">Peso final objetivo ({receta.unidadFinal ?? 'g'})<Input type="number" min="0" step="any" className="rounded-xl" value={pesoObjetivo} onChange={e => setPesoObjetivo(e.target.value)} /></label>
           )}
           {modo === 'raciones' && (
             <label className="block space-y-1 text-sm font-medium">Número de raciones{receta.pesoRacion ? ` (gramaje ${numero.format(receta.pesoRacion)} ${receta.unidadFinal ?? 'g'})` : ''}<Input type="number" min="0" step="any" className="rounded-xl" value={racionesObjetivo} onChange={e => setRacionesObjetivo(e.target.value)} /></label>
+          )}
+          {modo === 'unidades' && receta.pesoUnidad && (
+            <label className="block space-y-1 text-sm font-medium">Número de unidades (1 unidad = {receta.pesoUnidad} {receta.unidadFinal ?? 'g'})<Input type="number" min="0" step="any" className="rounded-xl" value={unidadesObjetivo} onChange={e => setUnidadesObjetivo(e.target.value)} /></label>
           )}
           {escalada ? (
             <div className="space-y-1 text-sm">
@@ -1317,7 +1334,7 @@ function FormularioElaboracionDesdeReceta({ receta, recetasPorId, materiasPorId,
               </ul>
             </div>
           ) : (
-            <p className="flex items-start gap-2 text-sm text-amber-800"><AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />Indica un peso final o un número de raciones válido. Si la receta no tiene peso final de referencia, complétalo en su ficha.</p>
+            <p className="flex items-start gap-2 text-sm text-amber-800"><AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />Indica un peso final, un número de raciones o un número de unidades válido. Si la receta no tiene peso final de referencia, complétalo en su ficha.</p>
           )}
         </div>
 
