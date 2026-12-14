@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  Calendar, ClipboardList, CreditCard, FileText, Plus, Search, Trash2, User, Users,
-  CheckCircle2, X, AlertTriangle, Truck, Send, RefreshCw, Banknote, BarChart3, Link2, ChefHat, Package,
+  ClipboardList, CreditCard, FileText, Plus, Search, Trash2, User, Users,
+  CheckCircle2, X, AlertTriangle, Truck, Banknote, BarChart3, Link2, ChefHat, Package,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -20,7 +20,7 @@ import { Separator } from '@/components/ui/separator';
 import { useToast } from '@/components/ui/use-toast';
 import { ConfirmacionDialog, type SolicitudConfirmacion } from '@/components/ConfirmacionDialog';
 import { AyudaContextual } from '@/components/AyudaContextual';
-import { ventaService, formatoMoneda, formatoNumero } from '@/lib/services/ventaService';
+import { ventaService, formatoMoneda } from '@/lib/services/ventaService';
 import type { Cliente, PedidoVenta, AlbaranVenta, FacturaVenta } from '@/lib/services/ventaService';
 import { trazabilidadService } from '@/lib/services/trazabilidadService';
 import type { CascadaVenta } from '@/lib/services/trazabilidadService';
@@ -30,6 +30,52 @@ import { ambitoInventario } from '@/lib/services/empresaHelper';
 const numero = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 2 });
 const fechaES = (iso?: string) => iso ? new Date(iso).toLocaleDateString('es-ES') : '—';
 const fechaHoraES = (iso?: string) => iso ? new Date(iso).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+
+/* ---------- Líneas de formulario (estado controlado) ---------- */
+
+interface LineaPedidoForm {
+  productoTerminadoId: string;
+  nombreProducto: string;
+  loteProducto: string;
+  cantidad: string;
+  unidad: string;
+  precioUnitario: string;
+  iva: string;
+  descuento: string;
+}
+
+interface LineaAlbaranForm {
+  productoTerminadoId: string;
+  nombreProducto: string;
+  loteProducto: string;
+  cantidad: string;
+  unidad: string;
+  pendiente?: number; // si procede de un pedido: cantidad pendiente de entregar
+}
+
+interface LineaFacturaForm {
+  productoTerminadoId: string;
+  nombreProducto: string;
+  cantidad: string;
+  unidad: string;
+  precioUnitario: string;
+  iva: string;
+  descuento: string;
+}
+
+const lineaPedidoVacia = (): LineaPedidoForm => ({
+  productoTerminadoId: '', nombreProducto: '', loteProducto: '', cantidad: '1',
+  unidad: '', precioUnitario: '0', iva: '21', descuento: '0',
+});
+
+const lineaAlbaranVacia = (): LineaAlbaranForm => ({
+  productoTerminadoId: '', nombreProducto: '', loteProducto: '', cantidad: '1', unidad: '',
+});
+
+const lineaFacturaVacia = (): LineaFacturaForm => ({
+  productoTerminadoId: '', nombreProducto: '', cantidad: '1',
+  unidad: '', precioUnitario: '0', iva: '21', descuento: '0',
+});
 
 const colorEstadoPedido: Record<string, string> = {
   borrador: 'bg-gray-100 text-gray-800',
@@ -79,6 +125,17 @@ export default function Ventas() {
   const [albaranDesdePedido, setAlbaranDesdePedido] = useState<PedidoVenta | null>(null);
   const [facturaModal, setFacturaModal] = useState(false);
   const [facturaDesdeAlbaran, setFacturaDesdeAlbaran] = useState<AlbaranVenta | null>(null);
+
+  // Líneas dinámicas de los formularios (estado controlado)
+  const [lineasPedido, setLineasPedido] = useState<LineaPedidoForm[]>([lineaPedidoVacia()]);
+  const [lineasAlbaran, setLineasAlbaran] = useState<LineaAlbaranForm[]>([lineaAlbaranVacia()]);
+  const [lineasFactura, setLineasFactura] = useState<LineaFacturaForm[]>([lineaFacturaVacia()]);
+
+  // Buscadores de las pestañas
+  const [busquedaClientes, setBusquedaClientes] = useState('');
+  const [busquedaPedidos, setBusquedaPedidos] = useState('');
+  const [busquedaAlbaranes, setBusquedaAlbaranes] = useState('');
+  const [busquedaFacturas, setBusquedaFacturas] = useState('');
 
   // Acciones de confirmación
   const [confirmacion, setConfirmacion] = useState<SolicitudConfirmacion | null>(null);
@@ -141,6 +198,36 @@ export default function Ventas() {
       facturacionTotal,
     };
   }, [clientes, pedidos, albaranes, facturas]);
+
+  // Listados filtrados por los buscadores de cada pestaña
+  const clientesFiltrados = useMemo(() => {
+    const q = busquedaClientes.trim().toLowerCase();
+    if (!q) return clientes;
+    return clientes.filter(c => [c.nombre, c.razonSocial, c.cif, c.email, c.telefono]
+      .some(v => v?.toLowerCase().includes(q)));
+  }, [clientes, busquedaClientes]);
+
+  const pedidosFiltrados = useMemo(() => {
+    const q = busquedaPedidos.trim().toLowerCase();
+    if (!q) return pedidos;
+    return pedidos.filter(p => p.numero.toLowerCase().includes(q) || p.clienteNombre.toLowerCase().includes(q));
+  }, [pedidos, busquedaPedidos]);
+
+  const albaranesFiltrados = useMemo(() => {
+    const q = busquedaAlbaranes.trim().toLowerCase();
+    if (!q) return albaranes;
+    return albaranes.filter(a => a.numero.toLowerCase().includes(q) || a.clienteNombre.toLowerCase().includes(q));
+  }, [albaranes, busquedaAlbaranes]);
+
+  const facturasFiltradas = useMemo(() => {
+    const q = busquedaFacturas.trim().toLowerCase();
+    if (!q) return facturas;
+    return facturas.filter(f => f.numero.toLowerCase().includes(q) || f.clienteNombre.toLowerCase().includes(q));
+  }, [facturas, busquedaFacturas]);
+
+  // Número legible del pedido de origen de un albarán
+  const numeroPedidoDe = useCallback((pedidoId?: string) =>
+    pedidoId ? pedidos.find(p => p.id === pedidoId)?.numero ?? '—' : '—', [pedidos]);
 
   function pedirConfirmacion(solicitud: SolicitudConfirmacion, accion: (texto: string) => Promise<void>) {
     setConfirmacion(solicitud);
@@ -205,10 +292,80 @@ export default function Ventas() {
       await ventaService.crearPedido(datos);
       toast({ title: 'Pedido creado' });
       setPedidoModal(false);
+      setPedidoEditando(null);
+      setLineasPedido([lineaPedidoVacia()]);
       await cargar();
     } catch (err) {
       toast({ title: 'No se pudo crear el pedido', description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
     }
+  }
+
+  async function actualizarPedido(id: string, datos: {
+    clienteId: string; fechaPedido: string; fechaEntregaPrevista?: string;
+    lineas: { productoTerminadoId: string; elaboracionId?: string; nombreProducto: string; loteProducto?: string; cantidad: number; unidad: string; precioUnitario: number; iva: number; descuento: number }[];
+    notas?: string;
+  }) {
+    try {
+      await ventaService.actualizarPedido(id, datos, 'Usuario');
+      toast({ title: 'Pedido actualizado' });
+      setPedidoModal(false);
+      setPedidoEditando(null);
+      setLineasPedido([lineaPedidoVacia()]);
+      await cargar();
+    } catch (err) {
+      toast({ title: 'No se pudo actualizar el pedido', description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
+    }
+  }
+
+  function abrirNuevoPedido() {
+    setPedidoEditando(null);
+    setLineasPedido([lineaPedidoVacia()]);
+    setPedidoModal(true);
+  }
+
+  function abrirEditarPedido(p: PedidoVenta) {
+    setPedidoEditando(p);
+    setLineasPedido(p.lineas.map(l => ({
+      productoTerminadoId: l.productoTerminadoId,
+      nombreProducto: l.nombreProducto,
+      loteProducto: l.loteProducto ?? '',
+      cantidad: String(l.cantidad),
+      unidad: l.unidad,
+      precioUnitario: String(l.precioUnitario),
+      iva: String(l.iva),
+      descuento: String(l.descuento),
+    })));
+    setPedidoModal(true);
+  }
+
+  function abrirAlbaranDesdePedido(p: PedidoVenta) {
+    setAlbaranDesdePedido(p);
+    // Precargar las líneas pendientes del pedido
+    setLineasAlbaran(p.lineas
+      .filter(l => l.pendiente > 0)
+      .map(l => ({
+        productoTerminadoId: l.productoTerminadoId,
+        nombreProducto: l.nombreProducto,
+        loteProducto: l.loteProducto ?? '',
+        cantidad: String(l.pendiente),
+        unidad: l.unidad,
+        pendiente: l.pendiente,
+      })));
+    setAlbaranModal(true);
+  }
+
+  function abrirFacturaDesdeAlbaran(a: AlbaranVenta) {
+    setFacturaDesdeAlbaran(a);
+    setLineasFactura(a.lineas.map(l => ({
+      productoTerminadoId: l.productoTerminadoId,
+      nombreProducto: l.nombreProducto,
+      cantidad: String(l.cantidad),
+      unidad: l.unidad,
+      precioUnitario: '0',
+      iva: '21',
+      descuento: '0',
+    })));
+    setFacturaModal(true);
   }
 
   async function confirmarPedido(id: string) {
@@ -245,6 +402,7 @@ export default function Ventas() {
       toast({ title: 'Albarán creado' });
       setAlbaranModal(false);
       setAlbaranDesdePedido(null);
+      setLineasAlbaran([lineaAlbaranVacia()]);
       await cargar();
     } catch (err) {
       toast({ title: 'No se pudo crear el albarán', description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
@@ -286,6 +444,7 @@ export default function Ventas() {
       toast({ title: 'Factura creada' });
       setFacturaModal(false);
       setFacturaDesdeAlbaran(null);
+      setLineasFactura([lineaFacturaVacia()]);
       await cargar();
     } catch (err) {
       toast({ title: 'No se pudo crear la factura', description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
@@ -351,7 +510,7 @@ export default function Ventas() {
           <Button className="rounded-xl" onClick={() => setPestañaActiva('clientes')}>
             <Plus className="mr-2 size-4" />Nuevo cliente
           </Button>
-          <Button className="rounded-xl" onClick={() => setPestañaActiva('pedidos')}>
+          <Button className="rounded-xl" onClick={() => { setPestañaActiva('pedidos'); abrirNuevoPedido(); }}>
             <ClipboardList className="mr-2 size-4" />Nuevo pedido
           </Button>
         </div>
@@ -517,7 +676,7 @@ export default function Ventas() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-3 size-4 text-muted-foreground" aria-hidden="true" />
-              <Input className="rounded-xl pl-9" placeholder="Buscar cliente…" />
+              <Input className="rounded-xl pl-9" placeholder="Buscar cliente…" value={busquedaClientes} onChange={e => setBusquedaClientes(e.target.value)} />
             </div>
             <Button className="rounded-xl" onClick={() => { setClienteEditando(null); setClienteModal(true); }}>
               <Plus className="mr-2 size-4" />Nuevo cliente
@@ -526,8 +685,8 @@ export default function Ventas() {
 
           <Card className="overflow-hidden rounded-2xl">
             <CardContent className="p-0">
-              {!clientes.length ? (
-                <p className="p-10 text-center text-sm text-muted-foreground">No hay clientes registrados. Crea el primero.</p>
+              {!clientesFiltrados.length ? (
+                <p className="p-10 text-center text-sm text-muted-foreground">{clientes.length ? 'Ningún cliente coincide con la búsqueda.' : 'No hay clientes registrados. Crea el primero.'}</p>
               ) : (
                 <div className="overflow-x-auto">
                   <Table>
@@ -542,7 +701,7 @@ export default function Ventas() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {clientes.map(c => (
+                      {clientesFiltrados.map(c => (
                         <TableRow key={c.id}>
                           <TableCell>
                             <div className="font-medium">{c.nombre}</div>
@@ -579,15 +738,15 @@ export default function Ventas() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-3 size-4 text-muted-foreground" aria-hidden="true" />
-              <Input className="rounded-xl pl-9" placeholder="Buscar pedido…" />
+              <Input className="rounded-xl pl-9" placeholder="Buscar pedido…" value={busquedaPedidos} onChange={e => setBusquedaPedidos(e.target.value)} />
             </div>
-            <Button className="rounded-xl" onClick={() => { setPedidoEditando(null); setPedidoModal(true); }}>
+            <Button className="rounded-xl" onClick={abrirNuevoPedido}>
               <Plus className="mr-2 size-4" />Nuevo pedido
             </Button>
           </div>
 
-          {!pedidos.length ? (
-            <p className="p-10 text-center text-sm text-muted-foreground">No hay pedidos de venta. Crea el primero.</p>
+          {!pedidosFiltrados.length ? (
+            <p className="p-10 text-center text-sm text-muted-foreground">{pedidos.length ? 'Ningún pedido coincide con la búsqueda.' : 'No hay pedidos de venta. Crea el primero.'}</p>
           ) : (
             <div className="overflow-x-auto">
               <Table>
@@ -602,8 +761,9 @@ export default function Ventas() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {pedidos.map(p => {
+                  {pedidosFiltrados.map(p => {
                     const total = p.lineas.reduce((s, l) => s + l.cantidad * l.precioUnitario * (1 - l.descuento / 100), 0);
+                    const pendiente = p.lineas.reduce((s, l) => s + (l.pendiente ?? 0), 0);
                     return (
                       <TableRow key={p.id}>
                         <TableCell>
@@ -614,16 +774,27 @@ export default function Ventas() {
                         <TableCell className="text-left">{fechaES(p.fechaPedido)}</TableCell>
                         <TableCell className="text-center">
                           <Badge className={colorEstadoPedido[p.estado] + ' border-0'}>{p.estado}</Badge>
+                          {(p.estado === 'confirmado' || p.estado === 'enviado') && pendiente > 0 && (
+                            <p className="mt-1 text-xs text-muted-foreground">Pendiente: {numero.format(pendiente)}</p>
+                          )}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">{formatoMoneda.format(total)}</TableCell>
                         <TableCell className="text-right">
+                          <Button size="sm" variant="outline" className="rounded-lg" onClick={() => void verTrazabilidad('pedido', p.id)}>
+                            <Link2 className="mr-1 size-3.5" />Trazabilidad
+                          </Button>
                           {p.estado === 'borrador' && (
-                            <Button size="sm" className="rounded-lg" onClick={() => void confirmarPedido(p.id)}>
-                              <CheckCircle2 className="mr-1 size-3.5" />Confirmar
-                            </Button>
+                            <>
+                              <Button size="sm" variant="outline" className="rounded-lg" onClick={() => abrirEditarPedido(p)}>
+                                Editar
+                              </Button>
+                              <Button size="sm" className="rounded-lg" onClick={() => void confirmarPedido(p.id)}>
+                                <CheckCircle2 className="mr-1 size-3.5" />Confirmar
+                              </Button>
+                            </>
                           )}
-                          {p.estado === 'confirmado' && (
-                            <Button size="sm" className="rounded-lg" onClick={() => { setAlbaranDesdePedido(p); setAlbaranModal(true); }}>
+                          {(p.estado === 'confirmado' || p.estado === 'enviado') && pendiente > 0 && (
+                            <Button size="sm" className="rounded-lg" onClick={() => abrirAlbaranDesdePedido(p)}>
                               <Truck className="mr-1 size-3.5" />Crear albarán
                             </Button>
                           )}
@@ -656,15 +827,15 @@ export default function Ventas() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-3 size-4 text-muted-foreground" aria-hidden="true" />
-              <Input className="rounded-xl pl-9" placeholder="Buscar albarán…" />
+              <Input className="rounded-xl pl-9" placeholder="Buscar albarán…" value={busquedaAlbaranes} onChange={e => setBusquedaAlbaranes(e.target.value)} />
             </div>
-            <Button className="rounded-xl" onClick={() => setAlbaranModal(true)}>
+            <Button className="rounded-xl" onClick={() => { setAlbaranDesdePedido(null); setLineasAlbaran([lineaAlbaranVacia()]); setAlbaranModal(true); }}>
               <Plus className="mr-2 size-4" />Nuevo albarán
             </Button>
           </div>
 
-          {!albaranes.length ? (
-            <p className="p-10 text-center text-sm text-muted-foreground">No hay albaranes de venta.</p>
+          {!albaranesFiltrados.length ? (
+            <p className="p-10 text-center text-sm text-muted-foreground">{albaranes.length ? 'Ningún albarán coincide con la búsqueda.' : 'No hay albaranes de venta.'}</p>
           ) : (
             <div className="overflow-x-auto">
               <Table>
@@ -679,11 +850,11 @@ export default function Ventas() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {albaranes.map(a => (
+                  {albaranesFiltrados.map(a => (
                     <TableRow key={a.id}>
                       <TableCell>
                         <div className="font-medium">{a.numero}</div>
-                        {a.pedidoId && <p className="text-xs text-muted-foreground">Pedido: {a.pedidoId.slice(-6)}</p>}
+                        {a.pedidoId && <p className="text-xs text-muted-foreground">Pedido: {numeroPedidoDe(a.pedidoId)}</p>}
                       </TableCell>
                       <TableCell className="text-left">{a.clienteNombre}</TableCell>
                       <TableCell className="text-left">{fechaES(a.fecha)}</TableCell>
@@ -696,9 +867,14 @@ export default function Ventas() {
                           <Link2 className="mr-1 size-3.5" />Trazabilidad
                         </Button>
                         {a.estado === 'emitido' && (
-                          <Button size="sm" className="rounded-lg" onClick={() => void entregarAlbaran(a.id)}>
-                            <CheckCircle2 className="mr-1 size-3.5" />Entregar
-                          </Button>
+                          <>
+                            <Button size="sm" className="rounded-lg" onClick={() => void entregarAlbaran(a.id)}>
+                              <CheckCircle2 className="mr-1 size-3.5" />Entregar
+                            </Button>
+                            <Button size="sm" variant="outline" className="rounded-lg" onClick={() => abrirFacturaDesdeAlbaran(a)}>
+                              <FileText className="mr-1 size-3.5" />Facturar
+                            </Button>
+                          </>
                         )}
                         {(a.estado === 'emitido' || a.estado === 'borrador') && (
                           <Button size="sm" variant="outline" className="rounded-lg text-red-700" onClick={() => {
@@ -728,15 +904,15 @@ export default function Ventas() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-3 size-4 text-muted-foreground" aria-hidden="true" />
-              <Input className="rounded-xl pl-9" placeholder="Buscar factura…" />
+              <Input className="rounded-xl pl-9" placeholder="Buscar factura…" value={busquedaFacturas} onChange={e => setBusquedaFacturas(e.target.value)} />
             </div>
-            <Button className="rounded-xl" onClick={() => setFacturaModal(true)}>
+            <Button className="rounded-xl" onClick={() => { setFacturaDesdeAlbaran(null); setLineasFactura([lineaFacturaVacia()]); setFacturaModal(true); }}>
               <Plus className="mr-2 size-4" />Nueva factura
             </Button>
           </div>
 
-          {!facturas.length ? (
-            <p className="p-10 text-center text-sm text-muted-foreground">No hay facturas de venta.</p>
+          {!facturasFiltradas.length ? (
+            <p className="p-10 text-center text-sm text-muted-foreground">{facturas.length ? 'Ninguna factura coincide con la búsqueda.' : 'No hay facturas de venta.'}</p>
           ) : (
             <div className="overflow-x-auto">
               <Table>
@@ -751,7 +927,7 @@ export default function Ventas() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {facturas.map(f => (
+                  {facturasFiltradas.map(f => (
                     <TableRow key={f.id}>
                       <TableCell>
                         <div className="font-medium">{f.serie ? `${f.serie}-` : ''}{f.numero}</div>
@@ -897,65 +1073,76 @@ export default function Ventas() {
             const formData = new FormData(e.currentTarget);
             const ambito = await ambitoInventario();
             const establecimientoId = ambito.establecimiento?.id ?? '';
-            const lineasRaw = formData.getAll('lineaProductoId');
-            const lineas = lineasRaw.map((productoId, i) => {
-              const nombre = formData.getAll('lineaNombre')[i] as string;
-              const lote = formData.getAll('lineaLote')[i] as string;
-              const cantidad = Number(formData.getAll('lineaCantidad')[i]);
-              const unidad = formData.getAll('lineaUnidad')[i] as string;
-              const precio = Number(formData.getAll('lineaPrecio')[i]);
-              const iva = Number(formData.getAll('lineaIva')[i]);
-              const descuento = Number(formData.getAll('lineaDescuento')[i]);
-              const prod = productosTerminados.find(p => p.id === productoId);
-              return { productoTerminadoId: productoId as string, elaboracionId: prod?.elaboracionId, nombreProducto: nombre || prod?.nombre || '', loteProducto: lote || prod?.numeroLote || undefined, cantidad, unidad: unidad || prod?.unidad || '', precioUnitario: precio, iva, descuento };
-            }).filter(l => l.productoTerminadoId && l.cantidad > 0);
-            await crearPedido({
-              establecimientoId,
+            const lineas = lineasPedido
+              .filter(l => l.productoTerminadoId && Number(l.cantidad) > 0)
+              .map(l => {
+                const prod = productosTerminados.find(p => p.id === l.productoTerminadoId);
+                return {
+                  productoTerminadoId: l.productoTerminadoId,
+                  elaboracionId: prod?.elaboracionId,
+                  nombreProducto: l.nombreProducto || prod?.nombre || '',
+                  loteProducto: l.loteProducto || prod?.numeroLote || undefined,
+                  cantidad: Number(l.cantidad),
+                  unidad: l.unidad || prod?.unidad || '',
+                  precioUnitario: Number(l.precioUnitario) || 0,
+                  iva: Number(l.iva) || 0,
+                  descuento: Number(l.descuento) || 0,
+                };
+              });
+            if (!lineas.length) {
+              toast({ title: 'Añade al menos una línea con producto y cantidad', variant: 'destructive' });
+              return;
+            }
+            const datos = {
               clienteId: formData.get('clienteId') as string,
               fechaPedido: formData.get('fechaPedido') as string,
-              fechaEntregaPrevista: formData.get('fechaEntregaPrevista') as string || undefined,
+              fechaEntregaPrevista: (formData.get('fechaEntregaPrevista') as string) || undefined,
               lineas,
-              notas: formData.get('notas') as string || undefined,
-              responsable: 'Usuario',
-            });
+              notas: (formData.get('notas') as string) || undefined,
+            };
+            if (pedidoEditando) {
+              await actualizarPedido(pedidoEditando.id, datos);
+            } else {
+              await crearPedido({ establecimientoId, ...datos, responsable: 'Usuario' });
+            }
           }} className="space-y-4">
             <DialogHeader>
-              <DialogTitle>{pedidoEditando ? 'Editar pedido' : 'Nuevo pedido de venta'}</DialogTitle>
+              <DialogTitle>{pedidoEditando ? `Editar pedido ${pedidoEditando.numero}` : 'Nuevo pedido de venta'}</DialogTitle>
               <DialogDescription>
-                Crea un pedido de venta con líneas de productos terminados. Los precios y el IVA se definen por línea.
+                {pedidoEditando
+                  ? 'Modifica el pedido en borrador. Al guardar se recalculan las cantidades pendientes.'
+                  : 'Crea un pedido de venta con líneas de productos terminados. Los precios y el IVA se definen por línea.'}
               </DialogDescription>
             </DialogHeader>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label>Cliente *</Label>
-                <select required className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm" name="clienteId">
+                <select required className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm" name="clienteId" defaultValue={pedidoEditando?.clienteId ?? ''}>
                   <option value="">Selecciona cliente…</option>
                   {clientes.filter(c => c.estado === 'activo').map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
                 </select>
               </div>
               <div className="space-y-2">
                 <Label>Fecha del pedido *</Label>
-                <Input required type="date" defaultValue={new Date().toISOString().slice(0, 10)} name="fechaPedido" />
+                <Input required type="date" defaultValue={pedidoEditando?.fechaPedido ?? new Date().toISOString().slice(0, 10)} name="fechaPedido" />
               </div>
               <div className="space-y-2">
                 <Label>Fecha de entrega prevista</Label>
-                <Input type="date" name="fechaEntregaPrevista" />
+                <Input type="date" defaultValue={pedidoEditando?.fechaEntregaPrevista ?? ''} name="fechaEntregaPrevista" />
               </div>
               <div className="space-y-2 sm:col-span-2">
                 <Label>Notas</Label>
-                <Textarea name="notas" rows={2} placeholder="Notas del pedido…" />
+                <Textarea name="notas" rows={2} placeholder="Notas del pedido…" defaultValue={pedidoEditando?.notas ?? ''} />
               </div>
             </div>
 
             <Separator className="my-2" />
             <div className="space-y-2">
               <p className="text-sm font-semibold">Líneas del pedido</p>
-              <div id="lineas-pedido" className="space-y-2">
-                {lineasIniciales.map((_, i) => renderLineaPedido(i))}
+              <div className="space-y-2">
+                {lineasPedido.map((linea, i) => renderLineaPedido(i, linea))}
               </div>
-              <Button type="button" variant="outline" size="sm" className="rounded-lg" onClick={() => {
-                // Añadir línea vacía (se maneja en el submit filtrando vacías)
-              }}>
+              <Button type="button" variant="outline" size="sm" className="rounded-lg" onClick={() => setLineasPedido(prev => [...prev, lineaPedidoVacia()])}>
                 <Plus className="mr-1 size-3.5" />Añadir línea
               </Button>
             </div>
@@ -977,29 +1164,39 @@ export default function Ventas() {
             const formData = new FormData(e.currentTarget);
             const ambito = await ambitoInventario();
             const establecimientoId = ambito.establecimiento?.id ?? '';
-            const lineasRaw = formData.getAll('albProductoId');
-            const lineas = lineasRaw.map((productoId, i) => {
-              const nombre = formData.getAll('albNombre')[i] as string;
-              const lote = formData.getAll('albLote')[i] as string;
-              const cantidad = Number(formData.getAll('albCantidad')[i]);
-              const unidad = formData.getAll('albUnidad')[i] as string;
-              const prod = productosTerminados.find(p => p.id === productoId);
-              return { productoTerminadoId: productoId as string, elaboracionId: prod?.elaboracionId, nombreProducto: nombre || prod?.nombre || '', loteProducto: lote || prod?.numeroLote || '', cantidad, unidad: unidad || prod?.unidad || '' };
-            }).filter(l => l.productoTerminadoId && l.cantidad > 0);
+            const lineas = lineasAlbaran
+              .filter(l => l.productoTerminadoId && Number(l.cantidad) > 0)
+              .map(l => {
+                const prod = productosTerminados.find(p => p.id === l.productoTerminadoId);
+                return {
+                  productoTerminadoId: l.productoTerminadoId,
+                  elaboracionId: prod?.elaboracionId,
+                  nombreProducto: l.nombreProducto || prod?.nombre || '',
+                  loteProducto: l.loteProducto || prod?.numeroLote || '',
+                  cantidad: Number(l.cantidad),
+                  unidad: l.unidad || prod?.unidad || '',
+                };
+              });
+            if (!lineas.length) {
+              toast({ title: 'Añade al menos una línea con producto y cantidad', variant: 'destructive' });
+              return;
+            }
             await crearAlbaran({
               establecimientoId,
               pedidoId: albaranDesdePedido?.id || undefined,
               clienteId: formData.get('clienteId') as string,
               fecha: formData.get('fecha') as string,
               lineas,
-              notas: formData.get('notas') as string || undefined,
+              notas: (formData.get('notas') as string) || undefined,
               responsable: 'Usuario',
             });
           }} className="space-y-4">
             <DialogHeader>
               <DialogTitle>{albaranDesdePedido ? 'Crear albarán desde pedido' : 'Nuevo albarán de venta'}</DialogTitle>
               <DialogDescription>
-                {albaranDesdePedido ? `Genera el albarán para el pedido ${albaranDesdePedido.numero} de ${albaranDesdePedido.clienteNombre}.` : 'Emite un albarán de entrega que descuenta el stock de productos terminados.'}
+                {albaranDesdePedido
+                  ? `Genera el albarán para el pedido ${albaranDesdePedido.numero} de ${albaranDesdePedido.clienteNombre}. Las líneas precargan lo pendiente de entregar; ajusta las cantidades si la entrega es parcial.`
+                  : 'Emite un albarán de entrega que descuenta el stock de productos terminados.'}
               </DialogDescription>
             </DialogHeader>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -1023,10 +1220,10 @@ export default function Ventas() {
             <Separator className="my-2" />
             <div className="space-y-2">
               <p className="text-sm font-semibold">Líneas del albarán</p>
-              <div id="lineas-albaran" className="space-y-2">
-                {lineasAlbaranIniciales.map((_, i) => renderLineaAlbaran(i))}
+              <div className="space-y-2">
+                {lineasAlbaran.map((linea, i) => renderLineaAlbaran(i, linea))}
               </div>
-              <Button type="button" variant="outline" size="sm" className="rounded-lg">
+              <Button type="button" variant="outline" size="sm" className="rounded-lg" onClick={() => setLineasAlbaran(prev => [...prev, lineaAlbaranVacia()])}>
                 <Plus className="mr-1 size-3.5" />Añadir línea
               </Button>
             </div>
@@ -1048,34 +1245,43 @@ export default function Ventas() {
             const formData = new FormData(e.currentTarget);
             const ambito = await ambitoInventario();
             const establecimientoId = ambito.establecimiento?.id ?? '';
-            const lineasRaw = formData.getAll('facProductoId');
-            const lineas = lineasRaw.map((productoId, i) => {
-              const nombre = formData.getAll('facNombre')[i] as string;
-              const cantidad = Number(formData.getAll('facCantidad')[i]);
-              const unidad = formData.getAll('facUnidad')[i] as string;
-              const precio = Number(formData.getAll('facPrecio')[i]);
-              const iva = Number(formData.getAll('facIva')[i]);
-              const descuento = Number(formData.getAll('facDescuento')[i]);
-              const prod = productosTerminados.find(p => p.id === productoId);
-              return { productoTerminadoId: (productoId as string) || undefined, elaboracionId: prod?.elaboracionId, loteProducto: prod?.numeroLote, nombreProducto: nombre || prod?.nombre || '', cantidad, unidad: unidad || prod?.unidad || '', precioUnitario: precio, iva, descuento };
-            }).filter(l => l.nombreProducto && l.cantidad > 0);
+            const lineas = lineasFactura
+              .filter(l => (l.productoTerminadoId || l.nombreProducto.trim()) && Number(l.cantidad) > 0)
+              .map(l => {
+                const prod = productosTerminados.find(p => p.id === l.productoTerminadoId);
+                return {
+                  productoTerminadoId: l.productoTerminadoId || undefined,
+                  elaboracionId: prod?.elaboracionId,
+                  loteProducto: prod?.numeroLote,
+                  nombreProducto: l.nombreProducto || prod?.nombre || '',
+                  cantidad: Number(l.cantidad),
+                  unidad: l.unidad || prod?.unidad || '',
+                  precioUnitario: Number(l.precioUnitario) || 0,
+                  iva: Number(l.iva) || 0,
+                  descuento: Number(l.descuento) || 0,
+                };
+              });
+            if (!lineas.length) {
+              toast({ title: 'Añade al menos una línea con producto y cantidad', variant: 'destructive' });
+              return;
+            }
             await crearFactura({
               establecimientoId,
               albaranId: facturaDesdeAlbaran?.id || undefined,
               pedidoId: facturaDesdeAlbaran?.pedidoId || undefined,
               clienteId: formData.get('clienteId') as string,
               fecha: formData.get('fecha') as string,
-              fechaVencimiento: formData.get('fechaVencimiento') as string || undefined,
-              serie: formData.get('serie') as string || undefined,
+              fechaVencimiento: (formData.get('fechaVencimiento') as string) || undefined,
+              serie: (formData.get('serie') as string) || undefined,
               lineas,
-              notas: formData.get('notas') as string || undefined,
+              notas: (formData.get('notas') as string) || undefined,
               responsable: 'Usuario',
             });
           }} className="space-y-4">
             <DialogHeader>
               <DialogTitle>{facturaDesdeAlbaran ? 'Crear factura desde albarán' : 'Nueva factura de venta'}</DialogTitle>
               <DialogDescription>
-                {facturaDesdeAlbaran ? `Factura la entrega del albarán ${facturaDesdeAlbaran.numero} para ${facturaDesdeAlbaran.clienteNombre}.` : 'Emite una factura de venta con sus líneas, base imponible, IVA y total.'}
+                {facturaDesdeAlbaran ? `Factura la entrega del albarán ${facturaDesdeAlbaran.numero} para ${facturaDesdeAlbaran.clienteNombre}. Indica precio e IVA por línea.` : 'Emite una factura de venta con sus líneas, base imponible, IVA y total.'}
               </DialogDescription>
             </DialogHeader>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -1107,10 +1313,10 @@ export default function Ventas() {
             <Separator className="my-2" />
             <div className="space-y-2">
               <p className="text-sm font-semibold">Líneas de la factura</p>
-              <div id="lineas-factura" className="space-y-2">
-                {lineasFacturaIniciales.map((_, i) => renderLineaFactura(i))}
+              <div className="space-y-2">
+                {lineasFactura.map((linea, i) => renderLineaFactura(i, linea))}
               </div>
-              <Button type="button" variant="outline" size="sm" className="rounded-lg">
+              <Button type="button" variant="outline" size="sm" className="rounded-lg" onClick={() => setLineasFactura(prev => [...prev, lineaFacturaVacia()])}>
                 <Plus className="mr-1 size-3.5" />Añadir línea
               </Button>
             </div>
@@ -1241,75 +1447,119 @@ export default function Ventas() {
      `productosTerminados`, por lo que no pueden vivir fuera de él)
      ========================================================================== */
 
-  function renderLineaPedido(idx: number) {
+  function actualizarLineaPedido(idx: number, cambios: Partial<LineaPedidoForm>) {
+    setLineasPedido(prev => prev.map((l, i) => {
+      if (i !== idx) return l;
+      const actualizada = { ...l, ...cambios };
+      if (cambios.productoTerminadoId !== undefined) {
+        const prod = productosTerminados.find(p => p.id === cambios.productoTerminadoId);
+        if (prod) {
+          actualizada.nombreProducto = prod.nombre;
+          actualizada.loteProducto = prod.numeroLote;
+          actualizada.unidad = prod.unidad;
+        }
+      }
+      return actualizada;
+    }));
+  }
+
+  function renderLineaPedido(idx: number, linea: LineaPedidoForm) {
     return (
-      <div key={idx} className="grid gap-2 sm:grid-cols-[1fr_120px_100px_100px_100px_80px_auto] p-2 rounded-lg border">
-        <select className="h-9 rounded-xl border border-input px-2 text-sm" name="lineaProductoId">
+      <div key={idx} className="grid gap-2 rounded-lg border p-2 sm:grid-cols-[1fr_110px_90px_90px_90px_70px_70px_auto]">
+        <select className="h-9 rounded-xl border border-input px-2 text-sm" value={linea.productoTerminadoId} onChange={e => actualizarLineaPedido(idx, { productoTerminadoId: e.target.value })}>
           <option value="">Producto…</option>
           {productosTerminados.map(p => (
             <option key={p.id} value={p.id}>{p.nombre} (lote {p.numeroLote}) · {p.cantidadActual} {p.unidad}</option>
           ))}
         </select>
-        <Input name="lineaNombre" placeholder="Nombre del producto" />
-        <Input name="lineaLote" placeholder="Lote (opcional)" />
-        <Input type="number" step="any" min="0" name="lineaCantidad" placeholder="Cant." />
-        <Input name="lineaUnidad" placeholder="Unidad" />
-        <Input type="number" step="any" min="0" name="lineaPrecio" placeholder="Precio" />
-        <Input type="number" step="any" min="0" max="100" name="lineaIva" defaultValue="21" placeholder="IVA %" />
-        <Input type="number" step="any" min="0" max="100" name="lineaDescuento" defaultValue="0" placeholder="Dto %" />
+        <Input placeholder="Nombre" value={linea.nombreProducto} onChange={e => actualizarLineaPedido(idx, { nombreProducto: e.target.value })} />
+        <Input placeholder="Lote" value={linea.loteProducto} onChange={e => actualizarLineaPedido(idx, { loteProducto: e.target.value })} />
+        <Input type="number" step="any" min="0" placeholder="Cant." value={linea.cantidad} onChange={e => actualizarLineaPedido(idx, { cantidad: e.target.value })} />
+        <Input placeholder="Unidad" value={linea.unidad} onChange={e => actualizarLineaPedido(idx, { unidad: e.target.value })} />
+        <Input type="number" step="any" min="0" placeholder="Precio" value={linea.precioUnitario} onChange={e => actualizarLineaPedido(idx, { precioUnitario: e.target.value })} />
+        <Input type="number" step="any" min="0" max="100" placeholder="IVA %" value={linea.iva} onChange={e => actualizarLineaPedido(idx, { iva: e.target.value })} />
+        <Input type="number" step="any" min="0" max="100" placeholder="Dto %" value={linea.descuento} onChange={e => actualizarLineaPedido(idx, { descuento: e.target.value })} />
+        <Button type="button" size="sm" variant="outline" className="rounded-lg text-red-700" disabled={lineasPedido.length <= 1} onClick={() => setLineasPedido(prev => prev.filter((_, i) => i !== idx))} aria-label="Quitar línea">
+          <Trash2 className="size-3.5" />
+        </Button>
       </div>
     );
   }
 
-  function renderLineaAlbaran(idx: number) {
+  function actualizarLineaAlbaran(idx: number, cambios: Partial<LineaAlbaranForm>) {
+    setLineasAlbaran(prev => prev.map((l, i) => {
+      if (i !== idx) return l;
+      const actualizada = { ...l, ...cambios };
+      if (cambios.productoTerminadoId !== undefined) {
+        const prod = productosTerminados.find(p => p.id === cambios.productoTerminadoId);
+        if (prod) {
+          actualizada.nombreProducto = prod.nombre;
+          actualizada.loteProducto = prod.numeroLote;
+          actualizada.unidad = prod.unidad;
+        }
+      }
+      return actualizada;
+    }));
+  }
+
+  function renderLineaAlbaran(idx: number, linea: LineaAlbaranForm) {
     return (
-      <div key={idx} className="grid gap-2 sm:grid-cols-[1fr_120px_120px_100px_auto] p-2 rounded-lg border">
-        <select className="h-9 rounded-xl border border-input px-2 text-sm" name="albProductoId">
+      <div key={idx} className="grid gap-2 rounded-lg border p-2 sm:grid-cols-[1fr_120px_120px_100px_90px_auto]">
+        <select className="h-9 rounded-xl border border-input px-2 text-sm" value={linea.productoTerminadoId} onChange={e => actualizarLineaAlbaran(idx, { productoTerminadoId: e.target.value })}>
           <option value="">Producto…</option>
           {productosTerminados.map(p => (
             <option key={p.id} value={p.id}>{p.nombre} (lote {p.numeroLote}) · {p.cantidadActual} {p.unidad}</option>
           ))}
         </select>
-        <Input name="albNombre" placeholder="Nombre del producto" />
-        <Input name="albLote" placeholder="Lote" />
-        <Input type="number" step="any" min="0" name="albCantidad" placeholder="Cant." />
-        <Input name="albUnidad" placeholder="Unidad" />
+        <Input placeholder="Nombre" value={linea.nombreProducto} onChange={e => actualizarLineaAlbaran(idx, { nombreProducto: e.target.value })} />
+        <Input placeholder="Lote" value={linea.loteProducto} onChange={e => actualizarLineaAlbaran(idx, { loteProducto: e.target.value })} />
+        <Input type="number" step="any" min="0" placeholder="Cant." value={linea.cantidad} onChange={e => actualizarLineaAlbaran(idx, { cantidad: e.target.value })} />
+        <Input placeholder="Unidad" value={linea.unidad} onChange={e => actualizarLineaAlbaran(idx, { unidad: e.target.value })} />
+        <Button type="button" size="sm" variant="outline" className="rounded-lg text-red-700" disabled={lineasAlbaran.length <= 1} onClick={() => setLineasAlbaran(prev => prev.filter((_, i) => i !== idx))} aria-label="Quitar línea">
+          <Trash2 className="size-3.5" />
+        </Button>
+        {linea.pendiente !== undefined && (
+          <p className="text-xs text-muted-foreground sm:col-span-full">Pendiente en el pedido: {numero.format(linea.pendiente)} {linea.unidad}</p>
+        )}
       </div>
     );
   }
 
-  function renderLineaFactura(idx: number) {
+  function actualizarLineaFactura(idx: number, cambios: Partial<LineaFacturaForm>) {
+    setLineasFactura(prev => prev.map((l, i) => {
+      if (i !== idx) return l;
+      const actualizada = { ...l, ...cambios };
+      if (cambios.productoTerminadoId !== undefined) {
+        const prod = productosTerminados.find(p => p.id === cambios.productoTerminadoId);
+        if (prod) {
+          actualizada.nombreProducto = prod.nombre;
+          actualizada.unidad = prod.unidad;
+        }
+      }
+      return actualizada;
+    }));
+  }
+
+  function renderLineaFactura(idx: number, linea: LineaFacturaForm) {
     return (
-      <div key={idx} className="grid gap-2 sm:grid-cols-[1fr_120px_100px_100px_100px_80px_auto] p-2 rounded-lg border">
-        <select className="h-9 rounded-xl border border-input px-2 text-sm" name="facProductoId">
+      <div key={idx} className="grid gap-2 rounded-lg border p-2 sm:grid-cols-[1fr_120px_100px_90px_90px_70px_70px_auto]">
+        <select className="h-9 rounded-xl border border-input px-2 text-sm" value={linea.productoTerminadoId} onChange={e => actualizarLineaFactura(idx, { productoTerminadoId: e.target.value })}>
           <option value="">Producto…</option>
           {productosTerminados.map(p => (
             <option key={p.id} value={p.id}>{p.nombre} (lote {p.numeroLote}) · {p.cantidadActual} {p.unidad}</option>
           ))}
         </select>
-        <Input name="facNombre" placeholder="Nombre del producto" />
-        <Input type="number" step="any" min="0" name="facCantidad" placeholder="Cant." />
-        <Input name="facUnidad" placeholder="Unidad" />
-        <Input type="number" step="any" min="0" name="facPrecio" placeholder="Precio" />
-        <Input type="number" step="any" min="0" max="100" name="facIva" defaultValue="21" placeholder="IVA %" />
-        <Input type="number" step="any" min="0" max="100" name="facDescuento" defaultValue="0" placeholder="Dto %" />
+        <Input placeholder="Nombre" value={linea.nombreProducto} onChange={e => actualizarLineaFactura(idx, { nombreProducto: e.target.value })} />
+        <Input type="number" step="any" min="0" placeholder="Cant." value={linea.cantidad} onChange={e => actualizarLineaFactura(idx, { cantidad: e.target.value })} />
+        <Input placeholder="Unidad" value={linea.unidad} onChange={e => actualizarLineaFactura(idx, { unidad: e.target.value })} />
+        <Input type="number" step="any" min="0" placeholder="Precio" value={linea.precioUnitario} onChange={e => actualizarLineaFactura(idx, { precioUnitario: e.target.value })} />
+        <Input type="number" step="any" min="0" max="100" placeholder="IVA %" value={linea.iva} onChange={e => actualizarLineaFactura(idx, { iva: e.target.value })} />
+        <Input type="number" step="any" min="0" max="100" placeholder="Dto %" value={linea.descuento} onChange={e => actualizarLineaFactura(idx, { descuento: e.target.value })} />
+        <Button type="button" size="sm" variant="outline" className="rounded-lg text-red-700" disabled={lineasFactura.length <= 1} onClick={() => setLineasFactura(prev => prev.filter((_, i) => i !== idx))} aria-label="Quitar línea">
+          <Trash2 className="size-3.5" />
+        </Button>
       </div>
     );
   }
 }
 
-/* ============================================================================
-   LÍNEAS INICIALES DE LOS FORMULARIOS
-   ============================================================================ */
-
-const lineasIniciales: { productoTerminadoId: string; nombreProducto: string; loteProducto: string; cantidad: number; unidad: string; precioUnitario: number; iva: number; descuento: number }[] = [
-  { productoTerminadoId: '', nombreProducto: '', loteProducto: '', cantidad: 1, unidad: '', precioUnitario: 0, iva: 21, descuento: 0 },
-];
-
-const lineasAlbaranIniciales: { productoTerminadoId: string; nombreProducto: string; loteProducto: string; cantidad: number; unidad: string }[] = [
-  { productoTerminadoId: '', nombreProducto: '', loteProducto: '', cantidad: 1, unidad: '' },
-];
-
-const lineasFacturaIniciales: { productoTerminadoId?: string; nombreProducto: string; cantidad: number; unidad: string; precioUnitario: number; iva: number; descuento: number }[] = [
-  { productoTerminadoId: undefined, nombreProducto: '', cantidad: 1, unidad: '', precioUnitario: 0, iva: 21, descuento: 0 },
-];

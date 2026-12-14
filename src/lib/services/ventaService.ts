@@ -1,5 +1,5 @@
 import { getDB } from '@/db/connection';
-import type { ProductoTerminado } from '@/db/schema';
+import type { Movimiento, ProductoTerminado } from '@/db/schema';
 import { ambitoInventario, getCurrentEmpresaId } from './empresaHelper';
 import { registrarAccion } from './auditoriaService';
 
@@ -191,6 +191,46 @@ function siguienteNumero(items: { numero?: string }[], prefijo: string): string 
   return numero;
 }
 
+/**
+ * Establecimiento efectivo para un documento de venta. Si el ámbito no tiene
+ * un establecimiento seleccionado (solo empresa), se usa el primero activo de
+ * la empresa; sin establecimientos, se deja vacío y el documento se lista por
+ * empresa (ver `incluyeDocumento`).
+ */
+async function establecimientoEfectivo(establecimientoId?: string): Promise<string> {
+  if (establecimientoId) return establecimientoId;
+  const { establecimientos } = await ambitoInventario();
+  return establecimientos[0]?.id ?? '';
+}
+
+/**
+ * Un documento sin establecimiento (creado antes de esta corrección o sin
+ * establecimientos configurados) se considera visible en el ámbito de empresa.
+ */
+function incluyeDocumento(
+  incluye: (r: { empresaId: string; establecimientoId: string }) => boolean,
+  doc: { empresaId: string; establecimientoId: string },
+): boolean {
+  return incluye(doc) || !doc.establecimientoId;
+}
+
+/** Recalcula entregado/pendiente y el estado de un pedido tras un albarán. */
+function recalcularPedido(pedido: PedidoVenta, albaran: AlbaranVenta, signo: 1 | -1): PedidoVenta {
+  const lineas = pedido.lineas.map(lp => {
+    const lineaAlbaran = albaran.lineas.find(la => la.productoTerminadoId === lp.productoTerminadoId);
+    if (!lineaAlbaran) return lp;
+    const entregado = redondear((lp.entregado ?? 0) + signo * lineaAlbaran.cantidad);
+    return { ...lp, entregado: Math.max(0, entregado), pendiente: redondear(lp.cantidad - Math.max(0, entregado)) };
+  });
+  const todoEntregado = lineas.every(l => l.pendiente <= 0);
+  // Parcialmente entregado sigue 'confirmado' (con pendiente visible en la UI);
+  // solo pasa a 'enviado' cuando no queda nada pendiente.
+  const estado: EstadoPedido = pedido.estado === 'cancelado' || pedido.estado === 'facturado'
+    ? pedido.estado
+    : todoEntregado ? 'enviado' : 'confirmado';
+  return { ...pedido, lineas, estado, updatedAt: ahora() };
+}
+
 /* ============================================================================
    CLIENTES
    ============================================================================ */
@@ -280,7 +320,7 @@ export class VentaService {
     const empresaId = await empresaIdActual();
     const { incluye } = await ambitoInventario();
     const pedidos = await leerLista<PedidoVenta>(CLAVE_PEDIDOS, empresaId);
-    return pedidos.filter(p => incluye({ empresaId: p.empresaId, establecimientoId: p.establecimientoId }))
+    return pedidos.filter(p => incluyeDocumento(incluye, p))
       .sort((a, b) => b.fechaPedido.localeCompare(a.fechaPedido));
   }
 
@@ -306,13 +346,14 @@ export class VentaService {
       if (!Number.isFinite(l.precioUnitario) || l.precioUnitario < 0) throw new Error(`El precio unitario de ${l.nombreProducto} no puede ser negativo.`);
     }
     const empresaId = await empresaIdActual();
+    const establecimientoId = await establecimientoEfectivo(datos.establecimientoId);
     const pedidos = await leerLista<PedidoVenta>(CLAVE_PEDIDOS, empresaId);
     const cliente = await this.obtenerCliente(datos.clienteId);
     if (!cliente) throw new Error('El cliente seleccionado ya no existe.');
     const pedido: PedidoVenta = {
       id: crypto.randomUUID(),
       empresaId,
-      establecimientoId: datos.establecimientoId,
+      establecimientoId,
       numero: siguienteNumero(pedidos, 'PV'),
       clienteId: datos.clienteId,
       clienteNombre: cliente.nombre,
@@ -339,7 +380,7 @@ export class VentaService {
     };
     await guardarLista(CLAVE_PEDIDOS, empresaId, [...pedidos, pedido]);
     await registrarAccion({
-      empresaId, establecimientoId: datos.establecimientoId, entidad: 'pedidoVenta', entidadId: pedido.id,
+      empresaId, establecimientoId, entidad: 'pedidoVenta', entidadId: pedido.id,
       accion: 'create', motivo: `Pedido ${pedido.numero} creado para ${cliente.nombre}`, responsable: datos.responsable.trim(),
       cambios: { numero: { anterior: null, posterior: pedido.numero }, cliente: { anterior: null, posterior: cliente.nombre } },
     });
@@ -353,7 +394,22 @@ export class VentaService {
     if (idx < 0) throw new Error('No se encontró el pedido.');
     const anterior = pedidos[idx];
     if (anterior.estado !== 'borrador') throw new Error('Solo se pueden editar pedidos en borrador.');
-    const actualizada: PedidoVenta = { ...anterior, ...datos, updatedAt: ahora() };
+    // Normalizar líneas: pendiente = cantidad (aún no hay entregas en borrador)
+    // y nombre de cliente denormalizado si cambia el cliente.
+    const lineas = datos.lineas?.map(l => ({
+      ...l,
+      entregado: 0,
+      pendiente: l.cantidad,
+    }));
+    const cliente = datos.clienteId && datos.clienteId !== anterior.clienteId
+      ? await this.obtenerCliente(datos.clienteId)
+      : undefined;
+    const actualizada: PedidoVenta = {
+      ...anterior, ...datos,
+      ...(lineas ? { lineas } : {}),
+      ...(cliente ? { clienteNombre: cliente.nombre } : {}),
+      updatedAt: ahora(),
+    };
     pedidos[idx] = actualizada;
     await guardarLista(CLAVE_PEDIDOS, empresaId, pedidos);
     await registrarAccion({
@@ -408,7 +464,7 @@ export class VentaService {
     const empresaId = await empresaIdActual();
     const { incluye } = await ambitoInventario();
     const albaranes = await leerLista<AlbaranVenta>(CLAVE_ALBARANES, empresaId);
-    return albaranes.filter(a => incluye({ empresaId: a.empresaId, establecimientoId: a.establecimientoId }))
+    return albaranes.filter(a => incluyeDocumento(incluye, a))
       .sort((a, b) => b.fecha.localeCompare(a.fecha));
   }
 
@@ -437,6 +493,7 @@ export class VentaService {
       if (!Number.isFinite(l.cantidad) || l.cantidad <= 0) throw new Error(`La cantidad de ${l.nombreProducto} debe ser positiva.`);
     }
     const empresaId = await empresaIdActual();
+    const establecimientoId = await establecimientoEfectivo(datos.establecimientoId);
     const albaranes = await leerLista<AlbaranVenta>(CLAVE_ALBARANES, empresaId);
     const pedidos = await leerLista<PedidoVenta>(CLAVE_PEDIDOS, empresaId);
     const cliente = await this.obtenerCliente(datos.clienteId);
@@ -460,7 +517,7 @@ export class VentaService {
     const albaran: AlbaranVenta = {
       id: crypto.randomUUID(),
       empresaId,
-      establecimientoId: datos.establecimientoId,
+      establecimientoId,
       numero: siguienteNumero(albaranes, 'ALB'),
       pedidoId: datos.pedidoId || undefined,
       clienteId: datos.clienteId,
@@ -498,8 +555,8 @@ export class VentaService {
         }
         const cantidadActual = redondear(producto.cantidadActual - linea.cantidad);
         const productoActualizado: ProductoTerminado = { ...producto, cantidadActual, cliente: cliente.nombre, estado: cantidadActual === 0 ? 'vendido' : producto.estado, updatedAt: ahora() };
-        const movimiento = {
-          id: crypto.randomUUID(), empresaId, establecimientoId: datos.establecimientoId,
+        const movimiento: Movimiento = {
+          id: crypto.randomUUID(), empresaId, establecimientoId,
           materiaPrimaId: '', loteId: producto.id, unidad: producto.unidad, tipo: 'salida', subtipo: 'venta',
           cantidad: -linea.cantidad, cantidadAnterior: producto.cantidadActual, cantidadPosterior: cantidadActual,
           motivo: `Albarán de venta ${albaran.numero} - entrega a ${cliente.nombre}`, responsable: datos.responsable.trim(),
@@ -507,7 +564,7 @@ export class VentaService {
           fecha: datos.fecha, createdAt: ahora(), updatedAt: ahora(),
         };
         const auditoria = {
-          id: crypto.randomUUID(), empresaId, establecimientoId: datos.establecimientoId, entidad: 'productoTerminado', entidadId: producto.id,
+          id: crypto.randomUUID(), empresaId, establecimientoId, entidad: 'productoTerminado', entidadId: producto.id,
           accion: 'update', usuarioId: datos.responsable.trim(), createdAt: ahora(), updatedAt: ahora(),
           cambios: { cantidadActual: { anterior: producto.cantidadActual, posterior: cantidadActual } },
         };
@@ -524,25 +581,13 @@ export class VentaService {
 
     // Actualizar pendiente del pedido de origen
     if (pedidoOrigen) {
-      const pedidosActualizados = pedidos.map(p => {
-        if (p.id !== pedidoOrigen.id) return p;
-        const lineasActualizadas = p.lineas.map(lp => {
-          const lineaAlbaran = albaran.lineas.find(la => la.productoTerminadoId === lp.productoTerminadoId);
-          if (!lineaAlbaran) return lp;
-          const entregado = redondear((lp.entregado ?? 0) + lineaAlbaran.cantidad);
-          return { ...lp, entregado, pendiente: redondear(lp.cantidad - entregado) };
-        });
-        let estadoNuevo: EstadoPedido = p.estado;
-        const todoEntregado = lineasActualizadas.every(l => l.pendiente <= 0);
-        if (todoEntregado) estadoNuevo = 'enviado';
-        else if (lineasActualizadas.some(l => l.entregado > 0)) estadoNuevo = 'enviado';
-        return { ...p, lineas: lineasActualizadas, estado: estadoNuevo, updatedAt: ahora() };
-      });
+      const pedidosActualizados = pedidos.map(p =>
+        p.id === pedidoOrigen.id ? recalcularPedido(p, albaran, 1) : p);
       await guardarLista(CLAVE_PEDIDOS, empresaId, pedidosActualizados);
     }
 
     await registrarAccion({
-      empresaId, establecimientoId: datos.establecimientoId, entidad: 'albaranVenta', entidadId: albaran.id,
+      empresaId, establecimientoId, entidad: 'albaranVenta', entidadId: albaran.id,
       accion: 'create', motivo: `Albarán ${albaran.numero} emitido para ${cliente.nombre}`, responsable: datos.responsable.trim(),
       cambios: { numero: { anterior: null, posterior: albaran.numero }, cliente: { anterior: null, posterior: cliente.nombre } },
     });
@@ -576,9 +621,56 @@ export class VentaService {
     const anterior = albaranes[idx];
     if (anterior.estado === 'entregado') throw new Error('No se puede cancelar un albarán ya entregado.');
     if (anterior.estado === 'cancelado') throw new Error('El albarán ya está cancelado.');
+
+    // Devolver el stock descontado al emitir el albarán (movimiento de entrada
+    // compensatorio) y reactivar el producto si estaba vendido.
+    const db = await getDB();
+    const tx = db.transaction(['productosTerminados', 'movimientos', 'auditLog'] as const, 'readwrite');
+    const tarea = (async () => {
+      for (const linea of anterior.lineas) {
+        const producto = await tx.objectStore('productosTerminados').get(linea.productoTerminadoId);
+        if (!producto || producto.deletedAt || producto.empresaId !== empresaId) continue;
+        const cantidadActual = redondear(producto.cantidadActual + linea.cantidad);
+        const productoActualizado: ProductoTerminado = {
+          ...producto, cantidadActual,
+          estado: producto.estado === 'vendido' && cantidadActual > 0 ? 'disponible' : producto.estado,
+          updatedAt: ahora(),
+        };
+        const movimiento: Movimiento = {
+          id: crypto.randomUUID(), empresaId, establecimientoId: anterior.establecimientoId,
+          materiaPrimaId: '', loteId: producto.id, unidad: producto.unidad, tipo: 'entrada', subtipo: 'ajuste',
+          cantidad: linea.cantidad, cantidadAnterior: producto.cantidadActual, cantidadPosterior: cantidadActual,
+          motivo: `Cancelación del albarán ${anterior.numero}: devolución de stock (${motivo.trim()})`,
+          responsable: responsable.trim(), destino: anterior.clienteNombre, referencia: anterior.numero,
+          productoTerminadoId: producto.id, elaboracionId: producto.elaboracionId,
+          createdAt: ahora(), updatedAt: ahora(),
+        };
+        const auditoria = {
+          id: crypto.randomUUID(), empresaId, establecimientoId: anterior.establecimientoId, entidad: 'productoTerminado', entidadId: producto.id,
+          accion: 'update', usuarioId: responsable.trim(), createdAt: ahora(), updatedAt: ahora(),
+          cambios: { cantidadActual: { anterior: producto.cantidadActual, posterior: cantidadActual } },
+        };
+        await Promise.all([
+          tx.objectStore('productosTerminados').put(productoActualizado),
+          tx.objectStore('movimientos').add(movimiento),
+          tx.objectStore('auditLog').add(auditoria),
+        ]);
+      }
+    })();
+    await Promise.all([tarea, tx.done]);
+
     const actualizada: AlbaranVenta = { ...anterior, estado: 'cancelado', updatedAt: ahora() };
     albaranes[idx] = actualizada;
     await guardarLista(CLAVE_ALBARANES, empresaId, albaranes);
+
+    // Liberar lo pendiente en el pedido de origen
+    if (anterior.pedidoId) {
+      const pedidos = await leerLista<PedidoVenta>(CLAVE_PEDIDOS, empresaId);
+      const pedidosActualizados = pedidos.map(p =>
+        p.id === anterior.pedidoId ? recalcularPedido(p, anterior, -1) : p);
+      await guardarLista(CLAVE_PEDIDOS, empresaId, pedidosActualizados);
+    }
+
     await registrarAccion({
       empresaId, establecimientoId: anterior.establecimientoId, entidad: 'albaranVenta', entidadId: id,
       accion: 'delete', motivo: `Albarán ${anterior.numero} cancelado: ${motivo.trim()}`, responsable: responsable.trim(),
@@ -593,7 +685,7 @@ export class VentaService {
     const empresaId = await empresaIdActual();
     const { incluye } = await ambitoInventario();
     const facturas = await leerLista<FacturaVenta>(CLAVE_FACTURAS, empresaId);
-    return facturas.filter(f => incluye({ empresaId: f.empresaId, establecimientoId: f.establecimientoId }))
+    return facturas.filter(f => incluyeDocumento(incluye, f))
       .sort((a, b) => b.fecha.localeCompare(a.fecha));
   }
 
@@ -625,6 +717,7 @@ export class VentaService {
       if (!Number.isFinite(l.precioUnitario) || l.precioUnitario < 0) throw new Error(`El precio unitario de ${l.nombreProducto} no puede ser negativo.`);
     }
     const empresaId = await empresaIdActual();
+    const establecimientoId = await establecimientoEfectivo(datos.establecimientoId);
     const facturas = await leerLista<FacturaVenta>(CLAVE_FACTURAS, empresaId);
     const cliente = await this.obtenerCliente(datos.clienteId);
     if (!cliente) throw new Error('El cliente seleccionado ya no existe.');
@@ -670,7 +763,7 @@ export class VentaService {
     const factura: FacturaVenta = {
       id: crypto.randomUUID(),
       empresaId,
-      establecimientoId: datos.establecimientoId,
+      establecimientoId,
       numero: siguienteNumero(facturas, 'FAC'),
       serie: datos.serie || undefined,
       fecha: datos.fecha,
@@ -710,7 +803,7 @@ export class VentaService {
     }
 
     await registrarAccion({
-      empresaId, establecimientoId: datos.establecimientoId, entidad: 'facturaVenta', entidadId: factura.id,
+      empresaId, establecimientoId, entidad: 'facturaVenta', entidadId: factura.id,
       accion: 'create', motivo: `Factura ${factura.numero} emitida para ${cliente.nombre} por ${factura.total} €`, responsable: datos.responsable.trim(),
       cambios: { numero: { anterior: null, posterior: factura.numero }, total: { anterior: null, posterior: `${factura.total} €` } },
     });
