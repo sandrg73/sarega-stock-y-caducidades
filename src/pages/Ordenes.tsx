@@ -14,13 +14,14 @@ import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/components/ui/use-toast';
 import { ConfirmacionDialog, type SolicitudConfirmacion } from '@/components/ConfirmacionDialog';
 import { AyudaContextual } from '@/components/AyudaContextual';
-import { ordenElaboracionService, etiquetaEstadoOrden } from '@/lib/services/ordenElaboracionService';
+import { ordenElaboracionService, etiquetaEstadoOrden, ordenarLotes } from '@/lib/services/ordenElaboracionService';
 import type { OrdenElaboracion, ControlElaboracion, DisponibilidadOrden } from '@/lib/services/ordenElaboracionService';
 import { LectorCodigo } from '@/components/LectorCodigo';
 import { recetaService } from '@/lib/services/recetaService';
 import type { Receta } from '@/lib/services/recetaService';
 import { ambitoInventario } from '@/lib/services/empresaHelper';
 import { loteService } from '@/lib/services/loteService';
+import { loteUtilizable, motivoNoUtilizable } from '@/services/stockService';
 import { loteDesdeFecha } from '@/lib/fechasLote';
 import type { Lote } from '@/db/schema';
 
@@ -28,6 +29,8 @@ const SELECT = 'h-10 w-full rounded-xl border border-input bg-background px-3 te
 const numero = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 2 });
 const normalizar = (s: string) => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 const fechaHora = (iso?: string) => iso ? new Date(iso).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+const fechaCorta = (iso?: string) => iso ? iso.split('-').reverse().join('/') : '—';
+const etiquetaFechaLote = (lote: Lote) => lote.tipoFecha === 'consumo_preferente' ? 'Consumo preferente' : 'Caducidad';
 
 const colorEstado: Record<OrdenElaboracion['estado'], string> = {
   planificada: 'bg-sky-100 text-sky-800',
@@ -563,6 +566,8 @@ function FormularioEjecutarOrden({ orden, onCerrar, onGuardado }: {
   const [fuenteVidaUtil, setFuenteVidaUtil] = useState('');
   const [conservacion, setConservacion] = useState(orden.condicionesConservacion ?? '');
   const [consumos, setConsumos] = useState<ConsumoForm[]>([]);
+  const [modoManual, setModoManual] = useState(false);
+  const [seleccionLotes, setSeleccionLotes] = useState<Record<string, string>>({});
   const [controles, setControles] = useState<ControlForm[]>([{ nombre: '', valor: '', unidad: '', conforme: '', observaciones: '' }]);
   const [lotesPorMateria, setLotesPorMateria] = useState<Map<string, Lote[]>>(new Map());
   const [error, setError] = useState('');
@@ -579,6 +584,24 @@ function FormularioEjecutarOrden({ orden, onCerrar, onGuardado }: {
           mapa.set(ing.materiaPrimaId, lotes.filter(l => l.materiaPrimaId === ing.materiaPrimaId && l.establecimientoId === orden.establecimientoId));
         }
         setLotesPorMateria(mapa);
+        // Precarga: propone el reparto automático (FEFO/FIFO) como selección
+        // inicial, para que el usuario solo tenga que cambiar lo que quiera.
+        const propuesta: Record<string, string> = {};
+        const consumido = new Map<string, number>();
+        for (const ing of orden.ingredientesPrevistos) {
+          const aptos = ordenarLotes((mapa.get(ing.materiaPrimaId) ?? []).filter(loteUtilizable), orden.estrategia);
+          let restante = ing.cantidad;
+          for (const lote of aptos) {
+            if (restante <= 0) break;
+            const disponible = lote.cantidadActual - (consumido.get(lote.id) ?? 0);
+            if (disponible <= 0) continue;
+            const cantidad = Math.min(restante, disponible);
+            consumido.set(lote.id, (consumido.get(lote.id) ?? 0) + cantidad);
+            restante = Number((restante - cantidad).toFixed(9));
+            if (!propuesta[ing.materiaPrimaId]) propuesta[ing.materiaPrimaId] = lote.id;
+          }
+        }
+        setSeleccionLotes(propuesta);
       } catch { /* se muestra el error al guardar */ }
     })();
   }, [orden]);
@@ -601,6 +624,11 @@ function FormularioEjecutarOrden({ orden, onCerrar, onGuardado }: {
       return;
     }
     const ingrediente = orden.ingredientesPrevistos.find(i => i.materiaPrimaId === encontrado!.materiaPrimaId);
+    if (modoManual) {
+      setSeleccionLotes(prev => ({ ...prev, [encontrado!.materiaPrimaId]: encontrado!.id }));
+      setMensajeEscaneo(`Lote ${encontrado.numeroLote} seleccionado para ${ingrediente?.nombre ?? 'el ingrediente'}.`);
+      return;
+    }
     setConsumos(prev => {
       const existente = prev.findIndex(c => c.loteId === encontrado!.id);
       if (existente >= 0) {
@@ -618,9 +646,14 @@ function FormularioEjecutarOrden({ orden, onCerrar, onGuardado }: {
     if (guardando) return;
     setGuardando(true); setError('');
     try {
-      const consumosDatos = consumos
-        .filter(c => c.loteId && c.cantidad.trim())
-        .map(c => ({ loteId: c.loteId, cantidad: Number(c.cantidad.replace(',', '.')) }));
+      const consumosDatos = modoManual
+        ? orden.ingredientesPrevistos.flatMap(ing => {
+            const loteId = seleccionLotes[ing.materiaPrimaId];
+            return loteId ? [{ loteId, cantidad: ing.cantidad }] : [];
+          })
+        : consumos
+          .filter(c => c.loteId && c.cantidad.trim())
+          .map(c => ({ loteId: c.loteId, cantidad: Number(c.cantidad.replace(',', '.')) }));
       const controlesDatos: ControlElaboracion[] = controles
         .filter(c => c.nombre.trim() || c.valor.trim())
         .map(c => ({
@@ -682,32 +715,96 @@ function FormularioEjecutarOrden({ orden, onCerrar, onGuardado }: {
 
           <div className="space-y-2 rounded-xl border p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm font-semibold">Consumos reales por lote (opcional)</p>
+              <p className="text-sm font-semibold">Lotes de las materias primas</p>
               <Button type="button" variant="outline" size="sm" className="rounded-lg" onClick={() => { setMensajeEscaneo(''); setLectorAbierto(true); }}>
                 <ScanBarcode className="mr-1.5 size-4" />Escanear lote
               </Button>
             </div>
-            <p className="text-xs text-muted-foreground">
-              Si los dejas en blanco, se descuentan las cantidades previstas con la estrategia {orden.estrategia}. Si indicas lotes concretos, se descuenta exactamente la cantidad real de cada lote. Los lotes caducados, rechazados o bloqueados están bloqueados. También puedes escanear el QR del lote: se añadirá como consumo real con la cantidad prevista del ingrediente.
-            </p>
+            <label className="flex cursor-pointer items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5 size-4 accent-primary"
+                checked={modoManual}
+                onChange={e => setModoManual(e.target.checked)}
+              />
+              <span>
+                <span className="font-medium">Elegir los lotes manualmente</span>
+                <span className="block text-xs text-muted-foreground">
+                  Si lo dejas desmarcado, se descuentan las cantidades previstas con la estrategia {orden.estrategia} (automático).
+                  Si lo marcas, elige el lote de cada ingrediente: se descontará la cantidad prevista de ese lote.
+                  Los lotes caducados, rechazados o bloqueados aparecen deshabilitados con el motivo.
+                </span>
+              </span>
+            </label>
             {mensajeEscaneo && <p role="status" className="rounded-lg bg-muted/60 px-3 py-2 text-xs">{mensajeEscaneo}</p>}
-            {consumos.map((c, idx) => (
-              <div key={idx} className="grid gap-2 sm:grid-cols-[1fr_140px_auto]">
-                <select className={SELECT} aria-label={`Lote del consumo ${idx + 1}`} value={c.loteId} onChange={e => setConsumos(prev => prev.map((p, i) => i === idx ? { ...p, loteId: e.target.value } : p))}>
-                  <option value="">Selecciona lote…</option>
-                  {orden.ingredientesPrevistos.flatMap(ing =>
-                    (lotesPorMateria.get(ing.materiaPrimaId) ?? []).map(l => (
-                      <option key={l.id} value={l.id}>{ing.nombre} · Lote {l.numeroLote} · {numero.format(l.cantidadActual)} {l.unidad} · vence {l.fechaCaducidad}</option>
-                    )),
-                  )}
-                </select>
-                <Input type="number" min="0" step="any" className="rounded-xl" aria-label={`Cantidad real del consumo ${idx + 1}`} placeholder="Cantidad real" value={c.cantidad} onChange={e => setConsumos(prev => prev.map((p, i) => i === idx ? { ...p, cantidad: e.target.value } : p))} />
-                <Button type="button" variant="outline" size="sm" className="rounded-lg" onClick={() => setConsumos(prev => prev.filter((_, i) => i !== idx))}><X className="size-3.5" /></Button>
+            {modoManual ? (
+              <div className="space-y-2">
+                {orden.ingredientesPrevistos.map(ing => {
+                  const lotesIng = ordenarLotes(lotesPorMateria.get(ing.materiaPrimaId) ?? [], orden.estrategia);
+                  const seleccionado = lotesIng.find(l => l.id === seleccionLotes[ing.materiaPrimaId]);
+                  return (
+                    <div key={ing.materiaPrimaId} className="grid min-w-0 gap-1.5 rounded-lg border p-2 sm:grid-cols-[minmax(0,180px)_minmax(0,1fr)] sm:items-center">
+                      <p className="text-sm">
+                        <span className="font-medium">{ing.nombre}</span>
+                        <span className="block text-xs text-muted-foreground">Necesita {numero.format(ing.cantidad)} {ing.unidad}</span>
+                      </p>
+                      <div className="min-w-0">
+                        <select
+                          className={SELECT}
+                          aria-label={`Lote de ${ing.nombre}`}
+                          value={seleccionLotes[ing.materiaPrimaId] ?? ''}
+                          onChange={e => setSeleccionLotes(prev => ({ ...prev, [ing.materiaPrimaId]: e.target.value }))}
+                        >
+                          <option value="">Selecciona lote…</option>
+                          {lotesIng.map(l => {
+                            const utilizable = loteUtilizable(l);
+                            const motivo = utilizable ? null : motivoNoUtilizable(l);
+                            return (
+                              <option key={l.id} value={l.id} disabled={!utilizable}>
+                                Lote {l.numeroLote} · {numero.format(l.cantidadActual)} {l.unidad} disp. · {etiquetaFechaLote(l)} {fechaCorta(l.fechaCaducidad)}{motivo ? ` · ${motivo}` : ''}
+                              </option>
+                            );
+                          })}
+                        </select>
+                        {seleccionado && (
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            Disponible: {numero.format(seleccionado.cantidadActual)} {seleccionado.unidad} · {etiquetaFechaLote(seleccionado)}: {fechaCorta(seleccionado.fechaCaducidad)}
+                            {seleccionado.fechaLimiteTrasApertura ? ` · Límite tras apertura: ${fechaCorta(seleccionado.fechaLimiteTrasApertura)}` : ''}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+                <p className="text-xs text-muted-foreground">
+                  Si un ingrediente necesita más de lo que tiene el lote elegido, el resto se completa automáticamente con la estrategia {orden.estrategia}.
+                </p>
               </div>
-            ))}
-            <Button type="button" variant="outline" size="sm" className="rounded-lg" onClick={() => setConsumos(prev => [...prev, { loteId: '', cantidad: '' }])}>
-              <Plus className="mr-1 size-3.5" />Añadir consumo real
-            </Button>
+            ) : (
+              <div className="space-y-2">
+                <p className="text-xs text-muted-foreground">
+                  Modo automático ({orden.estrategia}): se descuentan las cantidades previstas de los lotes aptos.
+                  También puedes escanear el QR de un lote para añadirlo como consumo real con la cantidad prevista del ingrediente.
+                </p>
+                {consumos.map((c, idx) => (
+                  <div key={idx} className="grid gap-2 sm:grid-cols-[1fr_140px_auto]">
+                    <select className={SELECT} aria-label={`Lote del consumo ${idx + 1}`} value={c.loteId} onChange={e => setConsumos(prev => prev.map((p, i) => i === idx ? { ...p, loteId: e.target.value } : p))}>
+                      <option value="">Selecciona lote…</option>
+                      {orden.ingredientesPrevistos.flatMap(ing =>
+                        (lotesPorMateria.get(ing.materiaPrimaId) ?? []).map(l => (
+                          <option key={l.id} value={l.id}>{ing.nombre} · Lote {l.numeroLote} · {numero.format(l.cantidadActual)} {l.unidad} · {etiquetaFechaLote(l)} {fechaCorta(l.fechaCaducidad)}</option>
+                        )),
+                      )}
+                    </select>
+                    <Input type="number" min="0" step="any" className="rounded-xl" aria-label={`Cantidad real del consumo ${idx + 1}`} placeholder="Cantidad real" value={c.cantidad} onChange={e => setConsumos(prev => prev.map((p, i) => i === idx ? { ...p, cantidad: e.target.value } : p))} />
+                    <Button type="button" variant="outline" size="sm" className="rounded-lg" onClick={() => setConsumos(prev => prev.filter((_, i) => i !== idx))}><X className="size-3.5" /></Button>
+                  </div>
+                ))}
+                <Button type="button" variant="outline" size="sm" className="rounded-lg" onClick={() => setConsumos(prev => [...prev, { loteId: '', cantidad: '' }])}>
+                  <Plus className="mr-1 size-3.5" />Añadir consumo real
+                </Button>
+              </div>
+            )}
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">

@@ -432,6 +432,33 @@ export class OrdenElaboracionService {
         if (!Number.isFinite(c.cantidad) || c.cantidad <= 0) throw new Error('Revisa los consumos reales: cada cantidad debe ser positiva.');
         consumoDe(c.loteId, c.cantidad);
       }
+      // Los lotes elegidos manualmente deben cubrir la cantidad prevista de
+      // cada ingrediente de la orden; si falta alguno, se completa con el
+      // reparto automático (FEFO/FIFO) solo para la parte que falta.
+      for (const ing of orden.ingredientesPrevistos) {
+        const yaElegido = [...consumosPorLote.values()]
+          .filter(v => v.lote.materiaPrimaId === ing.materiaPrimaId)
+          .reduce((s, v) => s + v.cantidad, 0);
+        let restante = redondear(ing.cantidad - yaElegido);
+        if (restante <= 0) continue;
+        const aptos = ordenarLotes(
+          lotes.filter(l => l.materiaPrimaId === ing.materiaPrimaId && l.establecimientoId === orden.establecimientoId && loteUtilizable(l)),
+          orden.estrategia,
+        );
+        for (const lote of aptos) {
+          if (restante <= 0) break;
+          const yaReservado = consumosPorLote.get(lote.id)?.cantidad ?? 0;
+          const disponible = redondear(lote.cantidadActual - yaReservado);
+          if (disponible <= 0) continue;
+          const cantidad = Math.min(restante, disponible);
+          consumoDe(lote.id, cantidad);
+          restante = redondear(restante - cantidad);
+        }
+        if (restante > 0) {
+          const materia = materiasPorId.get(ing.materiaPrimaId);
+          throw new Error(`Stock apto insuficiente de ${materia?.nombre ?? ing.nombre} para ejecutar la orden ${orden.codigo}: faltan ${restante} ${ing.unidad}. No se ha registrado la elaboración.`);
+        }
+      }
     } else {
       for (const ing of orden.ingredientesPrevistos) {
         const aptos = ordenarLotes(
