@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpDown, Download, Package, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Download, FileSpreadsheet, Package, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
 import { MateriaPrimaFicha } from '@/components/MateriaPrimaFicha';
 import { ConfirmacionDialog, type SolicitudConfirmacion } from '@/components/ConfirmacionDialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { Dialog } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/components/ui/use-toast';
@@ -12,6 +12,7 @@ import { useFichaEnlazada } from '@/hooks/useFichaEnlazada';
 import type { MateriaPrima, Proveedor } from '@/db/schema';
 import { exportToCSV } from '@/lib/services/csvExport';
 import { materiaPrimaService, suministra } from '@/lib/services/materiaPrimaService';
+import { aplicarImportacionMaterias, plantillaMateriasCSV, previsualizarImportacionMaterias, type VistaPreviaImportacionMaterias } from '@/lib/services/materiaPrimaImportService';
 
 const COLUMNAS = ['Código', 'Denominación', 'Categoría', 'Proveedores', 'Unidad', 'Stock mínimo', 'Stock máximo', 'Precio unitario'] as const;
 const SELECT = 'h-10 w-full rounded-xl border border-input bg-background px-3 text-sm';
@@ -32,6 +33,8 @@ export default function MateriasPrimas() {
   const [proveedor, setProveedor] = useState('');
   const [tipoFecha, setTipoFecha] = useState('');
   const [orden, setOrden] = useState<{ campo: typeof COLUMNAS[number]; asc: boolean }>({ campo: 'Denominación', asc: true });
+  const [importando, setImportando] = useState(false);
+  const [vistaImportacion, setVistaImportacion] = useState<VistaPreviaImportacionMaterias | null>(null);
   const { toast } = useToast();
   const cargar = useCallback(async () => {
     setCargando(true); setError('');
@@ -84,6 +87,36 @@ export default function MateriasPrimas() {
       destructivo: true,
     });
   }
+  async function manejarArchivoImportacion(archivo?: File) {
+    if (!archivo) return;
+    setImportando(true);
+    try {
+      const vista = await previsualizarImportacionMaterias(archivo);
+      setVistaImportacion(vista);
+    } catch (e) {
+      toast({ title: 'No se pudo leer el archivo', description: e instanceof Error ? e.message : undefined, variant: 'destructive' });
+    } finally { setImportando(false); }
+  }
+  async function aplicarImportacion() {
+    if (!vistaImportacion) return;
+    setImportando(true);
+    try {
+      const { creadas, actualizadas, omitidas } = await aplicarImportacionMaterias(vistaImportacion);
+      toast({ title: 'Importación aplicada', description: `${creadas} creada(s), ${actualizadas} actualizada(s)${omitidas ? ` · ${omitidas} fila(s) omitida(s) por errores` : ''}.` });
+      setVistaImportacion(null);
+      await cargar();
+    } catch (e) {
+      toast({ title: 'No se pudo aplicar la importación', description: e instanceof Error ? e.message : undefined, variant: 'destructive' });
+    } finally { setImportando(false); }
+  }
+  function descargarPlantilla() {
+    const blob = new Blob(['\uFEFF' + plantillaMateriasCSV()], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'plantilla-materias-primas.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
   async function ejecutarEliminar(m: MateriaPrima) {
     try {
       if (!await materiaPrimaService.delete(m.id)) throw new Error('No se encontró la ficha.');
@@ -95,7 +128,7 @@ export default function MateriasPrimas() {
   return <div className="space-y-5">
     <header className="flex flex-col gap-4 rounded-2xl border bg-card p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
       <div className="flex items-start gap-3"><span className="rounded-xl bg-primary/10 p-2.5 text-primary"><Package className="size-6" aria-hidden="true" /></span><div><h1 className="text-2xl font-bold tracking-tight">Materias primas</h1><p className="mt-1 text-sm text-muted-foreground">Catálogo de productos, proveedores, conservación y documentación.</p></div></div>
-      <div className="flex flex-wrap gap-2"><Button variant="outline" className="rounded-xl" onClick={exportar} disabled={cargando || !!error || !visibles.length}><Download className="mr-2 size-4" />Exportar CSV</Button><Button className="rounded-xl" disabled={cargando || !!error} onClick={() => setFicha('nueva')}><Plus className="mr-2 size-4" />Nueva materia prima</Button></div>
+      <div className="flex flex-wrap gap-2"><Button variant="outline" className="rounded-xl" onClick={descargarPlantilla} disabled={cargando || !!error}><Download className="mr-2 size-4" />Plantilla CSV</Button><label className="inline-flex"><input type="file" accept=".csv,.xlsx,.xls" className="sr-only" disabled={importando || cargando || !!error} onChange={e => { void manejarArchivoImportacion(e.target.files?.[0]); e.target.value = ''; }} /><span className="inline-flex h-10 cursor-pointer items-center rounded-xl border border-input bg-background px-4 text-sm font-medium hover:bg-accent"><Upload className="mr-2 size-4" />{importando ? 'Procesando…' : 'Importar Excel/CSV'}</span></label><Button variant="outline" className="rounded-xl" onClick={exportar} disabled={cargando || !!error || !visibles.length}><Download className="mr-2 size-4" />Exportar CSV</Button><Button className="rounded-xl" disabled={cargando || !!error} onClick={() => setFicha('nueva')}><Plus className="mr-2 size-4" />Nueva materia prima</Button></div>
     </header>
     <Card className="overflow-hidden rounded-2xl"><CardContent className="p-0">
       <div className="grid gap-3 border-b p-4 sm:grid-cols-2 xl:grid-cols-[2fr_1fr_1fr_1fr]">
@@ -109,6 +142,48 @@ export default function MateriasPrimas() {
     </CardContent></Card>
     {enlace.noEncontrado && <p role="status" className="rounded-xl border bg-card p-4 text-sm">La materia prima enlazada no está disponible en este catálogo.</p>}
     <Dialog open={!!vista} onOpenChange={open => { if (!open) cerrarFicha(); }}>{vista && <MateriaPrimaFicha key={vista === 'nueva' ? 'nueva' : vista.id} materia={vista === 'nueva' ? null : vista} proveedores={proveedores} onCerrar={cerrarFicha} onGuardar={() => { toast({ title: vista === 'nueva' ? 'Materia prima creada' : 'Ficha actualizada' }); cerrarFicha(); void cargar(); }} />}</Dialog>
+    <Dialog open={!!vistaImportacion} onOpenChange={open => { if (!open) setVistaImportacion(null); }}>
+      {vistaImportacion && (
+        <DialogContent className="max-h-[92dvh] w-[calc(100%-1rem)] max-w-3xl overflow-y-auto rounded-2xl p-4 sm:p-6">
+          <DialogHeader>
+            <DialogTitle>Vista previa de la importación</DialogTitle>
+            <DialogDescription>
+              Archivo «{vistaImportacion.nombreArchivo}»: {vistaImportacion.aCrear} a crear, {vistaImportacion.aActualizar} a actualizar, {vistaImportacion.conErrores} con errores. En las materias existentes solo se rellenan los campos con valor en el archivo; las celdas vacías conservan el valor actual. Revisa antes de aplicar.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="table-responsive rounded-xl border">
+            <Table>
+              <TableHeader className="bg-muted/40">
+                <TableRow><TableHead>Fila</TableHead><TableHead>Materia prima</TableHead><TableHead>Resultado</TableHead></TableRow>
+              </TableHeader>
+              <TableBody>
+                {vistaImportacion.filas.map(f => (
+                  <TableRow key={f.numero}>
+                    <TableCell className="tabular-nums">{f.numero}</TableCell>
+                    <TableCell className="min-w-36">
+                      <p className="font-medium">{f.materiaPrimaNombre ?? f.identificacion}</p>
+                      <p className="text-xs text-muted-foreground">{f.identificacion}</p>
+                    </TableCell>
+                    <TableCell className="min-w-48 text-sm">
+                      {f.accion === 'error'
+                        ? <span className="text-red-700">{f.errores.join(' ')}</span>
+                        : <span className="text-emerald-700">{f.accion === 'crear' ? 'Se creará' : 'Se actualizará'}: {f.campos.length ? f.campos.join(', ') : 'sin cambios'}</span>}
+                      {f.advertencias.map((a, i) => <p key={i} className="mt-0.5 text-xs text-amber-700">{a}</p>)}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" className="rounded-xl" onClick={() => setVistaImportacion(null)} disabled={importando}>Cancelar</Button>
+            <Button className="rounded-xl" onClick={() => void aplicarImportacion()} disabled={importando || (vistaImportacion.aCrear + vistaImportacion.aActualizar) === 0}>
+              <FileSpreadsheet className="mr-2 size-4" />{importando ? 'Aplicando…' : `Aplicar importación (${vistaImportacion.aCrear + vistaImportacion.aActualizar})`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      )}
+    </Dialog>
     <ConfirmacionDialog
       solicitud={confirmacion}
       onCancelar={() => { setConfirmacion(null); setMateriaAEliminar(null); }}

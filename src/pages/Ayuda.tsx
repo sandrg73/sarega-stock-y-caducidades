@@ -125,6 +125,7 @@ const SECCIONES: SeccionAyuda[] = [
       'Define el stock mínimo para recibir avisos cuando baje de ese nivel.',
       'Indica el tipo de fecha (caducidad o consumo preferente) y la vida útil en días: se usará para calcular vencimientos.',
       'Declara alérgenos y trazas solo cuando dispongas de información documental; la ausencia de datos nunca se interpreta como «sin alérgenos».',
+      'Importación desde Excel/CSV: pulsa «Importar Excel/CSV» y elige tu archivo (.xlsx, .xls o .csv). Cada fila se identifica por código interno (MP-…), EAN o nombre exacto. Si la materia prima ya existe, solo se rellenan los campos con valor en el archivo: las celdas vacías conservan el valor actual, así que puedes completar poco a poco los datos que te falten sin tocar el resto. Si no existe, se crea una nueva (necesita denominación, categoría y unidad). Antes de aplicar verás una vista previa con lo que se creará, lo que se actualizará y los errores de cada fila; solo se aplican las filas válidas. Descarga la «Plantilla CSV» para ver las columnas admitidas (también sirve tu propio Excel si las cabeceras coinciden: nombre, categoría, unidad, precio, stock mínimo/máximo, conservación, tipo de fecha, vida útil, alérgenos, proveedores…). Los proveedores se indican por nombre y deben existir ya en el catálogo de proveedores.',
     ],
   },
   {
