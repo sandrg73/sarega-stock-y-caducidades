@@ -161,8 +161,8 @@ export default function Ordenes() {
         </div>
         <div className="flex flex-wrap gap-2">
           <AyudaContextual titulo="Órdenes de elaboración" ruta="/ayuda" ancla="ordenes">
-            <p>Planifica una orden desde una receta maestra (cantidad prevista, fecha y responsable). Al ejecutarla registra la cantidad realmente elaborada, los lotes y cantidades reales consumidas, las mermas, las incidencias y los controles.</p>
-            <p className="mt-2">Los lotes caducados, rechazados o bloqueados nunca se utilizan. La fecha de caducidad del producto solo se fija con justificación y fuente documentadas.</p>
+            <p>Planifica una orden desde una receta maestra (cantidad prevista, fecha y responsable). Al ejecutarla registra la cantidad realmente elaborada, las mermas, las incidencias y los controles. El lote del producto terminado se genera automáticamente desde la fecha real de elaboración (DDMMAA).</p>
+            <p className="mt-2">El consumo puede ser automático (FEFO/FIFO) o manual: marca «Elegir los lotes manualmente» para escoger el lote de cada ingrediente viendo su cantidad disponible y su fecha de caducidad o consumo preferente. Los lotes caducados, rechazados o bloqueados nunca se utilizan. La fecha de caducidad del producto solo se fija con justificación y fuente documentadas.</p>
           </AyudaContextual>
           <Button className="rounded-xl" onClick={() => setCreando(true)} disabled={!recetas.length}>
             <Plus className="mr-2 size-4" />Nueva orden

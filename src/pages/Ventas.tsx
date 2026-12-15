@@ -515,6 +515,7 @@ export default function Ventas() {
         <div className="flex flex-wrap gap-2">
           <AyudaContextual titulo="Módulo de ventas" ruta="/ayuda" ancla="ventas">
             <p>Crea clientes, genera pedidos de venta, emite albaranes que descuentan el stock de productos terminados y factura las entregas.</p>
+            <p className="mt-2">El albarán se crea desde un pedido confirmado («Crear albarán», con las líneas pendientes precargadas) o con el botón «Nuevo albarán» de la cabecera. Un pedido en borrador aún no puede generar albaranes, y si ya no queda nada pendiente se indica «Sin pendiente de entregar».</p>
           </AyudaContextual>
           <Button className="rounded-xl" onClick={() => setPestañaActiva('clientes')}>
             <Plus className="mr-2 size-4" />Nuevo cliente
