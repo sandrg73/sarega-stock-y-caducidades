@@ -1085,7 +1085,7 @@ export default function Ventas() {
          MODAL: PEDIDO
          ======================================================================== */}
       <Dialog open={pedidoModal} onOpenChange={setPedidoModal}>
-        <DialogContent className="max-h-[90dvh] w-[calc(100%-1rem)] max-w-2xl overflow-y-auto rounded-2xl p-4 sm:p-6">
+        <DialogContent className="max-h-[90dvh] w-[calc(100%-1rem)] max-w-2xl overflow-x-hidden overflow-y-auto rounded-2xl p-4 sm:p-6">
           <form onSubmit={async (e) => {
             e.preventDefault();
             const formData = new FormData(e.currentTarget);
@@ -1176,7 +1176,7 @@ export default function Ventas() {
          MODAL: ALBARÁN
          ======================================================================== */}
       <Dialog open={albaranModal} onOpenChange={setAlbaranModal}>
-        <DialogContent className="max-h-[90dvh] w-[calc(100%-1rem)] max-w-2xl overflow-y-auto rounded-2xl p-4 sm:p-6">
+        <DialogContent className="max-h-[90dvh] w-[calc(100%-1rem)] max-w-2xl overflow-x-hidden overflow-y-auto rounded-2xl p-4 sm:p-6">
           <form onSubmit={async (e) => {
             e.preventDefault();
             const formData = new FormData(e.currentTarget);
@@ -1260,7 +1260,7 @@ export default function Ventas() {
          MODAL: FACTURA
          ======================================================================== */}
       <Dialog open={facturaModal} onOpenChange={setFacturaModal}>
-        <DialogContent className="max-h-[90dvh] w-[calc(100%-1rem)] max-w-2xl overflow-y-auto rounded-2xl p-4 sm:p-6">
+        <DialogContent className="max-h-[90dvh] w-[calc(100%-1rem)] max-w-2xl overflow-x-hidden overflow-y-auto rounded-2xl p-4 sm:p-6">
           <form onSubmit={async (e) => {
             e.preventDefault();
             const formData = new FormData(e.currentTarget);
@@ -1353,7 +1353,7 @@ export default function Ventas() {
          MODAL: TRAZABILIDAD EN CASCADA DEL DOCUMENTO DE VENTA
          ======================================================================== */}
       <Dialog open={!!cascada || cascadaCargando} onOpenChange={abierto => { if (!abierto) setCascada(null); }}>
-        <DialogContent className="max-h-[90dvh] w-[calc(100%-1rem)] max-w-2xl overflow-y-auto rounded-2xl p-4 sm:p-6">
+        <DialogContent className="max-h-[90dvh] w-[calc(100%-1rem)] max-w-2xl overflow-x-hidden overflow-y-auto rounded-2xl p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Link2 className="size-5 text-primary" />
@@ -1486,20 +1486,20 @@ export default function Ventas() {
 
   function renderLineaPedido(idx: number, linea: LineaPedidoForm) {
     return (
-      <div key={idx} className="grid gap-2 rounded-lg border p-2 sm:grid-cols-[1fr_110px_90px_90px_90px_70px_70px_auto]">
-        <select className="h-9 rounded-xl border border-input px-2 text-sm" value={linea.productoTerminadoId} onChange={e => actualizarLineaPedido(idx, { productoTerminadoId: e.target.value })}>
+      <div key={idx} className="grid min-w-0 gap-2 rounded-lg border p-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,0.6fr)_minmax(0,0.6fr)_minmax(0,0.6fr)_minmax(0,0.5fr)_minmax(0,0.5fr)_auto]">
+        <select className="h-9 min-w-0 rounded-xl border border-input px-2 text-sm sm:col-span-full" value={linea.productoTerminadoId} onChange={e => actualizarLineaPedido(idx, { productoTerminadoId: e.target.value })}>
           <option value="">Producto…</option>
           {productosTerminados.map(p => (
             <option key={p.id} value={p.id}>{p.nombre} (lote {p.numeroLote}) · {p.cantidadActual} {p.unidad}</option>
           ))}
         </select>
-        <Input placeholder="Nombre" value={linea.nombreProducto} onChange={e => actualizarLineaPedido(idx, { nombreProducto: e.target.value })} />
-        <Input placeholder="Lote" value={linea.loteProducto} onChange={e => actualizarLineaPedido(idx, { loteProducto: e.target.value })} />
-        <Input type="number" step="any" min="0" placeholder="Cant." value={linea.cantidad} onChange={e => actualizarLineaPedido(idx, { cantidad: e.target.value })} />
-        <Input placeholder="Unidad" value={linea.unidad} onChange={e => actualizarLineaPedido(idx, { unidad: e.target.value })} />
-        <Input type="number" step="any" min="0" placeholder="Precio" value={linea.precioUnitario} onChange={e => actualizarLineaPedido(idx, { precioUnitario: e.target.value })} />
-        <Input type="number" step="any" min="0" max="100" placeholder="IVA %" value={linea.iva} onChange={e => actualizarLineaPedido(idx, { iva: e.target.value })} />
-        <Input type="number" step="any" min="0" max="100" placeholder="Dto %" value={linea.descuento} onChange={e => actualizarLineaPedido(idx, { descuento: e.target.value })} />
+        <Input className="min-w-0" placeholder="Nombre" value={linea.nombreProducto} onChange={e => actualizarLineaPedido(idx, { nombreProducto: e.target.value })} />
+        <Input className="min-w-0" placeholder="Lote" value={linea.loteProducto} onChange={e => actualizarLineaPedido(idx, { loteProducto: e.target.value })} />
+        <Input className="min-w-0" type="number" step="any" min="0" placeholder="Cant." value={linea.cantidad} onChange={e => actualizarLineaPedido(idx, { cantidad: e.target.value })} />
+        <Input className="min-w-0" placeholder="Unidad" value={linea.unidad} onChange={e => actualizarLineaPedido(idx, { unidad: e.target.value })} />
+        <Input className="min-w-0" type="number" step="any" min="0" placeholder="Precio" value={linea.precioUnitario} onChange={e => actualizarLineaPedido(idx, { precioUnitario: e.target.value })} />
+        <Input className="min-w-0" type="number" step="any" min="0" max="100" placeholder="IVA %" value={linea.iva} onChange={e => actualizarLineaPedido(idx, { iva: e.target.value })} />
+        <Input className="min-w-0" type="number" step="any" min="0" max="100" placeholder="Dto %" value={linea.descuento} onChange={e => actualizarLineaPedido(idx, { descuento: e.target.value })} />
         <Button type="button" size="sm" variant="outline" className="rounded-lg text-red-700" disabled={lineasPedido.length <= 1} onClick={() => setLineasPedido(prev => prev.filter((_, i) => i !== idx))} aria-label="Quitar línea">
           <Trash2 className="size-3.5" />
         </Button>
@@ -1525,8 +1525,8 @@ export default function Ventas() {
 
   function renderLineaAlbaran(idx: number, linea: LineaAlbaranForm) {
     return (
-      <div key={idx} className="grid gap-2 rounded-lg border p-2 sm:grid-cols-[1fr_120px_120px_100px_90px_auto]">
-        <select className="h-9 rounded-xl border border-input px-2 text-sm" value={linea.productoTerminadoId} onChange={e => actualizarLineaAlbaran(idx, { productoTerminadoId: e.target.value })}>
+      <div key={idx} className="grid min-w-0 gap-2 rounded-lg border p-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.7fr)_minmax(0,0.6fr)_auto]">
+        <select className="h-9 min-w-0 rounded-xl border border-input px-2 text-sm sm:col-span-full" value={linea.productoTerminadoId} onChange={e => actualizarLineaAlbaran(idx, { productoTerminadoId: e.target.value })}>
           <option value="">Producto…</option>
           {linea.productoTerminadoId && !productosTerminados.some(p => p.id === linea.productoTerminadoId) && (
             <option value={linea.productoTerminadoId}>{linea.nombreProducto || 'Producto del pedido'}{linea.loteProducto ? ` (lote ${linea.loteProducto})` : ''}</option>
@@ -1535,10 +1535,10 @@ export default function Ventas() {
             <option key={p.id} value={p.id}>{p.nombre} (lote {p.numeroLote}) · {p.cantidadActual} {p.unidad}</option>
           ))}
         </select>
-        <Input placeholder="Nombre" value={linea.nombreProducto} onChange={e => actualizarLineaAlbaran(idx, { nombreProducto: e.target.value })} />
-        <Input placeholder="Lote" value={linea.loteProducto} onChange={e => actualizarLineaAlbaran(idx, { loteProducto: e.target.value })} />
-        <Input type="number" step="any" min="0" placeholder="Cant." value={linea.cantidad} onChange={e => actualizarLineaAlbaran(idx, { cantidad: e.target.value })} />
-        <Input placeholder="Unidad" value={linea.unidad} onChange={e => actualizarLineaAlbaran(idx, { unidad: e.target.value })} />
+        <Input className="min-w-0" placeholder="Nombre" value={linea.nombreProducto} onChange={e => actualizarLineaAlbaran(idx, { nombreProducto: e.target.value })} />
+        <Input className="min-w-0" placeholder="Lote" value={linea.loteProducto} onChange={e => actualizarLineaAlbaran(idx, { loteProducto: e.target.value })} />
+        <Input className="min-w-0" type="number" step="any" min="0" placeholder="Cant." value={linea.cantidad} onChange={e => actualizarLineaAlbaran(idx, { cantidad: e.target.value })} />
+        <Input className="min-w-0" placeholder="Unidad" value={linea.unidad} onChange={e => actualizarLineaAlbaran(idx, { unidad: e.target.value })} />
         <Button type="button" size="sm" variant="outline" className="rounded-lg text-red-700" disabled={lineasAlbaran.length <= 1} onClick={() => setLineasAlbaran(prev => prev.filter((_, i) => i !== idx))} aria-label="Quitar línea">
           <Trash2 className="size-3.5" />
         </Button>
@@ -1566,19 +1566,19 @@ export default function Ventas() {
 
   function renderLineaFactura(idx: number, linea: LineaFacturaForm) {
     return (
-      <div key={idx} className="grid gap-2 rounded-lg border p-2 sm:grid-cols-[1fr_120px_100px_90px_90px_70px_70px_auto]">
-        <select className="h-9 rounded-xl border border-input px-2 text-sm" value={linea.productoTerminadoId} onChange={e => actualizarLineaFactura(idx, { productoTerminadoId: e.target.value })}>
+      <div key={idx} className="grid min-w-0 gap-2 rounded-lg border p-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,0.7fr)_minmax(0,0.6fr)_minmax(0,0.6fr)_minmax(0,0.5fr)_minmax(0,0.5fr)_auto]">
+        <select className="h-9 min-w-0 rounded-xl border border-input px-2 text-sm sm:col-span-full" value={linea.productoTerminadoId} onChange={e => actualizarLineaFactura(idx, { productoTerminadoId: e.target.value })}>
           <option value="">Producto…</option>
           {productosTerminados.map(p => (
             <option key={p.id} value={p.id}>{p.nombre} (lote {p.numeroLote}) · {p.cantidadActual} {p.unidad}</option>
           ))}
         </select>
-        <Input placeholder="Nombre" value={linea.nombreProducto} onChange={e => actualizarLineaFactura(idx, { nombreProducto: e.target.value })} />
-        <Input type="number" step="any" min="0" placeholder="Cant." value={linea.cantidad} onChange={e => actualizarLineaFactura(idx, { cantidad: e.target.value })} />
-        <Input placeholder="Unidad" value={linea.unidad} onChange={e => actualizarLineaFactura(idx, { unidad: e.target.value })} />
-        <Input type="number" step="any" min="0" placeholder="Precio" value={linea.precioUnitario} onChange={e => actualizarLineaFactura(idx, { precioUnitario: e.target.value })} />
-        <Input type="number" step="any" min="0" max="100" placeholder="IVA %" value={linea.iva} onChange={e => actualizarLineaFactura(idx, { iva: e.target.value })} />
-        <Input type="number" step="any" min="0" max="100" placeholder="Dto %" value={linea.descuento} onChange={e => actualizarLineaFactura(idx, { descuento: e.target.value })} />
+        <Input className="min-w-0" placeholder="Nombre" value={linea.nombreProducto} onChange={e => actualizarLineaFactura(idx, { nombreProducto: e.target.value })} />
+        <Input className="min-w-0" type="number" step="any" min="0" placeholder="Cant." value={linea.cantidad} onChange={e => actualizarLineaFactura(idx, { cantidad: e.target.value })} />
+        <Input className="min-w-0" placeholder="Unidad" value={linea.unidad} onChange={e => actualizarLineaFactura(idx, { unidad: e.target.value })} />
+        <Input className="min-w-0" type="number" step="any" min="0" placeholder="Precio" value={linea.precioUnitario} onChange={e => actualizarLineaFactura(idx, { precioUnitario: e.target.value })} />
+        <Input className="min-w-0" type="number" step="any" min="0" max="100" placeholder="IVA %" value={linea.iva} onChange={e => actualizarLineaFactura(idx, { iva: e.target.value })} />
+        <Input className="min-w-0" type="number" step="any" min="0" max="100" placeholder="Dto %" value={linea.descuento} onChange={e => actualizarLineaFactura(idx, { descuento: e.target.value })} />
         <Button type="button" size="sm" variant="outline" className="rounded-lg text-red-700" disabled={lineasFactura.length <= 1} onClick={() => setLineasFactura(prev => prev.filter((_, i) => i !== idx))} aria-label="Quitar línea">
           <Trash2 className="size-3.5" />
         </Button>
