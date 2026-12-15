@@ -25,7 +25,7 @@ import type { Cliente, PedidoVenta, AlbaranVenta, FacturaVenta } from '@/lib/ser
 import { trazabilidadService } from '@/lib/services/trazabilidadService';
 import type { CascadaVenta } from '@/lib/services/trazabilidadService';
 import type { ProductoTerminado } from '@/db/schema';
-import { ambitoInventario } from '@/lib/services/empresaHelper';
+import { ambitoInventario, leerAmbito } from '@/lib/services/empresaHelper';
 
 const numero = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 2 });
 const fechaES = (iso?: string) => iso ? new Date(iso).toLocaleDateString('es-ES') : '—';
@@ -123,6 +123,8 @@ export default function Ventas() {
   const [pedidoEditando, setPedidoEditando] = useState<PedidoVenta | null>(null);
   const [albaranModal, setAlbaranModal] = useState(false);
   const [albaranDesdePedido, setAlbaranDesdePedido] = useState<PedidoVenta | null>(null);
+  const [errorAlbaran, setErrorAlbaran] = useState('');
+  const [guardandoAlbaran, setGuardandoAlbaran] = useState(false);
   const [facturaModal, setFacturaModal] = useState(false);
   const [facturaDesdeAlbaran, setFacturaDesdeAlbaran] = useState<AlbaranVenta | null>(null);
 
@@ -339,6 +341,7 @@ export default function Ventas() {
   }
 
   function abrirAlbaranDesdePedido(p: PedidoVenta) {
+    setErrorAlbaran('');
     setAlbaranDesdePedido(p);
     // Precargar las líneas pendientes del pedido
     setLineasAlbaran(p.lineas
@@ -397,15 +400,21 @@ export default function Ventas() {
     lineas: { productoTerminadoId: string; elaboracionId?: string; nombreProducto: string; loteProducto: string; cantidad: number; unidad: string }[];
     notas?: string; responsable: string;
   }) {
+    setGuardandoAlbaran(true);
+    setErrorAlbaran('');
     try {
-      await ventaService.crearAlbaran(datos);
-      toast({ title: 'Albarán creado' });
+      const albaran = await ventaService.crearAlbaran(datos);
+      toast({ title: `Albarán ${albaran.numero} creado` });
       setAlbaranModal(false);
       setAlbaranDesdePedido(null);
       setLineasAlbaran([lineaAlbaranVacia()]);
       await cargar();
     } catch (err) {
-      toast({ title: 'No se pudo crear el albarán', description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
+      const mensaje = err instanceof Error ? err.message : 'No se pudo crear el albarán.';
+      setErrorAlbaran(mensaje);
+      toast({ title: 'No se pudo crear el albarán', description: mensaje, variant: 'destructive' });
+    } finally {
+      setGuardandoAlbaran(false);
     }
   }
 
@@ -513,7 +522,7 @@ export default function Ventas() {
           <Button className="rounded-xl" onClick={() => { setPestañaActiva('pedidos'); abrirNuevoPedido(); }}>
             <ClipboardList className="mr-2 size-4" />Nuevo pedido
           </Button>
-          <Button className="rounded-xl" onClick={() => { setPestañaActiva('albaranes'); setAlbaranDesdePedido(null); setLineasAlbaran([lineaAlbaranVacia()]); setAlbaranModal(true); }}>
+          <Button className="rounded-xl" onClick={() => { setPestañaActiva('albaranes'); setErrorAlbaran(''); setAlbaranDesdePedido(null); setLineasAlbaran([lineaAlbaranVacia()]); setAlbaranModal(true); }}>
             <Truck className="mr-2 size-4" />Nuevo albarán
           </Button>
         </div>
@@ -838,7 +847,7 @@ export default function Ventas() {
               <Search className="pointer-events-none absolute left-3 top-3 size-4 text-muted-foreground" aria-hidden="true" />
               <Input className="rounded-xl pl-9" placeholder="Buscar albarán…" value={busquedaAlbaranes} onChange={e => setBusquedaAlbaranes(e.target.value)} />
             </div>
-            <Button className="rounded-xl" onClick={() => { setAlbaranDesdePedido(null); setLineasAlbaran([lineaAlbaranVacia()]); setAlbaranModal(true); }}>
+            <Button className="rounded-xl" onClick={() => { setErrorAlbaran(''); setAlbaranDesdePedido(null); setLineasAlbaran([lineaAlbaranVacia()]); setAlbaranModal(true); }}>
               <Plus className="mr-2 size-4" />Nuevo albarán
             </Button>
           </div>
@@ -1080,8 +1089,8 @@ export default function Ventas() {
           <form onSubmit={async (e) => {
             e.preventDefault();
             const formData = new FormData(e.currentTarget);
-            const ambito = await ambitoInventario();
-            const establecimientoId = ambito.establecimiento?.id ?? '';
+            const ambito = await leerAmbito();
+            const establecimientoId = ambito.establecimiento?.id ?? ambito.establecimientos[0]?.id ?? '';
             const lineas = lineasPedido
               .filter(l => l.productoTerminadoId && Number(l.cantidad) > 0)
               .map(l => {
@@ -1171,8 +1180,8 @@ export default function Ventas() {
           <form onSubmit={async (e) => {
             e.preventDefault();
             const formData = new FormData(e.currentTarget);
-            const ambito = await ambitoInventario();
-            const establecimientoId = ambito.establecimiento?.id ?? '';
+            const ambito = await leerAmbito();
+            const establecimientoId = albaranDesdePedido?.establecimientoId || ambito.establecimiento?.id || ambito.establecimientos[0]?.id || '';
             const lineas = lineasAlbaran
               .filter(l => l.productoTerminadoId && Number(l.cantidad) > 0)
               .map(l => {
@@ -1236,9 +1245,12 @@ export default function Ventas() {
                 <Plus className="mr-1 size-3.5" />Añadir línea
               </Button>
             </div>
+            {errorAlbaran && (
+              <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">{errorAlbaran}</p>
+            )}
             <DialogFooter className="gap-2">
-              <Button type="button" variant="outline" className="rounded-xl" onClick={() => setAlbaranModal(false)}>Cancelar</Button>
-              <Button type="submit" className="rounded-xl">Crear albarán</Button>
+              <Button type="button" variant="outline" className="rounded-xl" onClick={() => setAlbaranModal(false)} disabled={guardandoAlbaran}>Cancelar</Button>
+              <Button type="submit" className="rounded-xl" disabled={guardandoAlbaran}>{guardandoAlbaran ? 'Creando…' : 'Crear albarán'}</Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -1252,8 +1264,8 @@ export default function Ventas() {
           <form onSubmit={async (e) => {
             e.preventDefault();
             const formData = new FormData(e.currentTarget);
-            const ambito = await ambitoInventario();
-            const establecimientoId = ambito.establecimiento?.id ?? '';
+            const ambito = await leerAmbito();
+            const establecimientoId = ambito.establecimiento?.id ?? ambito.establecimientos[0]?.id ?? '';
             const lineas = lineasFactura
               .filter(l => (l.productoTerminadoId || l.nombreProducto.trim()) && Number(l.cantidad) > 0)
               .map(l => {
@@ -1516,6 +1528,9 @@ export default function Ventas() {
       <div key={idx} className="grid gap-2 rounded-lg border p-2 sm:grid-cols-[1fr_120px_120px_100px_90px_auto]">
         <select className="h-9 rounded-xl border border-input px-2 text-sm" value={linea.productoTerminadoId} onChange={e => actualizarLineaAlbaran(idx, { productoTerminadoId: e.target.value })}>
           <option value="">Producto…</option>
+          {linea.productoTerminadoId && !productosTerminados.some(p => p.id === linea.productoTerminadoId) && (
+            <option value={linea.productoTerminadoId}>{linea.nombreProducto || 'Producto del pedido'}{linea.loteProducto ? ` (lote ${linea.loteProducto})` : ''}</option>
+          )}
           {productosTerminados.map(p => (
             <option key={p.id} value={p.id}>{p.nombre} (lote {p.numeroLote}) · {p.cantidadActual} {p.unidad}</option>
           ))}
