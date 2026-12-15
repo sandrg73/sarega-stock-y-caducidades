@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Activity, AlertTriangle, ArrowDownToLine, ArrowRight, ArrowUpRight, Box, CalendarClock, CalendarDays, CircleDollarSign, ClipboardList, Clock, Database, Package, Play, ReceiptText, RefreshCw, Salad, ShieldAlert, Truck } from 'lucide-react';
+import { Activity, AlertTriangle, ArrowDownToLine, ArrowRight, ArrowUpRight, Box, CalendarClock, CalendarDays, CircleDollarSign, ClipboardList, Clock, Database, Package, Play, ReceiptText, RefreshCw, Salad, ShieldAlert, Truck, CheckCircle2, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { PanelGraficos } from '@/components/PanelGraficos';
@@ -8,6 +8,7 @@ import { AyudaContextual } from '@/components/AyudaContextual';
 import { dashboardService, tieneCoste, type PanelDatos } from '@/lib/services/dashboardService';
 import { estadoLote } from '@/lib/services/loteService';
 import { conUbicacionVisible } from '@/lib/ubicacionLote';
+import { ejecutarEjemploBizcocho } from '@/lib/ejemplo-flujo-bizcocho';
 import type { Lote, Movimiento } from '@/db/schema';
 
 const numero = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 9 });
@@ -64,6 +65,9 @@ export default function Dashboard() {
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
   const [detalle, setDetalle] = useState<string>();
+  const [ejecutandoEjemplo, setEjecutandoEjemplo] = useState(false);
+  const [resultadoEjemplo, setResultadoEjemplo] = useState<any>(null);
+  const [errorEjemplo, setErrorEjemplo] = useState('');
   const cargar = useCallback(async () => {
     setCargando(true); setError('');
     try { setDatos(await dashboardService.getStats()); }
@@ -71,6 +75,20 @@ export default function Dashboard() {
     finally { setCargando(false); }
   }, []);
   useEffect(() => { void cargar(); }, [cargar]);
+
+  const ejecutarEjemplo = async () => {
+    setEjecutandoEjemplo(true);
+    setErrorEjemplo('');
+    setResultadoEjemplo(null);
+    try {
+      const resumen = await ejecutarEjemploBizcocho();
+      setResultadoEjemplo(resumen);
+    } catch (e) {
+      setErrorEjemplo(e instanceof Error ? e.message : 'Error al ejecutar el ejemplo.');
+    } finally {
+      setEjecutandoEjemplo(false);
+    }
+  };
   const tarjetas = datos ? indicadores(datos) : [];
   const abierta = tarjetas.find(t => t.id === detalle);
   return <div className="space-y-6">
@@ -101,7 +119,25 @@ export default function Dashboard() {
         })}
       </section>
       <PanelGraficos datos={datos} />
-      <nav aria-label="Acciones rápidas" className="flex flex-wrap gap-2 rounded-2xl border bg-card p-4">{[['/proveedores','Proveedores'],['/materias-primas','Materias primas'],['/lotes','Gestionar lotes'],['/alertas','Ver alertas'],['/ordenes','Órdenes de elaboración'],['/menus','Menús de colectividades'],['/recetas','Recetas maestras']].map(([ruta,texto]) => <Button asChild variant="outline" className="rounded-xl" key={ruta}><Link to={ruta}>{texto}<ArrowRight className="ml-2 size-4" /></Link></Button>)}</nav>
+      <nav aria-label="Acciones rápidas" className="flex flex-wrap gap-2 rounded-2xl border bg-card p-4">{[['/proveedores','Proveedores'],['/materias-primas','Materias primas'],['/lotes','Gestionar lotes'],['/alertas','Ver alertas'],['/ordenes','Órdenes de elaboración'],['/menus','Menús de colectividades'],['/recetas','Recetas maestras']].map(([ruta,texto]) => <Button asChild variant="outline" className="rounded-xl" key={ruta}><Link to={ruta}>{texto}<ArrowRight className="ml-2 size-4" /></Link></Button>)}{ejecutandoEjemplo ? <Button variant="destructive" className="rounded-xl" disabled onClick={ejecutarEjemplo}><XCircle className="mr-2 size-4" />Ejecutando ejemplo…</Button> : <Button variant="secondary" className="rounded-xl" onClick={ejecutarEjemplo}><Play className="mr-2 size-4" />Ejemplo: Bizcocho</Button>}</nav>
+
+      {resultadoEjemplo && (
+        <section className="rounded-2xl border border-green-200 bg-green-50 p-4 mb-4">
+          <h3 className="font-semibold text-green-900 mb-2 flex items-center gap-2"><CheckCircle2 className="size-4" /> Ejemplo completado</h3>
+          <p className="text-sm text-green-800 mb-3">Se ha creado todo el flujo: proveedor, compras, receta, orden de elaboración, cliente, pedido, albarán y factura.</p>
+          <details className="text-xs text-green-700/80">
+            <summary className="cursor-pointer font-medium">Ver detalle</summary>
+            <pre className="mt-2 bg-white p-3 rounded border border-green-100 overflow-x-auto">{JSON.stringify(resultadoEjemplo, null, 2)}</pre>
+          </details>
+        </section>
+      )}
+
+      {errorEjemplo && (
+        <section className="rounded-2xl border border-red-200 bg-red-50 p-4 mb-4">
+          <h3 className="font-semibold text-red-900 mb-2 flex items-center gap-2"><XCircle className="size-4" /> Error</h3>
+          <p className="text-sm text-red-800">{errorEjemplo}</p>
+        </section>
+      )}
     </>}
     <Dialog open={!!abierta} onOpenChange={open => { if (!open) setDetalle(undefined); }}>
       {abierta && <DialogContent className="max-h-[90dvh] w-[calc(100%-1rem)] max-w-2xl overflow-y-auto rounded-2xl p-4 sm:p-6"><DialogHeader><DialogTitle>{abierta.titulo}</DialogTitle><DialogDescription>{abierta.nota}</DialogDescription></DialogHeader>
