@@ -12,6 +12,7 @@ import { exportToCSV } from '@/lib/services/csvExport';
 import { DEFINICIONES_MOVIMIENTO, DEFINICION_POR_SUBTIPO, etiquetaMovimiento, fechaMovimiento, movimientoService } from '@/lib/services/movimientoService';
 import type { CatalogoMovimientos } from '@/lib/services/movimientoService';
 import { stockService } from '@/services/stockService';
+import { loteDesdeFecha } from '@/lib/fechasLote';
 import type { Elaboracion, ProductoTerminado } from '@/db/schema';
 import type { SubtipoMovimiento } from '@/db/schema';
 import { useToast } from '@/components/ui/use-toast';
@@ -251,7 +252,6 @@ interface IngredienteForm { materiaPrimaId: string; cantidad: string; estrategia
 function FormularioElaboracion({ catalogo, onCerrar, onGuardado }: { catalogo: CatalogoMovimientos; onCerrar: () => void; onGuardado: (mensaje: string) => Promise<void> }) {
   const [establecimientoId, setEstablecimientoId] = useState(catalogo.establecimientos.length === 1 ? catalogo.establecimientos[0].id : '');
   const [nombreProducto, setNombreProducto] = useState('');
-  const [numeroLoteProducto, setNumeroLoteProducto] = useState('');
   const [unidadProducto, setUnidadProducto] = useState('ud');
   const [cantidadProducida, setCantidadProducida] = useState('');
   const [fechaCaducidadProducto, setFechaCaducidadProducto] = useState('');
@@ -271,7 +271,7 @@ function FormularioElaboracion({ catalogo, onCerrar, onGuardado }: { catalogo: C
     try {
       if (!establecimientoId) throw new Error('Selecciona el establecimiento.');
       await stockService.registrarElaboracionAmbito({
-        establecimientoId, nombreProducto: nombreProducto.trim(), numeroLoteProducto: numeroLoteProducto.trim(),
+        establecimientoId, nombreProducto: nombreProducto.trim(), numeroLoteProducto: loteDesdeFecha(fecha ? new Date(fecha).toISOString() : undefined),
         unidadProducto: unidadProducto.trim(), cantidadProducida: Number(cantidadProducida),
         fechaCaducidadProducto: fechaCaducidadProducto || undefined,
         ingredientes: ingredientes.map(i => ({ materiaPrimaId: i.materiaPrimaId, cantidad: Number(i.cantidad), estrategia: i.estrategia === 'lote' ? undefined : i.estrategia, loteId: i.estrategia === 'lote' ? i.loteId : undefined })),
@@ -290,7 +290,7 @@ function FormularioElaboracion({ catalogo, onCerrar, onGuardado }: { catalogo: C
         <label className="space-y-1 text-sm font-medium">Establecimiento<select required className={selector} value={establecimientoId} onChange={e => setEstablecimientoId(e.target.value)}><option value="">Selecciona…</option>{catalogo.establecimientos.map(e => <option key={e.id} value={e.id}>{e.nombre}</option>)}</select></label>
         <label className="space-y-1 text-sm font-medium">Responsable<Input required className="rounded-xl" value={responsable} onChange={e => setResponsable(e.target.value)} placeholder="Nombre del responsable" /></label>
         <label className="space-y-1 text-sm font-medium">Producto terminado<Input required className="rounded-xl" value={nombreProducto} onChange={e => setNombreProducto(e.target.value)} placeholder="Ej.: Salsa de tomate" /></label>
-        <label className="space-y-1 text-sm font-medium">Lote del producto<Input required className="rounded-xl" value={numeroLoteProducto} onChange={e => setNumeroLoteProducto(e.target.value)} placeholder="Ej.: PT-2026-001" /></label>
+        <label className="space-y-1 text-sm font-medium">Lote del producto<Input readOnly className="rounded-xl bg-muted/60" value={loteDesdeFecha(fecha ? new Date(fecha).toISOString() : undefined)} /></label>
         <label className="space-y-1 text-sm font-medium">Cantidad producida<Input required type="number" min="0" step="any" className="rounded-xl" value={cantidadProducida} onChange={e => setCantidadProducida(e.target.value)} /></label>
         <label className="space-y-1 text-sm font-medium">Unidad del producto<Input required className="rounded-xl" value={unidadProducto} onChange={e => setUnidadProducto(e.target.value)} /></label>
         <label className="space-y-1 text-sm font-medium">Fecha de elaboración<Input type="datetime-local" className="rounded-xl" value={fecha} onChange={e => setFecha(e.target.value)} /></label>

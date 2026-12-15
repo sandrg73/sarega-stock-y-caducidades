@@ -10,6 +10,7 @@ import type { Escandallo } from '@/lib/escandallo';
 import { calcularNutricionReceta } from './nutricionService';
 import type { ResultadoNutricional } from './nutricionService';
 import { stockService, loteUtilizable, motivoNoUtilizable } from '@/services/stockService';
+import { loteDesdeFecha } from '@/lib/fechasLote';
 import type { Lote } from '@/db/schema';
 
 /**
@@ -186,7 +187,11 @@ export interface EjecucionOrden {
   mermasReales?: { cantidad: number; unidad: string; descripcion?: string };
   incidencias?: string;
   controles?: ControlElaboracion[];
-  loteProductoTerminado: string;
+  /**
+   * Lote del producto terminado. Si se omite, se genera automáticamente con
+   * la fecha real de elaboración en formato DDMMAA (15/12/2026 → «151226»).
+   */
+  loteProductoTerminado?: string;
   fechaCaducidadProducto?: string;
   tipoFechaProducto?: 'caducidad' | 'consumo_preferente';
   justificacionVidaUtil?: string;
@@ -387,7 +392,9 @@ export class OrdenElaboracionService {
    */
   async ejecutarOrden(id: string, ejecucion: EjecucionOrden): Promise<{ orden: OrdenElaboracion; elaboracion: Elaboracion }> {
     if (!Number.isFinite(ejecucion.cantidadReal) || ejecucion.cantidadReal <= 0) throw new Error('Indica la cantidad realmente elaborada (mayor que cero).');
-    if (!ejecucion.loteProductoTerminado?.trim()) throw new Error('Indica el lote del producto terminado.');
+    // Lote del producto terminado: el indicado o, por defecto, la fecha real
+    // de elaboración en formato DDMMAA (15/12/2026 → «151226»).
+    const loteProductoTerminado = ejecucion.loteProductoTerminado?.trim() || loteDesdeFecha(ejecucion.fechaReal);
     if (ejecucion.fechaCaducidadProducto && (!ejecucion.justificacionVidaUtil?.trim() || !ejecucion.fuenteVidaUtil?.trim())) {
       throw new Error('No se asigna una fecha de caducidad o consumo preferente sin justificación y fuente documentadas. Deja la fecha en blanco o aporta ambos datos.');
     }
@@ -533,7 +540,7 @@ export class OrdenElaboracionService {
     const { elaboracion, producto } = await stockService.registrarElaboracionAmbito({
       establecimientoId: orden.establecimientoId,
       nombreProducto: receta.nombre,
-      numeroLoteProducto: ejecucion.loteProductoTerminado.trim(),
+      numeroLoteProducto: loteProductoTerminado,
       unidadProducto: unidadReal,
       cantidadProducida: ejecucion.cantidadReal,
       fechaCaducidadProducto: ejecucion.fechaCaducidadProducto || undefined,
@@ -569,7 +576,7 @@ export class OrdenElaboracionService {
       mermasReales: ejecucion.mermasReales,
       incidencias: ejecucion.incidencias?.trim() || undefined,
       controles: ejecucion.controles?.length ? ejecucion.controles : undefined,
-      loteProductoTerminado: ejecucion.loteProductoTerminado.trim(),
+      loteProductoTerminado,
       productoTerminadoId: producto.id,
       elaboracionId: elaboracion.id,
       fechaElaboracionProducto: elaboracion.fecha.slice(0, 10),

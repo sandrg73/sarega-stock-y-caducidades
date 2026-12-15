@@ -37,6 +37,7 @@ import { recetaService } from './services/recetaService';
 import { ordenElaboracionService } from './services/ordenElaboracionService';
 import { ventaService } from './services/ventaService';
 import { leerAmbito } from './services/empresaHelper';
+import { loteDesdeFecha } from './fechasLote';
 import type { DatosRecetaMaestra } from './services/recetaService';
 import type { IngredienteReceta } from './services/nutricionService';
 
@@ -375,15 +376,9 @@ export async function ejecutarEjemploBizcocho() {
   await ordenElaboracionService.iniciarOrden(orden.id, RESPONSABLE);
   log('5. Orden iniciada', { codigo: orden.codigo, estado: 'en_curso' });
 
-  // Lote del producto terminado: único por ejecución para no repetir
-  // el número de lote si el ejemplo se ejecuta más de una vez.
-  const productosExistentes = await stockService.listarProductosTerminados();
-  let loteProductoTerminado = 'BIZ-2025-001';
-  let sufijo = 1;
-  while (productosExistentes.some(p => p.numeroLote === loteProductoTerminado)) {
-    sufijo += 1;
-    loteProductoTerminado = `BIZ-2025-${String(sufijo).padStart(3, '0')}`;
-  }
+  // Lote del producto terminado: la fecha del día elaborado en formato
+  // DDMMAA (15/12/2026 → «151226»), igual que en el resto de elaboraciones.
+  const loteProductoTerminado = loteDesdeFecha();
 
   // Ejecutar la orden: descontar lotes reales y crear producto terminado
   const fechaCaducidadProducto = fechaISO(3); // 3 días de vida útil

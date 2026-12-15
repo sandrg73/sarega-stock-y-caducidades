@@ -28,6 +28,7 @@ import type {
   DatosRecetaMaestra, IngredienteReceta, Receta, SubrecetaRef,
 } from '@/lib/services/recetaService';
 import { stockService } from '@/services/stockService';
+import { loteDesdeFecha } from '@/lib/fechasLote';
 import type { SnapshotAlergenos } from '@/lib/services/alergenoService';
 import { escandalloService } from '@/lib/services/escandalloService';
 import { calcularEscandallo, METODOS_PRECIO } from '@/lib/escandallo';
@@ -1158,7 +1159,6 @@ function FormularioElaboracionDesdeReceta({ receta, recetasPorId, materiasPorId,
 }) {
   const [establecimientoId, setEstablecimientoId] = useState('');
   const [establecimientos, setEstablecimientos] = useState<{ id: string; nombre: string }[]>([]);
-  const [numeroLoteProducto, setNumeroLoteProducto] = useState('');
   const [responsable, setResponsable] = useState('');
   const [fecha, setFecha] = useState(() => {
     const d = new Date();
@@ -1208,7 +1208,6 @@ function FormularioElaboracionDesdeReceta({ receta, recetasPorId, materiasPorId,
     setGuardando(true); setError('');
     try {
       if (!establecimientoId) throw new Error('Selecciona el establecimiento.');
-      if (!numeroLoteProducto.trim()) throw new Error('Indica el lote del producto terminado.');
       if (!responsable.trim()) throw new Error('Indica el responsable de la elaboración.');
       if (modo === 'unidades' && (!unidadesObjetivo.trim() || !Number.isFinite(Number(unidadesObjetivo.replace(',', '.'))) || Number(unidadesObjetivo.replace(',', '.')) <= 0)) {
         throw new Error('Indica un número de unidades válido (mayor que cero).');
@@ -1259,7 +1258,7 @@ function FormularioElaboracionDesdeReceta({ receta, recetasPorId, materiasPorId,
       await stockService.registrarElaboracionAmbito({
         establecimientoId,
         nombreProducto: receta.nombre,
-        numeroLoteProducto: numeroLoteProducto.trim(),
+        numeroLoteProducto: loteDesdeFecha(fecha ? new Date(fecha).toISOString() : undefined),
         unidadProducto: escalada.unidadFinal,
         cantidadProducida: escalada.pesoFinal,
         ingredientes: ingredientesStock,
@@ -1293,7 +1292,7 @@ function FormularioElaboracionDesdeReceta({ receta, recetasPorId, materiasPorId,
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="space-y-1 text-sm font-medium">Establecimiento<select required className={SELECT} value={establecimientoId} onChange={e => setEstablecimientoId(e.target.value)}><option value="">Selecciona…</option>{establecimientos.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}</select></label>
           <label className="space-y-1 text-sm font-medium">Responsable<Input required className="rounded-xl" value={responsable} onChange={e => setResponsable(e.target.value)} placeholder="Nombre del responsable" /></label>
-          <label className="space-y-1 text-sm font-medium">Lote del producto terminado<Input required className="rounded-xl" value={numeroLoteProducto} onChange={e => setNumeroLoteProducto(e.target.value)} placeholder="Ej.: PT-2026-001" /></label>
+          <label className="space-y-1 text-sm font-medium">Lote del producto terminado<Input readOnly className="rounded-xl bg-muted/60" value={loteDesdeFecha(fecha ? new Date(fecha).toISOString() : undefined)} /></label>
           <label className="space-y-1 text-sm font-medium">Fecha de elaboración<Input type="datetime-local" className="rounded-xl" value={fecha} onChange={e => setFecha(e.target.value)} /></label>
         </div>
 

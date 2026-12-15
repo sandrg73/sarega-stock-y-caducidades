@@ -21,6 +21,7 @@ import { recetaService } from '@/lib/services/recetaService';
 import type { Receta } from '@/lib/services/recetaService';
 import { ambitoInventario } from '@/lib/services/empresaHelper';
 import { loteService } from '@/lib/services/loteService';
+import { loteDesdeFecha } from '@/lib/fechasLote';
 import type { Lote } from '@/db/schema';
 
 const SELECT = 'h-10 w-full rounded-xl border border-input bg-background px-3 text-sm';
@@ -548,7 +549,6 @@ function FormularioEjecutarOrden({ orden, onCerrar, onGuardado }: {
   onGuardado: (mensaje: string) => Promise<void>;
 }) {
   const [cantidadReal, setCantidadReal] = useState(String(orden.cantidadPrevista));
-  const [loteProducto, setLoteProducto] = useState('');
   const [fechaReal, setFechaReal] = useState(() => {
     const d = new Date();
     const pad = (n: number) => String(n).padStart(2, '0');
@@ -639,7 +639,7 @@ function FormularioEjecutarOrden({ orden, onCerrar, onGuardado }: {
           : undefined,
         incidencias: incidencias.trim() || undefined,
         controles: controlesDatos.length ? controlesDatos : undefined,
-        loteProductoTerminado: loteProducto.trim(),
+        loteProductoTerminado: loteDesdeFecha(fechaReal ? new Date(fechaReal).toISOString() : undefined),
         fechaCaducidadProducto: fechaCaducidad || undefined,
         tipoFechaProducto: fechaCaducidad ? tipoFecha : undefined,
         justificacionVidaUtil: justificacion.trim() || undefined,
@@ -670,7 +670,7 @@ function FormularioEjecutarOrden({ orden, onCerrar, onGuardado }: {
               <Input required type="number" min="0" step="any" className="rounded-xl" value={cantidadReal} onChange={e => setCantidadReal(e.target.value)} />
             </label>
             <label className="space-y-1 text-sm font-medium">Lote del producto terminado
-              <Input required className="rounded-xl" value={loteProducto} onChange={e => setLoteProducto(e.target.value)} placeholder="Ej.: PT-2026-001" />
+              <Input readOnly className="rounded-xl bg-muted/60" value={loteDesdeFecha(fechaReal ? new Date(fechaReal).toISOString() : undefined)} />
             </label>
             <label className="space-y-1 text-sm font-medium">Fecha y hora reales
               <Input type="datetime-local" className="rounded-xl" value={fechaReal} onChange={e => setFechaReal(e.target.value)} />

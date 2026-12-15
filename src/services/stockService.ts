@@ -1,6 +1,6 @@
 import { getDB } from '../db/connection';
 import type { AuditLog, Elaboracion, EstadoSanitarioLote, IngredienteElaboracion, Lote, MateriaPrima, Movimiento, ProductoTerminado, SubtipoMovimiento } from '../db/schema';
-import { diaCalendario, diasHasta } from '@/lib/fechasLote';
+import { diaCalendario, diasHasta, loteDesdeFecha } from '@/lib/fechasLote';
 import { ambitoInventario } from '@/lib/services/empresaHelper';
 import { mapaDesdeDeclaraciones, combinarMapas, agregarAlergenosReceta } from '@/lib/services/alergenoService';
 import type { SnapshotAlergenos } from '@/lib/services/alergenoService';
@@ -22,7 +22,13 @@ export interface IngredienteRequest {
 
 export interface ElaboracionRequest {
   empresaId: string; establecimientoId: string;
-  nombreProducto: string; numeroLoteProducto: string; unidadProducto: string;
+  nombreProducto: string;
+  /**
+   * Lote del producto terminado. Si se omite, se genera automáticamente con
+   * la fecha de elaboración en formato DDMMAA (15/12/2026 → «151226»).
+   */
+  numeroLoteProducto?: string;
+  unidadProducto: string;
   cantidadProducida: number; fechaCaducidadProducto?: string;
   ingredientes: IngredienteRequest[];
   responsable: string; fecha?: string; observaciones?: string;
@@ -364,7 +370,7 @@ export class StockService {
    * enlazando cada consumo con la elaboración y el producto.
    */
   async registrarElaboracion(r: ElaboracionRequest): Promise<ElaboracionResult> {
-    if (!r.nombreProducto.trim() || !r.numeroLoteProducto.trim() || !r.unidadProducto.trim()) throw new Error('Indica el nombre, el lote y la unidad del producto terminado.');
+    if (!r.nombreProducto.trim() || !r.unidadProducto.trim()) throw new Error('Indica el nombre y la unidad del producto terminado.');
     if (!cantidadValida(r.cantidadProducida) || r.cantidadProducida <= 0) throw new Error('Indica una cantidad producida positiva.');
     if (!r.responsable.trim()) throw new Error('Indica el responsable de la elaboración.');
     if (!r.ingredientes.length) throw new Error('Añade al menos un ingrediente.');
@@ -375,6 +381,9 @@ export class StockService {
     }
     const fechaMov = fechaMovimientoValida(r.fecha);
     const ahora = fechaMov ?? new Date().toISOString();
+    // Lote del producto terminado: el indicado o, por defecto, la fecha de
+    // elaboración en formato DDMMAA (15/12/2026 → «151226»).
+    const numeroLoteProducto = r.numeroLoteProducto?.trim() || loteDesdeFecha(ahora);
     await comprobarAmbito(r.empresaId, r.establecimientoId);
     const db = await getDB();
     const tx = db.transaction(['lotes', 'movimientos', 'auditLog', 'materiasPrimas', 'establecimientos', 'productosTerminados', 'elaboraciones'] as const, 'readwrite');
@@ -412,7 +421,7 @@ export class StockService {
           const cantidad = Math.min(restante, disponible);
           const cantidadActual = redondear(anterior.cantidadActual - cantidad);
           const lote: Lote = { ...anterior, cantidadActual, cantidadConsumida: redondear((anterior.cantidadConsumida ?? 0) + cantidad), estado: cantidadActual === 0 ? 'consumido' : 'disponible', updatedAt: ahora };
-          const mov = movimientoDe(lote, anterior.cantidadActual, 'salida', { motivo: `Elaboración de ${r.nombreProducto.trim()} (lote ${r.numeroLoteProducto.trim()})`, usuarioId: r.responsable.trim(), subtipo: 'consumo', destino: r.nombreProducto.trim(), responsable: r.responsable.trim(), fecha: fechaMov, elaboracionId, productoTerminadoId: productoId });
+          const mov = movimientoDe(lote, anterior.cantidadActual, 'salida', { motivo: `Elaboración de ${r.nombreProducto.trim()} (lote ${numeroLoteProducto})`, usuarioId: r.responsable.trim(), subtipo: 'consumo', destino: r.nombreProducto.trim(), responsable: r.responsable.trim(), fecha: fechaMov, elaboracionId, productoTerminadoId: productoId });
           await Promise.all([tx.objectStore('lotes').put(lote), tx.objectStore('movimientos').add(mov), tx.objectStore('auditLog').add(auditoria(lote, mov))]);
           descontado.set(anterior.id, redondear((descontado.get(anterior.id) ?? 0) + cantidad));
           ingredientes.push({ loteId: anterior.id, materiaPrimaId: ing.materiaPrimaId, cantidad, unidad: anterior.unidad, costeUnitario: anterior.costeUnitario });
@@ -455,7 +464,7 @@ export class StockService {
             };
           })();
       const producto: ProductoTerminado = { id: productoId, empresaId: r.empresaId, establecimientoId: r.establecimientoId,
-        nombre: r.nombreProducto.trim(), numeroLote: r.numeroLoteProducto.trim(), codigoInterno: generarCodigoInterno('PT'), unidad: r.unidadProducto.trim(),
+        nombre: r.nombreProducto.trim(), numeroLote: numeroLoteProducto, codigoInterno: generarCodigoInterno('PT'), unidad: r.unidadProducto.trim(),
         cantidadInicial: r.cantidadProducida, cantidadActual: r.cantidadProducida,
         fechaElaboracion: ahora.slice(0, 10), fechaCaducidad: r.fechaCaducidadProducto, elaboracionId,
         condicionesConservacion: r.condicionesConservacion?.trim() || undefined,
@@ -465,7 +474,7 @@ export class StockService {
         declaracionesAlergenos: declaracionesHeredadas.length ? declaracionesHeredadas : undefined,
         estado: 'disponible', observaciones: r.observaciones?.trim() || undefined, createdAt: ahora, updatedAt: ahora };
       const elaboracion: Elaboracion = { id: elaboracionId, empresaId: r.empresaId, establecimientoId: r.establecimientoId,
-        productoTerminadoId: productoId, numeroLoteProducto: r.numeroLoteProducto.trim(), fecha: ahora,
+        productoTerminadoId: productoId, numeroLoteProducto, fecha: ahora,
         responsable: r.responsable.trim(), ingredientes, cantidadProducida: r.cantidadProducida, unidadProducto: r.unidadProducto.trim(),
         costeTotal: hayCoste ? redondear(costeTotal) : undefined, observaciones: r.observaciones?.trim() || undefined,
         recetaId: r.recetaId, recetaCodigo: r.recetaCodigo, recetaVersion: r.recetaVersion,

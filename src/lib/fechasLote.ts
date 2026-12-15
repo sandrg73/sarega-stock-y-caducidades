@@ -12,3 +12,15 @@ export function diaCalendario(valor: string) {
 export function diasHasta(valor: string) {
   return diaCalendario(valor) - diaCalendario(hoyCalendario());
 }
+
+/**
+ * Lote de una elaboración: la fecha del día elaborado en formato DDMMAA.
+ * Ej.: 15 de diciembre de 2026 → «151226». Acepta una fecha ISO (con o sin
+ * hora) o un Date; si no se indica, usa el día actual.
+ */
+export function loteDesdeFecha(fecha?: string | Date): string {
+  const d = fecha instanceof Date ? fecha : fecha ? new Date(fecha) : new Date();
+  const valido = Number.isFinite(d.getTime()) ? d : new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(valido.getDate())}${pad(valido.getMonth() + 1)}${String(valido.getFullYear()).slice(-2)}`;
+}
