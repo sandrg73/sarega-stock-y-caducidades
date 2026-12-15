@@ -83,6 +83,8 @@ export default function Dashboard() {
     try {
       const resumen = await ejecutarEjemploBizcocho();
       setResultadoEjemplo(resumen);
+      // Refrescar los indicadores para reflejar lo creado (lotes, órdenes…).
+      void cargar();
     } catch (e) {
       setErrorEjemplo(e instanceof Error ? e.message : 'Error al ejecutar el ejemplo.');
     } finally {

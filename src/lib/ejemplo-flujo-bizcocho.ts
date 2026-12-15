@@ -19,10 +19,15 @@
  *
  * Cómo usarlo:
  *   1. Abre la app, crea o selecciona una empresa y un establecimiento.
- *   2. Abre la consola del navegador (F12).
- *   3. Importa y ejecuta:
+ *   2. Pulsa el botón «Ejemplo: Bizcocho» en el panel de control, o abre la
+ *      consola del navegador (F12 en Windows; Cmd+Opción+J en Mac) y ejecuta:
  *      import { ejecutarEjemploBizcocho } from '@/lib/ejemplo-flujo-bizcocho';
  *      ejecutarEjemploBizcocho();
+ *
+ * El ejemplo es reutilizable: si ya existen el proveedor, las materias
+ * primas, los lotes de compra o la receta, se reutilizan en lugar de
+ * duplicarlos. Cada ejecución elabora un bizcocho nuevo (con un lote de
+ * producto terminado distinto) y genera su pedido, albarán y factura.
  */
 
 import { proveedorService } from './services/proveedorService';
@@ -31,7 +36,7 @@ import { stockService } from '@/services/stockService';
 import { recetaService } from './services/recetaService';
 import { ordenElaboracionService } from './services/ordenElaboracionService';
 import { ventaService } from './services/ventaService';
-import { ambitoInventario } from './services/empresaHelper';
+import { leerAmbito } from './services/empresaHelper';
 import type { DatosRecetaMaestra } from './services/recetaService';
 import type { IngredienteReceta } from './services/nutricionService';
 
@@ -62,19 +67,34 @@ export async function ejecutarEjemploBizcocho() {
 
   // ------------------------------------------------------------------
   // 0. Verificar ámbito (empresa + establecimiento)
+  //
+  // `leerAmbito()` devuelve el establecimiento seleccionado en la app
+  // (o undefined si solo hay empresa seleccionada). Si no hay ninguno
+  // seleccionado, se usa el primero activo de la empresa, igual que hace
+  // el resto de la app al crear documentos.
   // ------------------------------------------------------------------
-  const { empresa, establecimiento } = await ambitoInventario();
+  const { empresa, establecimientos, establecimiento: seleccionado, sedeNoDisponible } = await leerAmbito();
   if (!empresa) {
     throw new Error(
       'No hay empresa configurada. Crea o selecciona una empresa en "Empresas y establecimientos" antes de ejecutar este ejemplo.'
     );
   }
-  if (!establecimiento) {
+  if (sedeNoDisponible) {
     throw new Error(
-      'No hay establecimiento seleccionado. Selecciona un establecimiento activo antes de ejecutar este ejemplo.'
+      'El establecimiento seleccionado ya no está disponible. Vuelve a seleccionar un establecimiento activo en "Empresas y establecimientos".'
     );
   }
-  log('0. Ámbito', { empresa: empresa.nombre, establecimiento: establecimiento.nombre });
+  const establecimiento = seleccionado ?? establecimientos[0];
+  if (!establecimiento) {
+    throw new Error(
+      'La empresa no tiene establecimientos activos. Crea un establecimiento en "Empresas y establecimientos" antes de ejecutar este ejemplo.'
+    );
+  }
+  log('0. Ámbito', {
+    empresa: empresa.nombre,
+    establecimiento: establecimiento.nombre,
+    seleccionadoEnLaApp: !!seleccionado,
+  });
   resumen.empresa = empresa;
   resumen.establecimiento = establecimiento;
 
@@ -83,8 +103,9 @@ export async function ejecutarEjemploBizcocho() {
   // ------------------------------------------------------------------
   const proveedores = await proveedorService.getAll();
   const proveedorExistente = proveedores.find(p =>
-    p.nombre.toLowerCase().includes('distribuidora') ||
-    p.nombre.toLowerCase().includes('ingredientes')
+    p.activo &&
+    (p.nombre.toLowerCase().includes('distribuidora') ||
+      p.nombre.toLowerCase().includes('ingredientes'))
   );
   let proveedor: any;
   if (proveedorExistente) {
@@ -163,8 +184,10 @@ export async function ejecutarEjemploBizcocho() {
 
   const materiasCreadas: any[] = [];
   for (const datos of materiasData) {
-    const existente = await materiaPrimaService.getAll();
-    const yaExiste = existente.find(m => m.nombre.toLowerCase() === datos.nombre.toLowerCase());
+    const existentes = await materiaPrimaService.getAll();
+    const yaExiste = existentes.find(m =>
+      m.activa && m.nombre.toLowerCase() === datos.nombre.toLowerCase()
+    );
     if (yaExiste) {
       materiasCreadas.push(yaExiste);
       log(`2. Materia prima ya existe: ${datos.nombre}`, { id: yaExiste.id });
@@ -191,6 +214,8 @@ export async function ejecutarEjemploBizcocho() {
 
   // ------------------------------------------------------------------
   // 3. Registrar entradas de compra (lotes con caducidad)
+  //    Si un lote con el mismo número ya existe en el establecimiento,
+  //    se reutiliza en lugar de duplicarlo.
   // ------------------------------------------------------------------
   const hoy = new Date().toISOString().slice(0, 10);
   const entradas: any[] = [];
@@ -239,6 +264,13 @@ export async function ejecutarEjemploBizcocho() {
   ];
 
   for (const lote of lotesData) {
+    const lotesExistentes = await stockService.getStockPorLote(lote.materia.id, establecimiento.id);
+    const loteExistente = lotesExistentes.find(l => l.numeroLote === lote.numeroLote);
+    if (loteExistente) {
+      entradas.push(loteExistente);
+      log(`3. Lote ya existe: ${lote.numeroLote} (${lote.materia.nombre})`, { loteId: loteExistente.id });
+      continue;
+    }
     const resultado = await stockService.registrarEntrada({
       empresaId: empresa.id,
       establecimientoId: establecimiento.id,
@@ -265,14 +297,19 @@ export async function ejecutarEjemploBizcocho() {
   resumen.lotes = entradas;
 
   // ------------------------------------------------------------------
-  // 4. Crear receta maestra de bizcocho
+  // 4. Crear receta maestra de bizcocho (o reutilizar la existente)
+  //
+  // Las cantidades de la receta van en la unidad de cada materia prima
+  // (kg para mantequilla, harina, azúcar y levadura; unidad para el
+  // huevo), que es la misma unidad en la que se registran los lotes.
+  // El peso final de la receta (700 g) es el peso del bizcocho elaborado.
   // ------------------------------------------------------------------
   const ingredientes: IngredienteReceta[] = [
-    { materiaPrimaId: mpMantequilla.id, cantidad: 200, unidad: 'g' },
-    { materiaPrimaId: mpAzucar.id, cantidad: 200, unidad: 'g' },
+    { materiaPrimaId: mpMantequilla.id, cantidad: 0.2, unidad: 'kg' },
+    { materiaPrimaId: mpAzucar.id, cantidad: 0.2, unidad: 'kg' },
     { materiaPrimaId: mpHuevo.id, cantidad: 4, unidad: 'unidad' },
-    { materiaPrimaId: mpHarina.id, cantidad: 250, unidad: 'g' },
-    { materiaPrimaId: mpLevadura.id, cantidad: 10, unidad: 'g' },
+    { materiaPrimaId: mpHarina.id, cantidad: 0.25, unidad: 'kg' },
+    { materiaPrimaId: mpLevadura.id, cantidad: 0.01, unidad: 'kg' },
   ];
 
   const datosReceta: DatosRecetaMaestra = {
@@ -294,11 +331,15 @@ export async function ejecutarEjemploBizcocho() {
     mermas: { preparacion: 0, coccion: 30, envasado: 0, otras: 0 },
   };
 
-  const receta = await recetaService.guardarReceta(datosReceta, undefined, {
+  const recetasExistentes = await recetaService.listarRecetas();
+  const recetaExistente = recetasExistentes.find(r =>
+    r.nombre.toLowerCase() === 'bizcocho de mantequilla'
+  );
+  const receta = recetaExistente ?? await recetaService.guardarReceta(datosReceta, undefined, {
     responsable: RESPONSABLE,
     motivo: 'Alta de la receta maestra de bizcocho de mantequilla',
   });
-  log('4. Receta maestra creada', {
+  log(recetaExistente ? '4. Receta maestra ya existe' : '4. Receta maestra creada', {
     id: receta.id,
     codigo: receta.codigo,
     nombre: receta.nombre,
@@ -309,7 +350,7 @@ export async function ejecutarEjemploBizcocho() {
   // ------------------------------------------------------------------
   // 5. Crear orden de trabajo y ejecutarla (elaborar el bizcocho)
   // ------------------------------------------------------------------
-  const cantidadPrevista = 700; // g
+  const cantidadPrevista = 700; // g (1 bizcocho, el peso final de la receta)
   const orden = await ordenElaboracionService.crearOrden({
     establecimientoId: establecimiento.id,
     recetaId: receta.id,
@@ -334,8 +375,17 @@ export async function ejecutarEjemploBizcocho() {
   await ordenElaboracionService.iniciarOrden(orden.id, RESPONSABLE);
   log('5. Orden iniciada', { codigo: orden.codigo, estado: 'en_curso' });
 
+  // Lote del producto terminado: único por ejecución para no repetir
+  // el número de lote si el ejemplo se ejecuta más de una vez.
+  const productosExistentes = await stockService.listarProductosTerminados();
+  let loteProductoTerminado = 'BIZ-2025-001';
+  let sufijo = 1;
+  while (productosExistentes.some(p => p.numeroLote === loteProductoTerminado)) {
+    sufijo += 1;
+    loteProductoTerminado = `BIZ-2025-${String(sufijo).padStart(3, '0')}`;
+  }
+
   // Ejecutar la orden: descontar lotes reales y crear producto terminado
-  const loteProductoTerminado = 'BIZ-2025-001';
   const fechaCaducidadProducto = fechaISO(3); // 3 días de vida útil
   const ejecucion = await ordenElaboracionService.ejecutarOrden(orden.id, {
     cantidadReal: 700,
@@ -353,6 +403,15 @@ export async function ejecutarEjemploBizcocho() {
     ],
     observaciones: 'Bizcocho elaborado correctamente, textura esponjosa.',
   });
+
+  // El producto terminado se obtiene de la orden ejecutada (la elaboración
+  // no incluye el producto; la orden guarda su id).
+  const productosTrasElaborar = await stockService.listarProductosTerminados();
+  const productoTerminado = productosTrasElaborar.find(p => p.id === ejecucion.orden.productoTerminadoId);
+  if (!productoTerminado) {
+    throw new Error('La orden se ejecutó, pero no se encontró el producto terminado generado.');
+  }
+
   log('5. Orden ejecutada (elaboración completada)', {
     orden: ejecucion.orden.codigo,
     estado: ejecucion.orden.estado,
@@ -368,7 +427,7 @@ export async function ejecutarEjemploBizcocho() {
   });
   resumen.ordenEjecutada = ejecucion.orden;
   resumen.elaboracion = ejecucion.elaboracion;
-  resumen.productoTerminado = ejecucion.elaboracion.producto;
+  resumen.productoTerminado = productoTerminado;
 
   // ------------------------------------------------------------------
   // 6. Crear cliente
@@ -402,8 +461,12 @@ export async function ejecutarEjemploBizcocho() {
 
   // ------------------------------------------------------------------
   // 7. Crear pedido de venta con el producto terminado
+  //
+  // El producto terminado está en gramos (700 g = 1 bizcocho), así que
+  // el pedido es de 700 g a 4,50 € el bizcocho (precio por gramo).
   // ------------------------------------------------------------------
-  const productoTerminado = ejecucion.elaboracion.producto;
+  const PRECIO_BIZCOCHO = 4.50;
+  const CANTIDAD_VENTA = 700; // g
   const pedido = await ventaService.crearPedido({
     establecimientoId: establecimiento.id,
     clienteId: cliente.id,
@@ -415,14 +478,14 @@ export async function ejecutarEjemploBizcocho() {
         elaboracionId: ejecucion.elaboracion.id,
         nombreProducto: productoTerminado.nombre,
         loteProducto: productoTerminado.numeroLote,
-        cantidad: 2, // 2 unidades de 700g = 1.4 kg
+        cantidad: CANTIDAD_VENTA,
         unidad: productoTerminado.unidad,
-        precioUnitario: 4.50,
+        precioUnitario: PRECIO_BIZCOCHO / CANTIDAD_VENTA,
         iva: 10,
         descuento: 0,
       },
     ],
-    notas: 'Pedido de ejemplo: 2 bizcochos de mantequilla (700 g cada uno).',
+    notas: 'Pedido de ejemplo: 1 bizcocho de mantequilla (700 g).',
     responsable: RESPONSABLE,
   });
   log('7. Pedido de venta creado', {
@@ -452,11 +515,11 @@ export async function ejecutarEjemploBizcocho() {
         elaboracionId: ejecucion.elaboracion.id,
         nombreProducto: productoTerminado.nombre,
         loteProducto: productoTerminado.numeroLote,
-        cantidad: 2,
+        cantidad: CANTIDAD_VENTA,
         unidad: productoTerminado.unidad,
       },
     ],
-    notas: 'Entrega de 2 bizcochos de mantequilla.',
+    notas: 'Entrega de 1 bizcocho de mantequilla (700 g).',
     responsable: RESPONSABLE,
   });
   log('8. Albarán creado', {
@@ -474,6 +537,8 @@ export async function ejecutarEjemploBizcocho() {
 
   // ------------------------------------------------------------------
   // 9. Crear factura a partir del albarán
+  //    La línea incluye el producto terminado y su elaboración para que
+  //    la factura se vincule con la línea del albarán de origen.
   // ------------------------------------------------------------------
   const factura = await ventaService.crearFactura({
     establecimientoId: establecimiento.id,
@@ -484,15 +549,18 @@ export async function ejecutarEjemploBizcocho() {
     serie: 'A',
     lineas: [
       {
+        productoTerminadoId: productoTerminado.id,
+        elaboracionId: ejecucion.elaboracion.id,
+        loteProducto: productoTerminado.numeroLote,
         nombreProducto: productoTerminado.nombre,
-        cantidad: 2,
+        cantidad: CANTIDAD_VENTA,
         unidad: productoTerminado.unidad,
-        precioUnitario: 4.50,
+        precioUnitario: PRECIO_BIZCOCHO / CANTIDAD_VENTA,
         iva: 10,
         descuento: 0,
       },
     ],
-    notas: 'Factura de ejemplo por entrega de bizcochos de mantequilla.',
+    notas: 'Factura de ejemplo por entrega de bizcocho de mantequilla.',
     responsable: RESPONSABLE,
   });
   log('9. Factura creada', {
