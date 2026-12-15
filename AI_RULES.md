@@ -22,6 +22,7 @@ Available packages and libraries:
 
 - Cada vez que se añada, cambie o mejore una funcionalidad visible para el usuario, actualizar en el mismo turno:
   - El manual de usuario en `src/pages/Ayuda.tsx` (sección correspondiente, pasos, notas y reglas de integridad si aplica).
+  - El dossier del programa en `src/pages/Dossier.tsx` (tabla de módulos, flujo de trabajo, reglas de integridad y secciones afectadas).
   - Las ayudas contextuales (`AyudaContextual`) de las páginas afectadas.
   - Cualquier otro texto de ayuda visible que haya quedado desfasado (etiquetas, descripciones, mensajes).
 - No dar por terminada una mejora sin haber actualizado la documentación correspondiente.

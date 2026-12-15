@@ -13,19 +13,19 @@ import { NOMBRE_APP, VERSION_APP } from '@/lib/version';
  */
 
 const MODULOS: [string, string, string, string][] = [
-  ['Operaciones', 'Panel de control', '/', 'Indicadores del ámbito: inventario, caducidades, stock mínimo, valor, órdenes pendientes, recetas con datos incompletos, menús próximos y aviso de copia atrasada.'],
+  ['Operaciones', 'Panel de control', '/', 'Indicadores del ámbito: inventario, caducidades, stock mínimo, valor, órdenes pendientes, recetas con datos incompletos, menús próximos y aviso de copia atrasada. Incluye el ejemplo guiado «Bizcocho», que crea el flujo completo de demostración (proveedor → compras → receta → elaboración → venta) reutilizando los registros ya creados.'],
   ['Operaciones', 'Entradas de mercancías', '/entradas', 'Recepción de mercancías con control de temperatura, envase y transporte. Solo las entradas aceptadas incorporan el lote al inventario.'],
   ['Operaciones', 'Movimientos de almacén', '/movimientos', 'Historial completo de entradas y salidas de stock con cantidad anterior y posterior, motivo y responsable.'],
-  ['Operaciones', 'Ventas', '/ventas', 'Ciclo comercial del producto terminado: clientes, pedidos (borrador → confirmado → enviado → facturado), albaranes de entrega con descuento automático de stock y facturas con base imponible, IVA y total, todo enlazado con la trazabilidad.'],
+  ['Operaciones', 'Ventas', '/ventas', 'Ciclo comercial del producto terminado: clientes, pedidos (borrador → confirmado → enviado → facturado), albaranes de entrega (desde el pedido confirmado o con el botón «Nuevo albarán») con descuento automático de stock y facturas con base imponible, IVA y total, todo enlazado con la trazabilidad.'],
   ['Inventario', 'Lotes y caducidades', '/lotes', 'Existencias por lote con semáforo de vencimiento, ubicación y movimientos. Nunca se permite stock negativo.'],
-  ['Inventario', 'Materias primas', '/materias-primas', 'Catálogo de productos con unidad, stock mínimo/máximo, precio, conservación, vida útil, nutrición y alérgenos documentados.'],
+  ['Inventario', 'Materias primas', '/materias-primas', 'Catálogo de productos con unidad, stock mínimo/máximo, precio, conservación, vida útil, nutrición y alérgenos documentados. Admite importación masiva desde Excel/CSV con vista previa: rellena solo los campos con valor (las celdas vacías conservan el valor actual) y crea las materias primas nuevas que no existan.'],
   ['Inventario', 'Proveedores', '/proveedores', 'Fichas de proveedores con datos fiscales, registro sanitario, homologación e incidencias con medidas correctivas.'],
   ['Inventario', 'Etiquetas y códigos QR', '/etiquetas', 'Etiquetas con QR único por lote o producto terminado para identificar y localizar existencias escaneando.'],
   ['Sanidad y producción', 'Trazabilidad sanitaria', '/trazabilidad', 'Cadena completa proveedor → entrada → lote → elaboración → producto terminado → pedido/albarán/factura de venta → cliente, con cascada desde cada documento de venta y simulación y ejecución guiada de retiradas.'],
   ['Sanidad y producción', 'Valoración nutricional', '/nutricion', 'Composición nutricional documentada por materia prima y cálculo automático en recetas y elaboraciones.'],
   ['Sanidad y producción', 'Recetas maestras', '/recetas', 'Fórmula oficial de cada producto, con subrecetas recursivas, escalado de cantidades e historial de versiones.'],
   ['Sanidad y producción', 'Escandallos económicos', '/recetas?seccion=escandallo', 'Coste completo de cada receta: materias primas, mermas, mano de obra, energía, envases, precio, IVA, beneficio y rentabilidad.'],
-  ['Sanidad y producción', 'Órdenes de elaboración', '/ordenes', 'Órdenes de trabajo vinculadas a una versión exacta de receta, con aviso de disponibilidad de stock y ejecución con lotes reales (FEFO/FIFO o escaneados).'],
+  ['Sanidad y producción', 'Órdenes de elaboración', '/ordenes', 'Órdenes de trabajo vinculadas a una versión exacta de receta, con aviso de disponibilidad de stock y ejecución con consumo automático FEFO/FIFO o elección manual de lotes por ingrediente (con cantidad disponible y fecha de caducidad o consumo preferente). El lote del producto terminado se genera automáticamente desde la fecha de elaboración (DDMMAA).'],
   ['Sanidad y producción', 'Fichas técnicas', '/fichas-tecnicas', 'Ficha técnica profesional en PDF y Word de cada producto elaborado, distinguiendo datos manuales y calculados.'],
   ['Sanidad y producción', 'Etiquetado alimentario', '/etiquetado', 'Generador de etiquetas según el Reglamento (UE) 1169/2011, con tabla nutricional del Anexo XV y vista previa antes de imprimir.'],
   ['Sanidad y producción', 'Menús de colectividades', '/menus', 'Planificación y valoración nutricional de menús (escolares, residencias, dietas especiales…) y generación de órdenes desde el menú.'],
@@ -45,7 +45,9 @@ const MODULOS: [string, string, string, string][] = [
 const REGLAS: [string, string][] = [
   ['El stock nunca es negativo', 'Los consumos o bajas que superan lo disponible se rechazan sin modificar nada: el inventario siempre es reconstruible desde los movimientos.'],
   ['Solo las entradas aceptadas suman existencias', 'Las entradas rechazadas o bloqueadas nunca entran en el inventario disponible.'],
-  ['Los lotes no aptos nunca se consumen', 'Los lotes caducados, bloqueados o retirados no se utilizan en elaboraciones; el consumo preferente superado exige evaluación documentada.'],
+  ['Los lotes no aptos nunca se consumen', 'Los lotes caducados, bloqueados o retirados no se utilizan en elaboraciones, ni en consumo automático ni en la elección manual de lotes (aparecen deshabilitados con el motivo); el consumo preferente superado exige evaluación documentada.'],
+  ['El lote del producto terminado es la fecha de elaboración', 'Se genera automáticamente en formato DDMMAA (15/12/2026 → 151226) y no se escribe a mano; varias elaboraciones del mismo día comparten el lote de fecha conservando cada una su registro y su trazabilidad.'],
+  ['La importación nunca borra por accidente', 'Al importar materias primas desde Excel/CSV, las celdas vacías conservan el valor actual de la ficha: solo se rellenan los campos con valor, y la vista previa muestra antes de aplicar qué se creará, qué se actualizará y qué filas tienen errores.'],
   ['Motivo y responsable en los cambios sensibles', 'Todo cambio de stock, fecha, lote o estado sanitario exige motivo y responsable, y queda en movimientos y en auditoría.'],
   ['La ausencia de alérgenos solo se afirma con evidencia', 'Solo si existe fuente documental y todas las materias primas finales la declaran. «Sin declarar» significa desconocido, nunca «sin alérgenos».'],
   ['En nutrición, lo desconocido queda en blanco', 'Nunca se inventan valores; el 0 solo se escribe cuando la fuente lo declara expresamente.'],
@@ -217,13 +219,13 @@ export default function Dossier() {
         <section id="d-flujo" className="scroll-mt-24">
           <h3 className="border-b-2 border-primary pb-1 text-xl font-bold text-primary">4. Flujo completo de trabajo</h3>
           <ol className="mt-3 list-decimal space-y-1.5 pl-5">
-            <li><strong>Configuración.</strong> Se crean la empresa y sus establecimientos, los proveedores (con su homologación) y el catálogo de materias primas, declarando alérgenos y nutrición solo con información documental.</li>
+            <li><strong>Configuración.</strong> Se crean la empresa y sus establecimientos, los proveedores (con su homologación) y el catálogo de materias primas, declarando alérgenos y nutrición solo con información documental. El catálogo puede poblarse o completarse importando un Excel/CSV: cada fila se identifica por código, EAN o nombre, solo se rellenan los campos con valor (las celdas vacías conservan lo actual) y las materias nuevas se crean automáticamente, siempre tras revisar la vista previa.</li>
             <li><strong>Recepción.</strong> Cada mercancía se registra como entrada pendiente; al aceptarla, el lote entra automáticamente en el inventario con su fecha límite y su semáforo de caducidad. Las rechazadas o bloqueadas nunca suman existencias.</li>
             <li><strong>Almacén.</strong> Los lotes se consumen, ajustan o transfieren con movimientos registrados (nunca por encima de lo disponible). Las alertas avisan de caducidades próximas y stocks mínimos.</li>
             <li><strong>Recetas y costes.</strong> Se definen las recetas maestras (con subrecetas si procede) y sus escandallos económicos, que se actualizan solos cuando cambian los precios de compra.</li>
             <li><strong>Planificación.</strong> En colectividades, los menús se valoran nutricionalmente y generan las órdenes de elaboración; en producción directa, las órdenes nacen de las recetas. Antes de ejecutar, el programa avisa de la disponibilidad real de stock (apto, reservado por otras órdenes y libre).</li>
-            <li><strong>Elaboración.</strong> Al ejecutar una orden se descuentan las materias primas de lotes aptos (FEFO/FIFO o lotes concretos escaneados) y el producto terminado entra en inventario con sus copias históricas de nutrición, coste y alérgenos.</li>
-            <li><strong>Documentación y venta.</strong> Se generan la ficha técnica (PDF/Word) y la etiqueta alimentaria del producto. La venta se gestiona en «Ventas»: se registra el cliente, se crea el pedido (borrador → confirmado, editable mientras está en borrador) y, desde él, el albarán de entrega con las líneas pendientes precargadas, que descuenta automáticamente el stock del producto terminado. El pedido solo pasa a «enviado» cuando no queda nada pendiente; las entregas parciales mantienen el pendiente visible. Desde el albarán se emite la factura (base imponible, cuota de IVA y total por línea), que puede pagarse o anularse con motivo. Cancelar un albarán devuelve el stock automáticamente y libera lo pendiente del pedido. La cadena completa queda disponible en Trazabilidad, también desde el botón «Trazabilidad» de cada documento de venta.</li>
+            <li><strong>Elaboración.</strong> Al ejecutar una orden se descuentan las materias primas de lotes aptos: por defecto de forma automática (FEFO/FIFO), o eligiendo manualmente el lote de cada ingrediente viendo su cantidad disponible y su fecha de caducidad o consumo preferente (también escaneando el QR del lote). El lote del producto terminado se genera automáticamente desde la fecha real de elaboración en formato DDMMAA, y el producto entra en inventario con sus copias históricas de nutrición, coste y alérgenos.</li>
+            <li><strong>Documentación y venta.</strong> Se generan la ficha técnica (PDF/Word) y la etiqueta alimentaria del producto. La venta se gestiona en «Ventas»: se registra el cliente, se crea el pedido (borrador → confirmado, editable mientras está en borrador) y el albarán de entrega, que descuenta automáticamente el stock del producto terminado. El albarán puede crearse desde el pedido confirmado (con las líneas pendientes precargadas) o con el botón «Nuevo albarán» de la cabecera; un pedido en borrador aún no puede generar albaranes y, si ya no queda nada pendiente, se indica «Sin pendiente de entregar». El pedido solo pasa a «enviado» cuando no queda nada pendiente; las entregas parciales mantienen el pendiente visible. Desde el albarán se emite la factura (base imponible, cuota de IVA y total por línea), que puede pagarse o anularse con motivo. Cancelar un albarán devuelve el stock automáticamente y libera lo pendiente del pedido. La cadena completa queda disponible en Trazabilidad, también desde el botón «Trazabilidad» de cada documento de venta.</li>
             <li><strong>Incidencias.</strong> Ante un problema sanitario, la trazabilidad simula la retirada (lotes, elaboraciones, productos y clientes alcanzados, valor en riesgo) y puede ejecutarla de forma guiada, bloqueando y retirando lo afectado con registro completo.</li>
             <li><strong>Cierre y control.</strong> Informes, revisión de alertas, consulta de auditoría y copia de seguridad actualizada (el panel avisa si la copia supera los 7 días).</li>
           </ol>
@@ -330,7 +332,7 @@ export default function Dossier() {
           <ol className="mt-3 list-decimal space-y-1.5 pl-5">
             <li>Crear la empresa y al menos un establecimiento en «Empresas y establecimientos».</li>
             <li>Registrar los proveedores y su estado de homologación.</li>
-            <li>Crear el catálogo de materias primas con unidades, stocks mínimos y, cuando se disponga de documentación, alérgenos y nutrición.</li>
+            <li>Crear el catálogo de materias primas con unidades, stocks mínimos y, cuando se disponga de documentación, alérgenos y nutrición. Si ya tienes un Excel, impórtalo con «Importar Excel/CSV» (descarga antes la plantilla) y completa después lo que falte.</li>
             <li>Registrar las entradas de mercancías y aceptar solo las correctas, para que los lotes entren en inventario.</li>
             <li>Definir las recetas maestras y sus escandallos (método de precio y costes de elaboración).</li>
             <li>Completar los datos manuales de las fichas técnicas con el responsable técnico.</li>
@@ -372,6 +374,14 @@ export default function Dossier() {
             <div>
               <dt className="font-semibold">¿El módulo de ventas sustituye a un programa de facturación?</dt>
               <dd className="text-muted-foreground">No. Es un apoyo de gestión interna (clientes, pedidos, albaranes y facturas con sus cálculos de IVA) pensado para cerrar el ciclo del producto terminado y su trazabilidad. No está certificado ni genera ficheros para la AEAT; la facturación oficial y la contabilidad deben llevarse con el programa correspondiente.</dd>
+            </div>
+            <div>
+              <dt className="font-semibold">¿Puedo importar mi Excel de materias primas?</dt>
+              <dd className="text-muted-foreground">Sí. En «Materias primas», el botón «Importar Excel/CSV» lee tu archivo (.xlsx, .xls o .csv) y muestra una vista previa antes de aplicar nada. Cada fila se identifica por código interno, EAN o nombre exacto: si la materia prima ya existe, solo se rellenan los campos con valor y las celdas vacías conservan el valor actual; si no existe, se crea una nueva. Descarga la «Plantilla CSV» para ver las columnas admitidas.</dd>
+            </div>
+            <div>
+              <dt className="font-semibold">¿Cómo elijo de qué lote sale cada ingrediente al elaborar?</dt>
+              <dd className="text-muted-foreground">Al ejecutar una orden, marca «Elegir los lotes manualmente»: cada ingrediente muestra sus lotes con la cantidad disponible y la fecha de caducidad o consumo preferente, y la selección viene precargada con la propuesta automática FEFO/FIFO. Los lotes no aptos aparecen deshabilitados con el motivo. El lote del producto terminado se genera solo desde la fecha de elaboración (DDMMAA).</dd>
             </div>
             <div>
               <dt className="font-semibold">¿Qué pasa con el stock si cancelo un albarán?</dt>
