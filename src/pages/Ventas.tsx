@@ -190,7 +190,7 @@ export default function Ventas() {
       totalClientes: clientes.length,
       totalPedidos: pedidos.length,
       pedidosBorrador: pedidos.filter(p => p.estado === 'borrador').length,
-      pedidosConfirmados: pedidos.filter(p => p.estado === 'confirmado' || p.estado === 'enviado').length,
+      pedidosConfirmados: pedidos.filter(p => p.estado === 'confirmado').length,
       totalAlbaranes: albaranes.length,
       albaranesPendientes: albaranes.filter(a => a.estado === 'emitido').length,
       totalFacturas: facturas.length,
@@ -931,7 +931,7 @@ export default function Ventas() {
                     <TableRow key={f.id}>
                       <TableCell>
                         <div className="font-medium">{f.serie ? `${f.serie}-` : ''}{f.numero}</div>
-                        {f.albaranId && <p className="text-xs text-muted-foreground">Albarán: {f.albaranId.slice(-6)}</p>}
+                        {f.albaranId && <p className="text-xs text-muted-foreground">Albarán: {albaranes.find(a => a.id === f.albaranId)?.numero ?? '—'}</p>}
                       </TableCell>
                       <TableCell className="text-left">{f.clienteNombre}</TableCell>
                       <TableCell className="text-left">{fechaES(f.fecha)}</TableCell>

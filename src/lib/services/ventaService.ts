@@ -185,7 +185,7 @@ async function guardarLista<T>(clave: string, empresaId: string, items: T[]): Pr
 
 function siguienteNumero(items: { numero?: string }[], prefijo: string): string {
   const usados = new Set(items.map(i => i.numero).filter(Boolean));
-  let n = items.length + 1;
+  let n = 1;
   let numero = `${prefijo}-${String(n).padStart(4, '0')}`;
   while (usados.has(numero)) { n += 1; numero = `${prefijo}-${String(n).padStart(4, '0')}`; }
   return numero;
@@ -441,12 +441,71 @@ export class VentaService {
   async cancelarPedido(id: string, motivo: string, responsable: string): Promise<PedidoVenta> {
     if (!motivo.trim()) throw new Error('Indica el motivo de la cancelación.');
     const empresaId = await empresaIdActual();
-    const pedidos = await leerLista<PedidoVenta>(CLAVE_PEDIDOS, empresaId);
+    const [pedidos, albaranes, facturas] = await Promise.all([
+      leerLista<PedidoVenta>(CLAVE_PEDIDOS, empresaId),
+      leerLista<AlbaranVenta>(CLAVE_ALBARANES, empresaId),
+      leerLista<FacturaVenta>(CLAVE_FACTURAS, empresaId),
+    ]);
     const idx = pedidos.findIndex(p => p.id === id);
     if (idx < 0) throw new Error('No se encontró el pedido.');
     const anterior = pedidos[idx];
     if (anterior.estado === 'facturado') throw new Error('No se puede cancelar un pedido ya facturado.');
     if (anterior.estado === 'cancelado') throw new Error('El pedido ya está cancelado.');
+
+    const albaranesPedido = albaranes.filter(a => a.pedidoId === id && !a.deletedAt);
+    const albaranesEntregados = albaranesPedido.filter(a => a.estado === 'entregado');
+    const albaranesEmitidos = albaranesPedido.filter(a => a.estado === 'emitido');
+    const facturasPedido = facturas.filter(f => f.pedidoId === id && !f.deletedAt);
+
+    if (facturasPedido.length > 0) {
+      throw new Error('No se puede cancelar un pedido que tiene facturas emitidas.');
+    }
+    if (albaranesEntregados.length > 0) {
+      throw new Error('No se puede cancelar un pedido con albaranes ya entregados.');
+    }
+
+    // Cancelar albaranes emitidos (devuelven el stock descontado al emitir).
+    for (const albaran of albaranesEmitidos) {
+      const db = await getDB();
+      const tx = db.transaction(['productosTerminados', 'movimientos', 'auditLog'] as const, 'readwrite');
+      const tarea = (async () => {
+        for (const linea of albaran.lineas) {
+          const producto = await tx.objectStore('productosTerminados').get(linea.productoTerminadoId);
+          if (!producto || producto.deletedAt || producto.empresaId !== empresaId) continue;
+          const cantidadActual = redondear(producto.cantidadActual + linea.cantidad);
+          const productoActualizado: ProductoTerminado = {
+            ...producto, cantidadActual,
+            estado: producto.estado === 'vendido' && cantidadActual > 0 ? 'disponible' : producto.estado,
+            updatedAt: ahora(),
+          };
+          const movimiento: Movimiento = {
+            id: crypto.randomUUID(), empresaId, establecimientoId: albaran.establecimientoId,
+            materiaPrimaId: '', loteId: producto.id, unidad: producto.unidad, tipo: 'entrada', subtipo: 'ajuste',
+            cantidad: linea.cantidad, cantidadAnterior: producto.cantidadActual, cantidadPosterior: cantidadActual,
+            motivo: `Cancelación del pedido ${anterior.numero}: devolución de stock del albarán ${albaran.numero}`,
+            responsable: responsable.trim(), destino: albaran.clienteNombre, referencia: albaran.numero,
+            productoTerminadoId: producto.id, elaboracionId: producto.elaboracionId,
+            createdAt: ahora(), updatedAt: ahora(),
+          };
+          const auditoria = {
+            id: crypto.randomUUID(), empresaId, establecimientoId: albaran.establecimientoId, entidad: 'productoTerminado', entidadId: producto.id,
+            accion: 'update', usuarioId: responsable.trim(), createdAt: ahora(), updatedAt: ahora(),
+            cambios: { cantidadActual: { anterior: producto.cantidadActual, posterior: cantidadActual } },
+          };
+          await Promise.all([
+            tx.objectStore('productosTerminados').put(productoActualizado),
+            tx.objectStore('movimientos').add(movimiento),
+            tx.objectStore('auditLog').add(auditoria),
+          ]);
+        }
+      })();
+      await Promise.all([tarea, tx.done]);
+
+      const albaranIdx = albaranes.findIndex(a => a.id === albaran.id);
+      albaranes[albaranIdx] = { ...albaran, estado: 'cancelado', updatedAt: ahora() };
+    }
+    await guardarLista(CLAVE_ALBARANES, empresaId, albaranes);
+
     const actualizada: PedidoVenta = { ...anterior, estado: 'cancelado', updatedAt: ahora() };
     pedidos[idx] = actualizada;
     await guardarLista(CLAVE_PEDIDOS, empresaId, pedidos);
@@ -494,9 +553,14 @@ export class VentaService {
     }
     const empresaId = await empresaIdActual();
     const establecimientoId = await establecimientoEfectivo(datos.establecimientoId);
-    const albaranes = await leerLista<AlbaranVenta>(CLAVE_ALBARANES, empresaId);
-    const pedidos = await leerLista<PedidoVenta>(CLAVE_PEDIDOS, empresaId);
-    const cliente = await this.obtenerCliente(datos.clienteId);
+    const db = await getDB();
+
+    // Leer datos actuales dentro del mismo contexto de transacción
+    const [albaranes, pedidos, cliente] = await Promise.all([
+      leerLista<AlbaranVenta>(CLAVE_ALBARANES, empresaId),
+      leerLista<PedidoVenta>(CLAVE_PEDIDOS, empresaId),
+      this.obtenerCliente(datos.clienteId),
+    ]);
     if (!cliente) throw new Error('El cliente seleccionado ya no existe.');
 
     // Si viene de un pedido, validar que las cantidades no superen lo pendiente
@@ -538,10 +602,13 @@ export class VentaService {
       createdAt: ahora(), updatedAt: ahora(),
     };
 
-    // Descontar stock de productos terminados (venta real)
-    const db = await getDB();
-    const tx = db.transaction(['productosTerminados', 'movimientos', 'auditLog'] as const, 'readwrite');
+    const ahoraStr = ahora();
+
+    // Transacción única: descuento de stock + movimientos + auditoría +
+    // guardado del albarán y actualización del pedido de origen.
+    const tx = db.transaction(['configuracion', 'productosTerminados', 'movimientos', 'auditLog'] as const, 'readwrite');
     const tarea = (async () => {
+      // 1. Descontar stock de productos terminados
       for (const linea of albaran.lineas) {
         const producto = await tx.objectStore('productosTerminados').get(linea.productoTerminadoId);
         if (!producto || producto.deletedAt || producto.empresaId !== empresaId) {
@@ -554,18 +621,18 @@ export class VentaService {
           throw new Error(`Stock insuficiente de ${linea.nombreProducto} (lote ${producto.numeroLote}): disponible ${producto.cantidadActual} ${producto.unidad}, solicitado ${linea.cantidad}.`);
         }
         const cantidadActual = redondear(producto.cantidadActual - linea.cantidad);
-        const productoActualizado: ProductoTerminado = { ...producto, cantidadActual, cliente: cliente.nombre, estado: cantidadActual === 0 ? 'vendido' : producto.estado, updatedAt: ahora() };
+        const productoActualizado: ProductoTerminado = { ...producto, cantidadActual, estado: cantidadActual === 0 ? 'vendido' : producto.estado, updatedAt: ahoraStr };
         const movimiento: Movimiento = {
           id: crypto.randomUUID(), empresaId, establecimientoId,
           materiaPrimaId: '', loteId: producto.id, unidad: producto.unidad, tipo: 'salida', subtipo: 'venta',
           cantidad: -linea.cantidad, cantidadAnterior: producto.cantidadActual, cantidadPosterior: cantidadActual,
           motivo: `Albarán de venta ${albaran.numero} - entrega a ${cliente.nombre}`, responsable: datos.responsable.trim(),
           destino: cliente.nombre, referencia: albaran.numero, productoTerminadoId: producto.id, elaboracionId: producto.elaboracionId,
-          fecha: datos.fecha, createdAt: ahora(), updatedAt: ahora(),
+          fecha: datos.fecha, createdAt: ahoraStr, updatedAt: ahoraStr,
         };
         const auditoria = {
           id: crypto.randomUUID(), empresaId, establecimientoId, entidad: 'productoTerminado', entidadId: producto.id,
-          accion: 'update', usuarioId: datos.responsable.trim(), createdAt: ahora(), updatedAt: ahora(),
+          accion: 'update', usuarioId: datos.responsable.trim(), createdAt: ahoraStr, updatedAt: ahoraStr,
           cambios: { cantidadActual: { anterior: producto.cantidadActual, posterior: cantidadActual } },
         };
         await Promise.all([
@@ -574,17 +641,34 @@ export class VentaService {
           tx.objectStore('auditLog').add(auditoria),
         ]);
       }
+
+      // 2. Guardar el albarán en configuracion (misma transacción)
+      const albaranesExistentes = await tx.objectStore('configuracion').getAllFromIndex('by-empresa-clave', [empresaId, CLAVE_ALBARANES]);
+      const registroAlbaranExistente = albaranesExistentes.find(r => !r.deletedAt);
+      await tx.objectStore('configuracion').put({
+        id: registroAlbaranExistente?.id ?? crypto.randomUUID(),
+        empresaId, clave: CLAVE_ALBARANES,
+        valor: JSON.stringify([...albaranes, albaran]),
+        descripcion: `Módulo de ventas: ${CLAVE_ALBARANES}`,
+        createdAt: registroAlbaranExistente?.createdAt ?? ahoraStr, updatedAt: ahoraStr,
+      });
+
+      // 3. Actualizar pendiente del pedido de origen (misma transacción)
+      if (pedidoOrigen) {
+        const pedidosActualizados = pedidos.map(p =>
+          p.id === pedidoOrigen.id ? recalcularPedido(p, albaran, 1) : p);
+        const pedidosExistentes = await tx.objectStore('configuracion').getAllFromIndex('by-empresa-clave', [empresaId, CLAVE_PEDIDOS]);
+        const registroPedidosExistente = pedidosExistentes.find(r => !r.deletedAt);
+        await tx.objectStore('configuracion').put({
+          id: registroPedidosExistente?.id ?? crypto.randomUUID(),
+          empresaId, clave: CLAVE_PEDIDOS,
+          valor: JSON.stringify(pedidosActualizados),
+          descripcion: `Módulo de ventas: ${CLAVE_PEDIDOS}`,
+          createdAt: registroPedidosExistente?.createdAt ?? ahoraStr, updatedAt: ahoraStr,
+        });
+      }
     })();
     await Promise.all([tarea, tx.done]);
-
-    await guardarLista(CLAVE_ALBARANES, empresaId, [...albaranes, albaran]);
-
-    // Actualizar pendiente del pedido de origen
-    if (pedidoOrigen) {
-      const pedidosActualizados = pedidos.map(p =>
-        p.id === pedidoOrigen.id ? recalcularPedido(p, albaran, 1) : p);
-      await guardarLista(CLAVE_PEDIDOS, empresaId, pedidosActualizados);
-    }
 
     await registrarAccion({
       empresaId, establecimientoId, entidad: 'albaranVenta', entidadId: albaran.id,
@@ -621,6 +705,13 @@ export class VentaService {
     const anterior = albaranes[idx];
     if (anterior.estado === 'entregado') throw new Error('No se puede cancelar un albarán ya entregado.');
     if (anterior.estado === 'cancelado') throw new Error('El albarán ya está cancelado.');
+
+    // No se puede cancelar un albarán que ya tiene una factura emitida.
+    const facturas = await leerLista<FacturaVenta>(CLAVE_FACTURAS, empresaId);
+    const facturaAsociada = facturas.find(f => f.albaranId === id && !f.deletedAt);
+    if (facturaAsociada) {
+      throw new Error(`No se puede cancelar el albarán ${anterior.numero} porque tiene la factura ${facturaAsociada.numero} emitida.`);
+    }
 
     // Devolver el stock descontado al emitir el albarán (movimiento de entrada
     // compensatorio) y reactivar el producto si estaba vendido.
@@ -728,6 +819,16 @@ export class VentaService {
       albaranOrigen = albaranes.find(a => a.id === datos.albaranId);
       if (!albaranOrigen) throw new Error('El albarán de origen no existe.');
       if (albaranOrigen.clienteId !== datos.clienteId) throw new Error('El cliente de la factura no coincide con el del albarán.');
+      // Validar que las cantidades facturadas no superen lo entregado en el albarán.
+      for (const linea of datos.lineas) {
+        const lineaAlbaran = albaranOrigen.lineas.find(la => la.productoTerminadoId === linea.productoTerminadoId);
+        if (!lineaAlbaran) {
+          throw new Error(`El producto ${linea.nombreProducto} no está en el albarán ${albaranOrigen.numero}.`);
+        }
+        if (linea.cantidad > lineaAlbaran.cantidad) {
+          throw new Error(`La cantidad de ${linea.nombreProducto} (${linea.cantidad}) supera lo entregado en el albarán ${albaranOrigen.numero} (${lineaAlbaran.cantidad}).`);
+        }
+      }
     }
 
     const lineas: LineaFactura[] = datos.lineas.map(l => {
