@@ -513,6 +513,9 @@ export default function Ventas() {
           <Button className="rounded-xl" onClick={() => { setPestañaActiva('pedidos'); abrirNuevoPedido(); }}>
             <ClipboardList className="mr-2 size-4" />Nuevo pedido
           </Button>
+          <Button className="rounded-xl" onClick={() => { setPestañaActiva('albaranes'); setAlbaranDesdePedido(null); setLineasAlbaran([lineaAlbaranVacia()]); setAlbaranModal(true); }}>
+            <Truck className="mr-2 size-4" />Nuevo albarán
+          </Button>
         </div>
       </header>
 
@@ -791,12 +794,18 @@ export default function Ventas() {
                               <Button size="sm" className="rounded-lg" onClick={() => void confirmarPedido(p.id)}>
                                 <CheckCircle2 className="mr-1 size-3.5" />Confirmar
                               </Button>
+                              <Button size="sm" variant="outline" className="rounded-lg" disabled title="Confirma el pedido para crear el albarán">
+                                <Truck className="mr-1 size-3.5" />Crear albarán
+                              </Button>
                             </>
                           )}
                           {(p.estado === 'confirmado' || p.estado === 'enviado') && pendiente > 0 && (
                             <Button size="sm" className="rounded-lg" onClick={() => abrirAlbaranDesdePedido(p)}>
                               <Truck className="mr-1 size-3.5" />Crear albarán
                             </Button>
+                          )}
+                          {(p.estado === 'confirmado' || p.estado === 'enviado') && pendiente <= 0 && (
+                            <p className="mt-1 text-xs text-muted-foreground">Sin pendiente de entregar</p>
                           )}
                           {(p.estado === 'borrador' || p.estado === 'confirmado') && (
                             <Button size="sm" variant="outline" className="rounded-lg text-red-700" onClick={() => {
